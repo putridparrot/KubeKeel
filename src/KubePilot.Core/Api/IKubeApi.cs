@@ -33,6 +33,14 @@ public interface IKubeApi
     /// </param>
     /// <exception cref="KubeApiException">The server rejected the patch (validation, conflict, precondition...).</exception>
     Task<JsonElement> PatchAsync(string pathAndQuery, string contentType, string body, CancellationToken cancellationToken = default);
+
+    /// <summary>POSTs a JSON body (create an object, or a subresource such as pods/eviction) and returns the result.</summary>
+    /// <exception cref="KubeApiException">The server rejected the request.</exception>
+    Task<JsonElement> PostAsync(string pathAndQuery, string body, CancellationToken cancellationToken = default);
+
+    /// <summary>DELETEs an object, optionally with a DeleteOptions body, and returns the server's response.</summary>
+    /// <exception cref="KubeApiException">The server rejected the request.</exception>
+    Task<JsonElement> DeleteAsync(string pathAndQuery, string? body = null, CancellationToken cancellationToken = default);
 }
 
 public static class PatchTypes

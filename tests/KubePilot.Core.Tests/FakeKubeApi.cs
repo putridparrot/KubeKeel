@@ -55,7 +55,28 @@ internal sealed class FakeKubeApi : IKubeApi
     {
         var patch = new FakePatch(pathAndQuery, contentType, body);
         Patches.Enqueue(patch);
+        Requests.Enqueue(new FakeRequest("PATCH", pathAndQuery, body, contentType));
         return Task.FromResult(OnPatch(patch));
+    }
+
+    public Func<FakeRequest, JsonElement> OnPost { get; set; } = request => Json("{}");
+    public Func<FakeRequest, JsonElement> OnDelete { get; set; } = request => Json("{}");
+
+    /// <summary>Every PATCH, POST and DELETE, in order.</summary>
+    public ConcurrentQueue<FakeRequest> Requests { get; } = new();
+
+    public Task<JsonElement> PostAsync(string pathAndQuery, string body, CancellationToken cancellationToken = default)
+    {
+        var request = new FakeRequest("POST", pathAndQuery, body);
+        Requests.Enqueue(request);
+        return Task.FromResult(OnPost(request));
+    }
+
+    public Task<JsonElement> DeleteAsync(string pathAndQuery, string? body = null, CancellationToken cancellationToken = default)
+    {
+        var request = new FakeRequest("DELETE", pathAndQuery, body);
+        Requests.Enqueue(request);
+        return Task.FromResult(OnDelete(request));
     }
 
     private readonly Channel<FakeLogStream> _logStreams = Channel.CreateUnbounded<FakeLogStream>();
@@ -125,6 +146,12 @@ internal sealed class FakeWatch(string path)
 
     /// <summary>The connection dropping.</summary>
     public void Fail(Exception exception) => Events.Writer.TryComplete(exception);
+}
+
+internal sealed record FakeRequest(string Method, string Path, string? Body, string? ContentType = null)
+{
+    public JsonElement BodyJson => FakeKubeApi.Json(Body!);
+    public override string ToString() => $"{Method} {Path}";
 }
 
 internal sealed record FakePatch(string Path, string ContentType, string Body)

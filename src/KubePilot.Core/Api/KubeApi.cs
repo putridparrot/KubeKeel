@@ -60,17 +60,36 @@ public sealed class KubeApi(Kubernetes client) : IKubeApi
         }
     }
 
-    public async Task<JsonElement> PatchAsync(string pathAndQuery, string contentType, string body,
-        CancellationToken cancellationToken = default)
+    public Task<JsonElement> PatchAsync(string pathAndQuery, string contentType, string body,
+        CancellationToken cancellationToken = default) =>
+        SendJsonAsync(HttpMethod.Patch, pathAndQuery, contentType, body, cancellationToken);
+
+    public Task<JsonElement> PostAsync(string pathAndQuery, string body, CancellationToken cancellationToken = default) =>
+        SendJsonAsync(HttpMethod.Post, pathAndQuery, "application/json", body, cancellationToken);
+
+    public Task<JsonElement> DeleteAsync(string pathAndQuery, string? body = null, CancellationToken cancellationToken = default) =>
+        SendJsonAsync(HttpMethod.Delete, pathAndQuery, "application/json", body, cancellationToken);
+
+    private async Task<JsonElement> SendJsonAsync(HttpMethod method, string pathAndQuery, string contentType, string? body,
+        CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(RequestTimeout);
 
-        var content = new StringContent(body, System.Text.Encoding.UTF8);
-        content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+        HttpContent? content = null;
+        if (body is not null)
+        {
+            content = new StringContent(body, System.Text.Encoding.UTF8);
+            content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+        }
 
-        using var response = await SendAsync(pathAndQuery, timeout.Token, method: HttpMethod.Patch, content: content);
+        using var response = await SendAsync(pathAndQuery, timeout.Token, method: method, content: content);
         await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+        if (response.Content.Headers.ContentLength == 0)
+        {
+            return default;
+        }
+
         using var document = await JsonDocument.ParseAsync(stream, cancellationToken: timeout.Token);
         return document.RootElement.Clone();
     }

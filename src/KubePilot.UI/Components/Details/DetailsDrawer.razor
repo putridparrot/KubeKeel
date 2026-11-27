@@ -14,9 +14,35 @@
         </FluentButton>
     </div>
 
-    @if (Item.DeletionTimestamp is null && Deleted)
+    @if (!Deleted && Actions.Count > 0)
+    {
+        <div class="drawer-actions">
+            @foreach (var action in Actions)
+            {
+                <FluentButton Appearance="Appearance.Outline" Class="@(action.IsDangerous ? "danger-outline" : "")"
+                              OnClick="@(() => _openAction = action)" Title="@action.Kubectl(Type, Item, action.DefaultInput(Item))">@action.Title</FluentButton>
+            }
+        </div>
+    }
+
+    @if (_actionMessage is not null)
+    {
+        <FluentMessageBar Intent="@(_actionMessage.Success ? MessageIntent.Success : MessageIntent.Error)" AllowDismiss="true"
+                          OnDismissed="@(() => _actionMessage = null)">@_actionMessage.Message</FluentMessageBar>
+    }
+
+    @if (Item.DeletionTimestamp is not null)
+    {
+        <FluentMessageBar Intent="MessageIntent.Info" AllowDismiss="false">Being deleted (finalizers may be waiting to finish).</FluentMessageBar>
+    }
+    else if (Deleted)
     {
         <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">This object has been deleted; showing its last known state.</FluentMessageBar>
+    }
+
+    @if (_openAction is not null)
+    {
+        <ActionDialog Action="_openAction" Item="Item" Type="Type" ContextName="@ContextName" OnClose="OnActionClosed" />
     }
 
     <FluentTabs @bind-ActiveTabId="_tab" Size="TabSize.Medium" Class="drawer-tabs">
@@ -57,6 +83,8 @@
     .drawer-kind { font-size: 12px; color: var(--neutral-foreground-hint); }
     .drawer-name { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .drawer-body { flex: 1; min-height: 0; overflow: hidden; }
+    .drawer-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .danger-outline::part(control) { color: var(--error, #d13438); }
 </style>
 
 @code {
@@ -72,12 +100,35 @@
 
     private string _tab = "overview";
     private string? _typeKey;
+    private string? _itemKey;
+    private KubePilot.Actions.ResourceAction? _openAction;
+    private KubePilot.Actions.ActionResult? _actionMessage;
 
     // pods have logs; so do workloads and Services, via the pods they select
     private bool HasLogs => Item is { Kind: "Pod", ApiVersion: "v1" } || LabelSelector.PodSelectorOf(Item) is not null;
 
+    // re-evaluated on every update, so e.g. Pause becomes Resume as soon as the change lands
+    private IReadOnlyList<KubePilot.Actions.ResourceAction> Actions => KubePilot.Actions.ResourceActions.For(Type, Item);
+
+    private void OnActionClosed(KubePilot.Actions.ActionResult? result)
+    {
+        _openAction = null;
+        if (result is not null)
+        {
+            _actionMessage = result;
+        }
+    }
+
     protected override void OnParametersSet()
     {
+        var itemKey = $"{Type.RoutePath}|{Item.Key}";
+        if (itemKey != _itemKey)
+        {
+            _itemKey = itemKey;
+            _openAction = null;
+            _actionMessage = null;
+        }
+
         // keep the chosen tab while moving between objects of the same type (e.g. pod to pod with Logs open)
         var typeKey = Type.RoutePath;
         if (typeKey != _typeKey)

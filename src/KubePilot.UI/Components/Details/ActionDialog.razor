@@ -1,0 +1,172 @@
+@using KubePilot.Actions
+@inject IClusterManager ClusterManager
+@inject IClipboardService ClipboardService
+@inject NavigationManager Navigation
+
+<div class="action-backdrop" @onclick="CloseAsync">
+    <div class="action-dialog" role="dialog" aria-modal="true" aria-label="@Action.Title" @onclick:stopPropagation="true"
+         @onkeydown="OnKeyDown" @onkeydown:stopPropagation="true" tabindex="-1">
+        <h3 class="@(Action.IsDangerous ? "danger" : "")">@Action.Title @Type.Kind.ToLowerInvariant() @Item.Name</h3>
+
+        <p>@Action.Describe(Type, Item, _input)</p>
+
+        @if (Action.Inputs.HasFlag(ActionInputs.Replicas))
+        {
+            <FluentNumberField TValue="int" @bind-Value="Replicas" Min="0" Label="Replicas" Immediate="true" Style="width: 140px" />
+        }
+
+        @if (Action.Inputs.HasFlag(ActionInputs.DrainOptions))
+        {
+            <div class="options">
+                <FluentCheckbox @bind-Value="DeleteEmptyDirData" Label="Delete emptyDir data (evict pods that keep local scratch data)" />
+                <FluentCheckbox @bind-Value="Force" Label="Force (also evict pods no controller will recreate)" />
+            </div>
+        }
+
+        @if (_typedConfirmation)
+        {
+            <div class="confirm">
+                <span>Type <strong>@Item.Name</strong> to confirm:</span>
+                <FluentTextField @bind-Value="_confirmText" Immediate="true" Style="width: 100%" AutoComplete="off" />
+            </div>
+        }
+
+        <div class="kubectl">
+            <code>@Action.Kubectl(Type, Item, _input)</code>
+            <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(Action.Kubectl(Type, Item, _input)))" Title="Copy the kubectl command">
+                <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
+            </FluentButton>
+        </div>
+
+        @if (_result is not null)
+        {
+            <FluentMessageBar Intent="@(_result.Success ? MessageIntent.Success : MessageIntent.Error)" AllowDismiss="false">@_result.Message</FluentMessageBar>
+            @if (_result.Details is { Count: > 0 } details)
+            {
+                <ul class="details">
+                    @foreach (var detail in details)
+                    {
+                        <li>@detail</li>
+                    }
+                </ul>
+            }
+        }
+
+        <div class="buttons">
+            @if (_result?.Navigate is { } target)
+            {
+                <FluentButton OnClick="@(() => Navigation.NavigateTo(target))">Open</FluentButton>
+            }
+            <FluentButton OnClick="@(() => RunAsync(dryRun: true))" Disabled="@(!CanRun)" Title="Ask the server to validate this without changing anything">Dry run</FluentButton>
+            <FluentButton Appearance="Appearance.Accent" Class="@(Action.IsDangerous ? "danger-button" : "")" OnClick="@(() => RunAsync(dryRun: false))" Disabled="@(!CanRun)">
+                @(_busy ? "Working…" : Action.Title)
+            </FluentButton>
+            <FluentButton OnClick="CloseAsync" Disabled="@_busy">@(_ran ? "Close" : "Cancel")</FluentButton>
+        </div>
+    </div>
+</div>
+
+<style>
+    .action-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; z-index: 1000; }
+    .action-dialog {
+        background: var(--neutral-layer-1); color: var(--neutral-foreground-rest); border-radius: 8px; padding: 20px 24px;
+        width: min(560px, 92vw); max-height: 85vh; overflow: auto; box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+        display: flex; flex-direction: column; gap: 12px; outline: none;
+    }
+    .action-dialog h3 { margin: 0; overflow-wrap: anywhere; }
+    .action-dialog h3.danger { color: var(--error, #d13438); }
+    .action-dialog p { margin: 0; }
+    .action-dialog .options { display: flex; flex-direction: column; gap: 6px; }
+    .action-dialog .confirm { display: flex; flex-direction: column; gap: 4px; }
+    .action-dialog .kubectl { display: flex; align-items: center; gap: 6px; background: var(--neutral-layer-2); border-radius: 4px; padding: 4px 4px 4px 10px; }
+    .action-dialog .kubectl code { flex: 1; font-size: 12px; overflow-wrap: anywhere; }
+    .action-dialog .details { margin: 0; padding-left: 18px; max-height: 220px; overflow: auto; font-size: 12px; }
+    .action-dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
+    .danger-button::part(control) { background: var(--error, #d13438); }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public ResourceAction Action { get; set; } = default!;
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+    [Parameter, EditorRequired] public ResourceType Type { get; set; } = default!;
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    /// <summary>Raised when the dialog closes; carries the last result (if the action ran for real).</summary>
+    [Parameter] public EventCallback<ActionResult?> OnClose { get; set; }
+
+    private ActionInput _input = new();
+    private bool _typedConfirmation;
+    private string _confirmText = string.Empty;
+    private bool _busy;
+    private bool _ran;
+    private ActionResult? _result;
+    private ActionResult? _lastRealResult;
+    private string? _actionId;
+
+    private bool CanRun => !_busy && (!_typedConfirmation || _confirmText == Item.Name);
+
+    private int Replicas { get => _input.Replicas; set => _input = _input with { Replicas = value }; }
+    private bool DeleteEmptyDirData { get => _input.DeleteEmptyDirData; set => _input = _input with { DeleteEmptyDirData = value }; }
+    private bool Force { get => _input.Force; set => _input = _input with { Force = value }; }
+
+    protected override void OnParametersSet()
+    {
+        // initialise once per action (Item keeps updating live while the dialog is open)
+        if (_actionId == Action.Id)
+        {
+            return;
+        }
+
+        _actionId = Action.Id;
+        _input = Action.DefaultInput(Item);
+        _typedConfirmation = Action.RequiresTypedConfirmation(Type, Item);
+    }
+
+    private async Task RunAsync(bool dryRun)
+    {
+        _busy = true;
+        try
+        {
+            var context = new ActionContext(ClusterManager.GetConnection(ContextName).Api, Type, Item);
+            _result = await ResourceActions.RunAsync(Action, context, _input, dryRun);
+        }
+        catch (Exception e)
+        {
+            _result = new ActionResult(false, e.Message);
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        if (dryRun)
+        {
+            return;
+        }
+
+        _ran = true;
+        _lastRealResult = _result;
+
+        // a plain success needs no further reading: close and let the drawer report it
+        if (_result is { Success: true, Details: null or { Count: 0 }, Navigate: null })
+        {
+            await CloseAsync();
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        if (!_busy)
+        {
+            await OnClose.InvokeAsync(_lastRealResult);
+        }
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            await CloseAsync();
+        }
+    }
+}
