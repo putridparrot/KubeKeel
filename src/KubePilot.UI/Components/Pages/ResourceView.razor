@@ -1,0 +1,293 @@
+@page "/r/{Group}/{Version}/{Plural}"
+@implements IAsyncDisposable
+@inject IKubernetesClientService KubernetesClientService
+@inject IApiDiscovery Discovery
+@inject IResourceWatcherPool WatcherPool
+
+@if (_error is not null)
+{
+    <h3>@(_type?.Title ?? Plural)</h3>
+    <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
+}
+else if (_type is null || _lease is null)
+{
+    <FluentProgress />
+}
+else
+{
+    var watcher = _lease.Watcher;
+
+    <ListComponent Title="@_type.Title" IsLoading="@(watcher.Status == WatcherStatus.Starting)" KubectlHint="@KubectlHint" Selected="@_selected" OnRefresh="Refresh">
+        <Actions>
+            @if (_type.Namespaced)
+            {
+                <FluentCombobox Autocomplete="ComboboxAutocomplete.Both" Placeholder="All namespaces" Height="200px" TOption="string"
+                                Items="@_namespaces" Value="@(_namespace ?? string.Empty)" SelectedOptionChanged="OnNamespaceChanged" />
+            }
+
+            <FluentSearch @bind-Value="_filter" @oninput="OnFilterInput" Placeholder="Filter by name..." />
+
+            <span class="watch-status" title="@watcher.LastError">
+                @switch (watcher.Status)
+                {
+                    case WatcherStatus.Synced:
+                        <span class="watch-dot live"></span><span>Live · @_snapshot.Count</span>
+                        break;
+                    case WatcherStatus.Reconnecting:
+                        <span class="watch-dot reconnecting"></span><span>Reconnecting…</span>
+                        break;
+                    default:
+                        <span class="watch-dot"></span><span>@watcher.Status</span>
+                        break;
+                }
+            </span>
+        </Actions>
+
+        <ChildContent>
+            @if (watcher.Status == WatcherStatus.Reconnecting)
+            {
+                <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-bottom: 8px">
+                    Lost connection, showing the last known state: @watcher.LastError
+                </FluentMessageBar>
+            }
+
+            <div class="resource-grid">
+                <FluentDataGrid @key="@GridKey" TGridItem="KubeObject" Items="@FilteredItems" ItemKey="@(o => o.Key)"
+                                Virtualize="true" ItemSize="34" GenerateHeader="GenerateHeaderOption.Sticky"
+                                ResizableColumns="true" OnRowClick="OnRowClick" RowClass="@RowClass">
+                    <EmptyContent>
+                        <div>@(string.IsNullOrEmpty(_filter) ? Consts.NoDataToShow : "Nothing matches the filter")</div>
+                    </EmptyContent>
+                    <ChildContent>
+                        @foreach (var column in _columns)
+                        {
+                            <TemplateColumn TGridItem="KubeObject" Title="@column.Title" Sortable="true"
+                                            SortBy="@SortFor(column)" IsDefaultSortColumn="@(column == ResourceColumns.Name)">
+                                @column.Value(context)
+                            </TemplateColumn>
+                        }
+                    </ChildContent>
+                </FluentDataGrid>
+            </div>
+        </ChildContent>
+    </ListComponent>
+}
+
+<style>
+    .resource-grid {
+        height: calc(100vh - 150px);
+        overflow: auto;
+    }
+
+    .watch-status {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+    }
+
+    .watch-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--neutral-foreground-hint);
+    }
+
+    .watch-dot.live {
+        background: var(--success, #107c10);
+    }
+
+    .watch-dot.reconnecting {
+        background: var(--warning, #d83b01);
+    }
+
+    .selected-row {
+        background: var(--neutral-fill-secondary-rest);
+    }
+</style>
+
+@code {
+    [Parameter] public string Group { get; set; } = string.Empty;
+    [Parameter] public string Version { get; set; } = string.Empty;
+    [Parameter] public string Plural { get; set; } = string.Empty;
+
+    private string? _route;
+    private string? _context;
+    private ResourceType? _type;
+    private IReadOnlyList<ResourceColumn> _columns = [];
+    private WatcherLease? _lease;
+    private IReadOnlyList<KubeObject> _snapshot = [];
+    private long _renderedVersion = -1;
+    private KubeObject? _selected;
+    private string? _namespace;
+    private string[] _namespaces = [];
+    private string _filter = string.Empty;
+    private string? _error;
+    private readonly CancellationTokenSource _disposed = new();
+
+    private string GridKey => $"{_context}|{_type?.RoutePath}|{_namespace}";
+
+    private string KubectlHint => _type is null
+        ? string.Empty
+        : $"kubectl get {_type.KubectlName}{(_type.Namespaced ? " " + _namespace.NamespaceParameter() : "")}";
+
+    private IQueryable<KubeObject> FilteredItems =>
+        (string.IsNullOrWhiteSpace(_filter)
+            ? _snapshot
+            : _snapshot.Where(o => o.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase)))
+        .AsQueryable();
+
+    private static GridSort<KubeObject> SortFor(ResourceColumn column) =>
+        GridSort<KubeObject>.ByAscending(o => column.SortValue(o));
+
+    protected override void OnInitialized()
+    {
+        _ = RenderLoopAsync(_disposed.Token);
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var route = $"{Group}/{Version}/{Plural}";
+        var context = KubernetesClientService.GetCurrentContext();
+        if (route == _route && context == _context)
+        {
+            return; // same view; navigation within the page doesn't restart the watch
+        }
+
+        _route = route;
+        _context = context;
+        _error = null;
+        _type = null;
+        ReleaseLease();
+
+        if (string.IsNullOrEmpty(context))
+        {
+            _error = "No cluster context is selected. Pick one on the Clusters page.";
+            return;
+        }
+
+        DiscoveryResult discovery;
+        try
+        {
+            discovery = await Discovery.GetAsync(context, cancellationToken: _disposed.Token);
+        }
+        catch (Exception e) when (!_disposed.IsCancellationRequested)
+        {
+            _error = $"Couldn't read the API resources of '{context}': {e.Message}";
+            return;
+        }
+
+        var type = discovery.Find(Group, Version, Plural);
+        if (type is null)
+        {
+            _error = $"The cluster doesn't serve {Plural} in {Group}/{Version}.";
+            return;
+        }
+
+        if (!type.CanList || !type.CanWatch)
+        {
+            _error = $"{type.Title} can't be listed and watched (verbs: {string.Join(", ", type.Verbs)}).";
+            return;
+        }
+
+        _type = type;
+        _columns = ResourceColumns.For(type);
+        _namespace = type.Namespaced ? NullIfEmpty(KubernetesClientService.GetCurrentNamespace()) : null;
+        Acquire();
+
+        if (type.Namespaced)
+        {
+            _namespaces = await KubernetesClientService.GetNamespaceNamesAsync();
+        }
+    }
+
+    private void Acquire()
+    {
+        ReleaseLease();
+        _lease = WatcherPool.Acquire(_context!, _type!, _namespace);
+        _snapshot = _lease.Watcher.Snapshot();
+        _renderedVersion = _lease.Watcher.Version;
+        _selected = null;
+    }
+
+    private void ReleaseLease()
+    {
+        _lease?.Dispose();
+        _lease = null;
+        _snapshot = [];
+    }
+
+    // Watch events can arrive many times a second; re-render at most every 250ms, and only if something changed.
+    private async Task RenderLoopAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                await InvokeAsync(() =>
+                {
+                    var watcher = _lease?.Watcher;
+                    if (watcher is null || watcher.Version == _renderedVersion)
+                    {
+                        return;
+                    }
+
+                    _renderedVersion = watcher.Version;
+                    _snapshot = watcher.Snapshot();
+
+                    // keep the selection pointing at the latest version of the object (or clear it if deleted)
+                    if (_selected is not null)
+                    {
+                        _selected = watcher.TryGet(_selected.Key, out var latest) ? latest : null;
+                    }
+
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // disposed
+        }
+    }
+
+    private void OnNamespaceChanged(string? ns)
+    {
+        var value = NullIfEmpty(ns);
+        if (value == _namespace)
+        {
+            return;
+        }
+
+        _namespace = value;
+        KubernetesClientService.SetNamespace(value); // carry the choice over to other views
+        Acquire();
+    }
+
+    private void OnFilterInput(ChangeEventArgs args)
+    {
+        _filter = args.Value as string ?? string.Empty;
+    }
+
+    private void OnRowClick(FluentDataGridRow<KubeObject> row)
+    {
+        if (row.Item is { } item)
+        {
+            _selected = _selected?.Key == item.Key ? null : item;
+        }
+    }
+
+    private string? RowClass(KubeObject item) => _selected?.Key == item.Key ? "selected-row" : null;
+
+    private void Refresh() => _lease?.Watcher.Resync();
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+
+    public async ValueTask DisposeAsync()
+    {
+        await _disposed.CancelAsync();
+        ReleaseLease();
+        _disposed.Dispose();
+    }
+}

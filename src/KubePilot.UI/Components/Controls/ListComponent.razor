@@ -41,7 +41,7 @@
     </FluentButton>
     <FluentTooltip Anchor="ViewYaml">View as YAML</FluentTooltip>
 
-    @if (Selected is V1Pod)
+    @if (SelectedPod is not null)
     {
         <FluentButton Id="ViewLog" OnClick="@LogAsync">
             <FluentIcon Icon="Icons.Regular.Size16.List"></FluentIcon>
@@ -70,6 +70,14 @@
     [Parameter] public RenderFragment? Actions { get; set; }
     [Parameter] public EventCallback OnRefresh { get; set; }
 
+    // the selected item as a pod (namespace, name), whether it's a typed V1Pod or a generic KubeObject
+    private (string? Namespace, string Name)? SelectedPod => Selected switch
+    {
+        V1Pod pod => (pod.Metadata.NamespaceProperty, pod.Metadata.Name),
+        KubeObject { Kind: "Pod", ApiVersion: "v1" } item => (item.Namespace, item.Name),
+        _ => null
+    };
+
     private async Task OpenDialogAsync()
     {
         var dialog = await DialogService.ShowDialogAsync<ConfigurationDialog>(new ConfigurationViewModel(), new DialogParameters());
@@ -80,7 +88,7 @@
     {
         if (Selected != null)
         {
-            var yaml = Converter.ToYaml(Selected);
+            var yaml = Selected is KubeObject item ? item.ToYaml() : Converter.ToYaml(Selected);
 
             var dialog = await DialogService.ShowDialogAsync<YamlViewerDialog>(yaml, new DialogParameters
                 {
@@ -102,10 +110,9 @@
     private async Task LogAsync()
     {
         // this is a sample
-        var selected = Selected as V1Pod;
-        if (selected != null)
+        if (SelectedPod is var (podNamespace, podName) && podNamespace is not null)
         {
-            var log = await KubernetesClientService.GetPodLogsAsync(selected.Metadata.NamespaceProperty, selected.Metadata.Name);
+            var log = await KubernetesClientService.GetPodLogsAsync(podNamespace, podName);
 
             var dialog = await DialogService.ShowDialogAsync<YamlViewerDialog>(log, new DialogParameters
                 {

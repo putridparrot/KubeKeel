@@ -1,6 +1,7 @@
 using System.Text.Json;
 using k8s;
 using k8s.KubeConfigModels;
+using KubePilot.Api;
 
 namespace KubePilot.Clusters;
 
@@ -162,10 +163,12 @@ public sealed class ClusterManager : IClusterManager, IDisposable
         : IClusterConnection, IDisposable
     {
         private readonly Kubernetes _client = new(configuration);
+        private KubeApi? _api;
 
         public KubeContext Context { get; } = context;
         public KubernetesClientConfiguration Configuration { get; } = configuration;
         public IKubernetes Client => _client;
+        public IKubeApi Api => _api ??= new KubeApi(_client);
 
         public void Dispose() => _client.Dispose();
     }

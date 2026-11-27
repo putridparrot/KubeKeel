@@ -7,6 +7,11 @@
 
         @if (ClusterManager.Contexts.Count > 0)
         {
+            @* live, generic views (preview); these replace the per-type pages in the next step *@
+            <FluentNavLink Href="/r/core/v1/pods" Class="bold-nav-link">Pods (live)</FluentNavLink>
+            <FluentNavLink Href="/r/apps/v1/deployments" Class="bold-nav-link">Deployments (live)</FluentNavLink>
+            <FluentNavLink Href="/r/core/v1/nodes" Class="bold-nav-link">Nodes (live)</FluentNavLink>
+
             <FluentNavLink Href="/apiresources" Class="normal-nav-link">API Resources</FluentNavLink>
             <FluentNavLink Href="/apiservices" Class="normal-nav-link">API Services</FluentNavLink>
             <FluentNavLink Href="/certificatesigningrequests" Class="normal-nav-link">Certificate Signing Requests</FluentNavLink>

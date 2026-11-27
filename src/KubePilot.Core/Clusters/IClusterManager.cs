@@ -1,4 +1,5 @@
 using k8s;
+using KubePilot.Api;
 
 namespace KubePilot.Clusters;
 
@@ -10,6 +11,9 @@ public interface IClusterConnection
     KubeContext Context { get; }
     KubernetesClientConfiguration Configuration { get; }
     IKubernetes Client { get; }
+
+    /// <summary>Raw REST access over the same connection, for generic list/watch of any resource type.</summary>
+    IKubeApi Api { get; }
 }
 
 /// <summary>

@@ -1,4 +1,5 @@
 using KubePilot.Clusters;
+using KubePilot.Resources;
 using KubePilot.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.FluentUI.AspNetCore.Components;
@@ -20,6 +21,10 @@ public static class ServiceCollectionExtensions
         // one kubeconfig + connection pool for the whole app; the typed service tracks the "active" context
         services.AddSingleton<IClusterManager>(_ => new ClusterManager());
         services.AddScoped<IKubernetesClientService, KubernetesClientService>();
+
+        // generic, live resource views: discovery per context, and watchers shared between views
+        services.AddSingleton<IApiDiscovery>(sp => new ApiDiscovery(sp.GetRequiredService<IClusterManager>()));
+        services.AddSingleton<IResourceWatcherPool>(sp => new ResourceWatcherPool(sp.GetRequiredService<IClusterManager>()));
 
         return services;
     }
