@@ -69,6 +69,9 @@ public sealed class KubeObject
     public long? GetInt64(params string[] path) =>
         Get(path) is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out var n) ? n : null;
 
+    /// <summary>A timestamp at a path (RFC 3339 string), or null if missing or unparseable.</summary>
+    public DateTimeOffset? GetTime(params string[] path) => ParseTime(GetString(path));
+
     public IEnumerable<JsonElement> GetArray(params string[] path) =>
         Get(path) is { ValueKind: JsonValueKind.Array } value ? value.EnumerateArray() : [];
 

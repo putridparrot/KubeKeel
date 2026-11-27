@@ -41,15 +41,22 @@ public sealed class ResourceWatcher : IAsyncDisposable
     /// <param name="ns">The namespace to watch, or null/empty for all namespaces (or a cluster-scoped type).</param>
     /// <param name="backoff">Delay before retry N (1-based) after consecutive failures; defaults to 1s doubling to 30s.</param>
     /// <param name="watchTimeoutSeconds">How long the server holds each watch open before we re-watch.</param>
+    /// <param name="pollInterval">For types that can be listed but not watched (e.g. metrics), how often to re-list.</param>
     public ResourceWatcher(Func<IKubeApi> api, ResourceType type, string? ns = null,
-        Func<int, TimeSpan>? backoff = null, int watchTimeoutSeconds = 290)
+        Func<int, TimeSpan>? backoff = null, int watchTimeoutSeconds = 290, TimeSpan? pollInterval = null)
     {
         _api = api;
         Type = type;
         Namespace = type.Namespaced && !string.IsNullOrEmpty(ns) ? ns : null;
         _backoff = backoff ?? DefaultBackoff;
         _watchTimeoutSeconds = watchTimeoutSeconds;
+        _pollInterval = pollInterval ?? TimeSpan.FromSeconds(10);
     }
+
+    private readonly TimeSpan _pollInterval;
+
+    /// <summary>True when the type can't be watched, so the collection is re-listed periodically instead.</summary>
+    public bool IsPolling => !Type.CanWatch;
 
     public ResourceType Type { get; }
     public string? Namespace { get; }
@@ -131,6 +138,13 @@ public sealed class ResourceWatcher : IAsyncDisposable
                     needList = false;
                     failures = 0;
                     SetStatus(WatcherStatus.Synced, null);
+                }
+
+                if (IsPolling)
+                {
+                    await Task.Delay(_pollInterval, iteration.Token);
+                    needList = true;
+                    continue;
                 }
 
                 await foreach (var change in api.WatchAsync(WatchPath(), iteration.Token))

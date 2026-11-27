@@ -241,6 +241,23 @@ public class ResourceWatcherTests
     }
 
     [Fact]
+    public async Task ListOnlyType_IsPolledInsteadOfWatched()
+    {
+        var api = new FakeKubeApi { OnGet = _ => List("1", null, Pod("a")) };
+        var listOnly = Pods with { Verbs = ["get", "list"] }; // e.g. metrics.k8s.io or componentstatuses
+        await using var watcher = new ResourceWatcher(() => api, listOnly, backoff: _ => TimeSpan.Zero,
+            pollInterval: TimeSpan.FromMilliseconds(20));
+
+        watcher.Start();
+        await Eventually.TrueAsync(() => watcher.ListCount >= 3);
+
+        Assert.True(watcher.IsPolling);
+        Assert.Empty(api.Watches);
+        Assert.Equal(WatcherStatus.Synced, watcher.Status);
+        Assert.Equal(["default/a"], Names(watcher));
+    }
+
+    [Fact]
     public async Task Dispose_StopsTheWatcher()
     {
         var api = new FakeKubeApi { OnGet = _ => List("100") };

@@ -129,6 +129,20 @@ public class ApiDiscoveryTests
     }
 
     [Fact]
+    public async Task Refreshed_IsRaisedOnlyForRefreshes()
+    {
+        var api = Cluster();
+        var discovery = new ApiDiscovery(_ => api);
+        var refreshed = new List<string>();
+        discovery.Refreshed += (_, context) => refreshed.Add(context);
+
+        await discovery.GetAsync("dev");
+        await discovery.GetAsync("dev", refresh: true);
+
+        Assert.Equal(["dev"], refreshed);
+    }
+
+    [Fact]
     public async Task Find_IsCaseInsensitiveAndUsesCoreForTheEmptyGroup()
     {
         var api = Cluster();

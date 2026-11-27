@@ -34,6 +34,7 @@ public class ResourceTypeAndObjectTests
     [Theory]
     [InlineData("Pod", "Pods")]
     [InlineData("Endpoints", "Endpoints")]
+    [InlineData("ComponentStatus", "Component Statuses")]
     [InlineData("Ingress", "Ingresses")]
     [InlineData("IngressClass", "Ingress Classes")]
     [InlineData("NetworkPolicy", "Network Policies")]

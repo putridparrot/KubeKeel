@@ -3,6 +3,7 @@
 @inject IKubernetesClientService KubernetesClientService
 @inject IApiDiscovery Discovery
 @inject IResourceWatcherPool WatcherPool
+@inject IResourceColumnResolver ColumnResolver
 
 @if (_error is not null)
 {
@@ -30,6 +31,9 @@ else
             <span class="watch-status" title="@watcher.LastError">
                 @switch (watcher.Status)
                 {
+                    case WatcherStatus.Synced when watcher.IsPolling:
+                        <span class="watch-dot live"></span><span title="This type can't be watched, so it's re-listed every few seconds">Polling · @_snapshot.Count</span>
+                        break;
                     case WatcherStatus.Synced:
                         <span class="watch-dot live"></span><span>Live · @_snapshot.Count</span>
                         break;
@@ -62,7 +66,7 @@ else
                         @foreach (var column in _columns)
                         {
                             <TemplateColumn TGridItem="KubeObject" Title="@column.Title" Sortable="true"
-                                            SortBy="@SortFor(column)" IsDefaultSortColumn="@(column == ResourceColumns.Name)">
+                                            SortBy="@SortFor(column)" IsDefaultSortColumn="@(column == _defaultSortColumn)">
                                 @column.Value(context)
                             </TemplateColumn>
                         }
@@ -115,6 +119,7 @@ else
     private string? _context;
     private ResourceType? _type;
     private IReadOnlyList<ResourceColumn> _columns = [];
+    private ResourceColumn? _defaultSortColumn;
     private WatcherLease? _lease;
     private IReadOnlyList<KubeObject> _snapshot = [];
     private long _renderedVersion = -1;
@@ -184,14 +189,15 @@ else
             return;
         }
 
-        if (!type.CanList || !type.CanWatch)
+        if (!type.CanList)
         {
-            _error = $"{type.Title} can't be listed and watched (verbs: {string.Join(", ", type.Verbs)}).";
+            _error = $"{type.Title} can't be listed (verbs: {string.Join(", ", type.Verbs)}).";
             return;
         }
 
+        _columns = await ColumnResolver.GetColumnsAsync(context, type, _disposed.Token);
+        _defaultSortColumn = _columns.FirstOrDefault(c => c.DefaultSort) ?? _columns.FirstOrDefault(c => c.Title == "Name");
         _type = type;
-        _columns = ResourceColumns.For(type);
         _namespace = type.Namespaced ? NullIfEmpty(KubernetesClientService.GetCurrentNamespace()) : null;
         Acquire();
 

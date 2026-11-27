@@ -51,12 +51,17 @@ public sealed class ResourceWatcherPool : IResourceWatcherPool, IAsyncDisposable
     /// <param name="apiFor">Resolves the API for a context name.</param>
     /// <param name="linger">How long an unused watcher keeps running before it's stopped (default 30s).</param>
     /// <param name="backoff">Retry backoff passed to each watcher (see <see cref="ResourceWatcher"/>).</param>
-    public ResourceWatcherPool(Func<string, IKubeApi> apiFor, TimeSpan? linger = null, Func<int, TimeSpan>? backoff = null)
+    /// <param name="pollInterval">Re-list interval for types that can't be watched.</param>
+    public ResourceWatcherPool(Func<string, IKubeApi> apiFor, TimeSpan? linger = null, Func<int, TimeSpan>? backoff = null,
+        TimeSpan? pollInterval = null)
     {
         _apiFor = apiFor;
         _linger = linger ?? TimeSpan.FromSeconds(30);
         _backoff = backoff;
+        _pollInterval = pollInterval;
     }
+
+    private readonly TimeSpan? _pollInterval;
 
     /// <summary>The number of watchers currently running (including lingering ones).</summary>
     public int Count
@@ -73,7 +78,7 @@ public sealed class ResourceWatcherPool : IResourceWatcherPool, IAsyncDisposable
         {
             if (!_entries.TryGetValue(key, out var entry))
             {
-                var watcher = new ResourceWatcher(() => _apiFor(contextName), type, scopedNamespace, _backoff);
+                var watcher = new ResourceWatcher(() => _apiFor(contextName), type, scopedNamespace, _backoff, pollInterval: _pollInterval);
                 entry = new Entry(watcher);
                 _entries[key] = entry;
                 watcher.Start();

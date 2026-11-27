@@ -67,10 +67,30 @@ public class KubernetesClientServiceTests
         using var manager = new ClusterManager([]);
         var service = new KubernetesClientService(manager);
 
-        var result = await service.GetPodsAsync();
+        var result = await service.GetNamespacesAsync();
 
         Assert.False(result.IsSuccess());
         Assert.Empty(result.Value.Items);
+        Assert.Empty(await service.GetNamespaceNamesAsync());
+    }
+
+    [Fact]
+    public void ContextChanged_IsRaisedOnlyWhenTheContextOrNamespaceChanges()
+    {
+        using var temp = new TempKubeConfig();
+        var a = temp.Write("a", TempKubeConfig.SingleContext("a", "ca", "ua"));
+        var b = temp.Write("b", TempKubeConfig.SingleContext("b", "cb", "ub"));
+        using var manager = new ClusterManager([a, b]);
+        var service = new KubernetesClientService(manager);
+        var raised = 0;
+        service.ContextChanged += (_, _) => raised++;
+
+        service.UseContext("a");      // already active, no namespace: no change
+        service.UseContext("b");
+        service.UseContext("b", "ns");
+        service.UseContext("b", "ns");
+
+        Assert.Equal(2, raised);
     }
 
     [Fact]

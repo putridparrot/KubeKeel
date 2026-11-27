@@ -46,6 +46,7 @@ public sealed record ResourceType
     private static string Pluralize(string words) => words switch
     {
         _ when words.EndsWith("ss", StringComparison.Ordinal) => words + "es",          // Ingress, IngressClass
+        _ when words.EndsWith("us", StringComparison.Ordinal) => words + "es",          // ComponentStatus
         _ when words.EndsWith('s') => words,                                             // Endpoints
         _ when words.Length > 1 && words.EndsWith('y') && !"aeiou".Contains(words[^2]) => words[..^1] + "ies", // NetworkPolicy
         _ => words + "s"

@@ -36,10 +36,17 @@ Projects:
 - `src/KubePilot.UI` – Razor components, pages and static assets (FluentUI)
 - `src/KubePilot.Desktop` – the Photino desktop host
 
-# Code Generation
+# Resource views
 
-As the moment, whilst I play with the AKS API's and KubernetesClient, the source code for the pages and NavBar are generated from the CodeGenerator project, so any changes to the general way things work should be changed in the YAML file and any relevent changes too the handlerbars template and/or actual code, should be changed in the YAML first, run the code generator and then copy the files to the relevent folder. 
+There are no hand-written pages per resource type. KubePilot discovers what each cluster serves
+(`/api` and `/apis`, including CRDs) and shows every listable type in one generic, live view:
 
-It's done this way so it's easy to make changes across all generaic list pages and is not automatically overwriting the originals to allow the developer to copy across the bits they might wish to test.
+- The list is kept up to date with Kubernetes watches (list, then watch; re-list when the watch expires),
+  so changes appear without refreshing. Types that can't be watched (e.g. metrics) are polled.
+- Built-in kinds get kubectl-like columns (`src/KubePilot.Core/Resources/ResourceColumns.cs`);
+  custom resources use the `additionalPrinterColumns` from their CRD; anything else shows Name/Age.
+- The navigation is grouped into Workloads, Network, Config, Storage, Access Control, Cluster, and one
+  section per custom resource API group (`ResourceCatalog.cs`).
 
-Obviously the intention is to move generalised code into shared libraries, but for now this has been a successful way of making changes and testing.
+To give a built-in kind better columns, add an entry to `ResourceColumns` and a test in
+`tests/KubePilot.Core.Tests`.

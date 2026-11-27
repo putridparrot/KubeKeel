@@ -19,6 +19,9 @@ public interface IApiDiscovery
 {
     /// <summary>Discovers (once, then cached) the resource types served by a context's cluster.</summary>
     Task<DiscoveryResult> GetAsync(string contextName, bool refresh = false, CancellationToken cancellationToken = default);
+
+    /// <summary>Raised with the context name after a refresh produced a new result.</summary>
+    event EventHandler<string>? Refreshed;
 }
 
 /// <summary>
@@ -40,6 +43,8 @@ public sealed class ApiDiscovery : IApiDiscovery
 
     public ApiDiscovery(Func<string, IKubeApi> apiFor) => _apiFor = apiFor;
 
+    public event EventHandler<string>? Refreshed;
+
     public async Task<DiscoveryResult> GetAsync(string contextName, bool refresh = false, CancellationToken cancellationToken = default)
     {
         if (refresh)
@@ -50,7 +55,13 @@ public sealed class ApiDiscovery : IApiDiscovery
         var entry = _cache.GetOrAdd(contextName, name => new Lazy<Task<DiscoveryResult>>(() => DiscoverAsync(_apiFor(name))));
         try
         {
-            return await entry.Value.WaitAsync(cancellationToken);
+            var result = await entry.Value.WaitAsync(cancellationToken);
+            if (refresh)
+            {
+                Refreshed?.Invoke(this, contextName);
+            }
+
+            return result;
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {

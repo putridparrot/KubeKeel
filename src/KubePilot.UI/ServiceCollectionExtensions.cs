@@ -25,6 +25,7 @@ public static class ServiceCollectionExtensions
         // generic, live resource views: discovery per context, and watchers shared between views
         services.AddSingleton<IApiDiscovery>(sp => new ApiDiscovery(sp.GetRequiredService<IClusterManager>()));
         services.AddSingleton<IResourceWatcherPool>(sp => new ResourceWatcherPool(sp.GetRequiredService<IClusterManager>()));
+        services.AddSingleton<IResourceColumnResolver>(sp => new ResourceColumnResolver(sp.GetRequiredService<IClusterManager>()));
 
         return services;
     }

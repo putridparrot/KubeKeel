@@ -1,95 +1,255 @@
 @implements IDisposable
 @inject IClusterManager ClusterManager
- 
-<div style="height: 100vh; overflow-y: auto; width:400px">
+@inject IKubernetesClientService KubernetesClientService
+@inject IApiDiscovery Discovery
+@inject IResourceWatcherPool WatcherPool
+
+<div class="nav-panel">
     <FluentNavMenu Width="400" Collapsible="false" Title="Navigation Menu" Margin="10px">
         <FluentNavLink Href="/" Match="NavLinkMatch.All" Class="bold-nav-link">Clusters</FluentNavLink>
 
-        @if (ClusterManager.Contexts.Count > 0)
+        @if (!string.IsNullOrEmpty(_context))
         {
-            @* live, generic views (preview); these replace the per-type pages in the next step *@
-            <FluentNavLink Href="/r/core/v1/pods" Class="bold-nav-link">Pods (live)</FluentNavLink>
-            <FluentNavLink Href="/r/apps/v1/deployments" Class="bold-nav-link">Deployments (live)</FluentNavLink>
-            <FluentNavLink Href="/r/core/v1/nodes" Class="bold-nav-link">Nodes (live)</FluentNavLink>
+            <div class="nav-context" title="Active context">@_context</div>
 
-            <FluentNavLink Href="/apiresources" Class="normal-nav-link">API Resources</FluentNavLink>
-            <FluentNavLink Href="/apiservices" Class="normal-nav-link">API Services</FluentNavLink>
-            <FluentNavLink Href="/certificatesigningrequests" Class="normal-nav-link">Certificate Signing Requests</FluentNavLink>
-            <FluentNavLink Href="/clusterrolebindings" Class="normal-nav-link">Cluster Role Bindings</FluentNavLink>
-            <FluentNavLink Href="/clusterroles" Class="normal-nav-link">Cluster Roles</FluentNavLink>
-            <FluentNavLink Href="/clustertrustbundles" Class="normal-nav-link">Cluster Trust Bundles</FluentNavLink>
-            <FluentNavLink Href="/componentstatuses" Class="normal-nav-link">Component Statuses</FluentNavLink>
-            <FluentNavLink Href="/configmaps" Class="normal-nav-link">Config Maps</FluentNavLink>
-            <FluentNavLink Href="/controllerrevisions" Class="normal-nav-link">Controller Revisions</FluentNavLink>
-            <FluentNavLink Href="/cronjobs" Class="normal-nav-link">Cron Jobs</FluentNavLink>
-            <FluentNavLink Href="/csidrivers" Class="normal-nav-link">CSI Drivers</FluentNavLink>
-            <FluentNavLink Href="/csinodes" Class="normal-nav-link">CSI Nodes</FluentNavLink>
-            <FluentNavLink Href="/csistoragecapacity" Class="normal-nav-link">CSI Storage Capacity</FluentNavLink>
-            <FluentNavLink Href="/customresourcedefinitions" Class="normal-nav-link">Custom Resource Definitions</FluentNavLink>
-            <FluentNavLink Href="/daemonsets" Class="normal-nav-link">Daemon Sets</FluentNavLink>
-            <FluentNavLink Href="/deployments" Class="normal-nav-link">Deployments</FluentNavLink>
-            <FluentNavLink Href="/deviceclasses" Class="normal-nav-link">Device Classes</FluentNavLink>
-            <FluentNavLink Href="/endpointslices" Class="normal-nav-link">Endpoint Slices</FluentNavLink>
-            <FluentNavLink Href="/endpoints" Class="normal-nav-link">Endpoints</FluentNavLink>
-            <FluentNavLink Href="/events" Class="normal-nav-link">Events</FluentNavLink>
-            <FluentNavLink Href="/flowschemas" Class="normal-nav-link">Flow Schemas</FluentNavLink>
-            <FluentNavLink Href="/horizontalpodautoscalers" Class="normal-nav-link">Horizontal Pod Autoscalers</FluentNavLink>
-            <FluentNavLink Href="/ingressclasses" Class="normal-nav-link">Ingress Classes</FluentNavLink>
-            <FluentNavLink Href="/ingresses" Class="normal-nav-link">Ingresses</FluentNavLink>
-            <FluentNavLink Href="/ipaddresses" Class="normal-nav-link">IP Addresses</FluentNavLink>
-            <FluentNavLink Href="/jobs" Class="normal-nav-link">Jobs</FluentNavLink>
-            <FluentNavLink Href="/leasecandidates" Class="normal-nav-link">Lease Candidates</FluentNavLink>
-            <FluentNavLink Href="/leases" Class="normal-nav-link">Leases</FluentNavLink>
-            <FluentNavLink Href="/limitranges" Class="normal-nav-link">Limit Ranges</FluentNavLink>
-            <FluentNavLink Href="/mutatingadmissionpolicies" Class="normal-nav-link">Mutating Admission Policies</FluentNavLink>
-            <FluentNavLink Href="/mutatingadmissionpolicybindings" Class="normal-nav-link">Mutating Admission Policy Bindings</FluentNavLink>
-            <FluentNavLink Href="/mutatingwebhookconfigurations" Class="normal-nav-link">Mutating Webhook Configurations</FluentNavLink>
-            <FluentNavLink Href="/namespaces" Class="normal-nav-link">Namespaces</FluentNavLink>
-            <FluentNavLink Href="/networkpolicies" Class="normal-nav-link">Network Policies</FluentNavLink>
-            <FluentNavLink Href="/nodes" Class="normal-nav-link">Nodes</FluentNavLink>
-            <FluentNavLink Href="/persistentvolumeclaims" Class="normal-nav-link">Persistent Volume Claims</FluentNavLink>
-            <FluentNavLink Href="/persistentvolumes" Class="normal-nav-link">Persistent Volumes</FluentNavLink>
-            <FluentNavLink Href="/poddisruptionbudgets" Class="normal-nav-link">Pod Disruption Budgets</FluentNavLink>
-            <FluentNavLink Href="/podtemplates" Class="normal-nav-link">Pod Templates</FluentNavLink>
-            <FluentNavLink Href="/pods" Class="normal-nav-link">Pods</FluentNavLink>
-            <FluentNavLink Href="/priorityclasses" Class="normal-nav-link">Priority Classes</FluentNavLink>
-            <FluentNavLink Href="/prioritylevelconfigurations" Class="normal-nav-link">Priority Level Configurations</FluentNavLink>
-            <FluentNavLink Href="/replicasets" Class="normal-nav-link">Replica Sets</FluentNavLink>
-            <FluentNavLink Href="/replicationcontrollers" Class="normal-nav-link">Replication Controllers</FluentNavLink>
-            <FluentNavLink Href="/resourceclaimtemplates" Class="normal-nav-link">Resource Claim Templates</FluentNavLink>
-            <FluentNavLink Href="/resourceclaims" Class="normal-nav-link">Resource Claims</FluentNavLink>
-            <FluentNavLink Href="/resourcequotas" Class="normal-nav-link">Resource Quotas</FluentNavLink>
-            <FluentNavLink Href="/resourceslices" Class="normal-nav-link">Resource Slices</FluentNavLink>
-            <FluentNavLink Href="/rolebindings" Class="normal-nav-link">Role Bindings</FluentNavLink>
-            <FluentNavLink Href="/roles" Class="normal-nav-link">Roles</FluentNavLink>
-            <FluentNavLink Href="/runtimeclasses" Class="normal-nav-link">Runtime Classes</FluentNavLink>
-            <FluentNavLink Href="/secrets" Class="normal-nav-link">Secrets</FluentNavLink>
-            <FluentNavLink Href="/serviceaccounts" Class="normal-nav-link">Service Accounts</FluentNavLink>
-            <FluentNavLink Href="/servicecidrs" Class="normal-nav-link">Service CIDRS</FluentNavLink>
-            <FluentNavLink Href="/services" Class="normal-nav-link">Services</FluentNavLink>
-            <FluentNavLink Href="/statefulsets" Class="normal-nav-link">Stateful Sets</FluentNavLink>
-            <FluentNavLink Href="/storageclasses" Class="normal-nav-link">Storage Classes</FluentNavLink>
-            <FluentNavLink Href="/storageversionmigrations" Class="normal-nav-link">Storage Version Migrations</FluentNavLink>
-            <FluentNavLink Href="/storageversions" Class="normal-nav-link">Storage Versions</FluentNavLink>
-            <FluentNavLink Href="/validatingadmissionpolicies" Class="normal-nav-link">Validating Admission Policies</FluentNavLink>
-            <FluentNavLink Href="/validatingadmissionpolicybindings" Class="normal-nav-link">Validating Admission Policy Bindings</FluentNavLink>
-            <FluentNavLink Href="/validatingwebhookconfigurations" Class="normal-nav-link">Validating Webhook Configurations</FluentNavLink>
-            <FluentNavLink Href="/volumeattachments" Class="normal-nav-link">Volume Attachments</FluentNavLink>
-            <FluentNavLink Href="/volumeattributes" Class="normal-nav-link">Volume Attributes</FluentNavLink>
+            <div class="nav-search">
+                <FluentSearch @bind-Value="_search" @oninput="OnSearchInput" Placeholder="Find a resource type..." Style="width: 100%" />
+            </div>
+
+            @if (_error is not null)
+            {
+                <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@_error</FluentMessageBar>
+            }
+            else if (_categories is null)
+            {
+                <FluentProgress />
+            }
+            else
+            {
+                var searching = !string.IsNullOrWhiteSpace(_search);
+                foreach (var category in _categories)
+                {
+                    var types = category.Types.Where(t => ResourceCatalog.MatchesSearch(t, _search)).ToList();
+                    if (types.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    var name = category.Name;
+                    <FluentNavGroup Title="@name" Expanded="@(searching || _expanded.Contains(name))"
+                                    ExpandedChanged="@(expanded => OnExpandedChanged(name, expanded))">
+                        @foreach (var type in types)
+                        {
+                            <FluentNavLink Href="@type.RoutePath" Class="normal-nav-link" Tooltip="@($"{type.KubectlName} ({type.GroupVersion})")">@type.Title</FluentNavLink>
+                        }
+                    </FluentNavGroup>
+                }
+
+                <FluentNavLink Href="/api-resources" Class="normal-nav-link">API Resources</FluentNavLink>
+            }
         }
     </FluentNavMenu>
 </div>
 
-@code {
-    protected override void OnInitialized()
-    {
-        ClusterManager.ContextsChanged += OnContextsChanged;
+<style>
+    .nav-panel {
+        height: 100vh;
+        overflow-y: auto;
+        width: 400px;
     }
 
-    private void OnContextsChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
+    .nav-context {
+        margin: 4px 12px 8px;
+        font-size: 12px;
+        color: var(--neutral-foreground-hint);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .nav-search {
+        margin: 0 12px 8px;
+    }
+</style>
+
+@code {
+    private string? _context;
+    private IReadOnlyList<ResourceCategory>? _categories;
+    private string? _error;
+    private string _search = string.Empty;
+    private readonly HashSet<string> _expanded = ["Workloads"];
+    private int _loadGeneration;
+
+    // watching CRDs lets newly installed custom resources appear in the nav without a manual refresh
+    private WatcherLease? _crdLease;
+    private string? _crdSignature;
+    private CancellationTokenSource? _crdDebounce;
+
+    protected override async Task OnInitializedAsync()
+    {
+        ClusterManager.ContextsChanged += OnContextsChanged;
+        KubernetesClientService.ContextChanged += OnContextsChanged;
+        Discovery.Refreshed += OnDiscoveryRefreshed;
+        await LoadAsync();
+    }
+
+    // another view (e.g. API Resources) refreshed discovery: pick up the new types without a spinner
+    private void OnDiscoveryRefreshed(object? sender, string context) => InvokeAsync(async () =>
+    {
+        if (context != _context)
+        {
+            return;
+        }
+
+        try
+        {
+            _categories = ResourceCatalog.Categorize((await Discovery.GetAsync(context)).Types);
+            _error = null;
+        }
+        catch (Exception e)
+        {
+            _error = $"Couldn't discover resources: {e.Message}";
+        }
+
+        StateHasChanged();
+    });
+
+    private void WatchCrds(DiscoveryResult discovery)
+    {
+        StopWatchingCrds();
+        var crds = discovery.Find("apiextensions.k8s.io", "v1", "customresourcedefinitions");
+        if (_context is null || crds is null || !crds.CanWatch)
+        {
+            return;
+        }
+
+        _crdLease = WatcherPool.Acquire(_context, crds);
+        _crdSignature = _crdLease.Watcher.Status == WatcherStatus.Synced ? CrdSignature(_crdLease.Watcher) : null;
+        _crdLease.Watcher.Changed += OnCrdsChanged;
+    }
+
+    private void StopWatchingCrds()
+    {
+        if (_crdLease is not null)
+        {
+            _crdLease.Watcher.Changed -= OnCrdsChanged;
+            _crdLease.Dispose();
+            _crdLease = null;
+        }
+    }
+
+    // only names and served versions matter; CRD status updates shouldn't trigger rediscovery
+    private static string CrdSignature(ResourceWatcher watcher) =>
+        string.Join("|", watcher.Snapshot()
+            .Select(crd => crd.Name + ":" + string.Join(",", crd.GetArray("spec", "versions")
+                .Where(v => v.TryGetProperty("served", out var served) && served.ValueKind == System.Text.Json.JsonValueKind.True)
+                .Select(v => v.TryGetProperty("name", out var name) ? name.GetString() : null)))
+            .Order(StringComparer.Ordinal));
+
+    private void OnCrdsChanged(object? sender, EventArgs e)
+    {
+        if (sender is not ResourceWatcher { Status: WatcherStatus.Synced } watcher)
+        {
+            return;
+        }
+
+        var signature = CrdSignature(watcher);
+        if (_crdSignature is null)
+        {
+            _crdSignature = signature; // first sync: just record the baseline
+            return;
+        }
+
+        if (signature == _crdSignature)
+        {
+            return;
+        }
+
+        _crdSignature = signature;
+        var context = _context;
+
+        // debounce: installing a chart often adds several CRDs at once, and the API needs a moment to serve them
+        _crdDebounce?.Cancel();
+        var debounce = _crdDebounce = new CancellationTokenSource();
+        _ = Task.Delay(TimeSpan.FromSeconds(2), debounce.Token).ContinueWith(async _ =>
+        {
+            if (context is not null)
+            {
+                try
+                {
+                    await Discovery.GetAsync(context, refresh: true); // raises Refreshed, which updates the nav
+                }
+                catch (Exception)
+                {
+                    // the next CRD change or a manual refresh will try again
+                }
+            }
+        }, debounce.Token, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+    }
+
+    private void OnContextsChanged(object? sender, EventArgs e) => InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    private async Task LoadAsync()
+    {
+        var generation = ++_loadGeneration;
+        _context = KubernetesClientService.GetCurrentContext();
+        _categories = null;
+        _error = null;
+
+        if (string.IsNullOrEmpty(_context) || ClusterManager.Contexts.All(c => c.Name != _context))
+        {
+            _context = null;
+            StopWatchingCrds();
+            return;
+        }
+
+        try
+        {
+            var discovery = await Discovery.GetAsync(_context);
+            if (generation == _loadGeneration) // ignore a slow load for a context we've since left
+            {
+                _categories = ResourceCatalog.Categorize(discovery.Types);
+                WatchCrds(discovery);
+            }
+        }
+        catch (Exception e)
+        {
+            if (generation == _loadGeneration)
+            {
+                _error = $"Couldn't discover resources: {e.Message}";
+            }
+        }
+    }
+
+    private void OnSearchInput(ChangeEventArgs args) => _search = args.Value as string ?? string.Empty;
+
+    private void OnExpandedChanged(string category, bool expanded)
+    {
+        if (!string.IsNullOrWhiteSpace(_search))
+        {
+            return; // search forces groups open; don't remember that as the user's choice
+        }
+
+        if (expanded)
+        {
+            _expanded.Add(category);
+        }
+        else
+        {
+            _expanded.Remove(category);
+        }
+    }
 
     public void Dispose()
     {
         ClusterManager.ContextsChanged -= OnContextsChanged;
+        KubernetesClientService.ContextChanged -= OnContextsChanged;
+        Discovery.Refreshed -= OnDiscoveryRefreshed;
+        _crdDebounce?.Cancel();
+        StopWatchingCrds();
     }
 }

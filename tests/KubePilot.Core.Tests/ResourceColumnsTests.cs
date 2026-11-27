@@ -160,6 +160,122 @@ public class ResourceColumnsTests
         Assert.Equal("0/1", ready.Value(Obj("""{"metadata":{"name":"d"},"spec":{},"status":{}}""")));
     }
 
+    private static string? Column(string group, string kind, string title, string json, bool namespaced = true)
+    {
+        var type = new ResourceType { Group = group, Version = "v1", Kind = kind, Plural = kind.ToLowerInvariant() + "s", Namespaced = namespaced };
+        return ResourceColumns.For(type).Single(c => c.Title == title).Value(Obj(json));
+    }
+
+    [Fact]
+    public void Service_PortsAndExternalIp_LookLikeKubectl()
+    {
+        const string lb = """
+            {"metadata":{"name":"s"},"spec":{"type":"LoadBalancer","ports":[{"port":80,"nodePort":30080,"protocol":"TCP"},{"port":53,"protocol":"UDP"}]},
+             "status":{"loadBalancer":{"ingress":[{"ip":"1.2.3.4"}]}}}
+            """;
+        const string pending = """{"metadata":{"name":"s"},"spec":{"type":"LoadBalancer"}}""";
+        const string clusterIp = """{"metadata":{"name":"s"},"spec":{"type":"ClusterIP"}}""";
+
+        Assert.Equal("80:30080/TCP,53/UDP", Column("", "Service", "Ports", lb));
+        Assert.Equal("1.2.3.4", Column("", "Service", "External IP", lb));
+        Assert.Equal("<pending>", Column("", "Service", "External IP", pending));
+        Assert.Equal("<none>", Column("", "Service", "External IP", clusterIp));
+        Assert.Equal("<none>", Column("", "Service", "Ports", clusterIp));
+    }
+
+    [Fact]
+    public void Endpoints_AreAbbreviatedAfterThree()
+    {
+        const string endpoints = """
+            {"metadata":{"name":"e"},"subsets":[{"addresses":[{"ip":"10.0.0.1"},{"ip":"10.0.0.2"},{"ip":"10.0.0.3"},{"ip":"10.0.0.4"}],"ports":[{"port":8080}]}]}
+            """;
+
+        Assert.Equal("10.0.0.1:8080,10.0.0.2:8080,10.0.0.3:8080 + 1 more...", Column("", "Endpoints", "Endpoints", endpoints));
+        Assert.Equal("<none>", Column("", "Endpoints", "Endpoints", """{"metadata":{"name":"e"}}"""));
+    }
+
+    [Fact]
+    public void ConfigMap_DataCountsDataAndBinaryData()
+    {
+        Assert.Equal("3", Column("", "ConfigMap", "Data", """{"metadata":{"name":"c"},"data":{"a":"1","b":"2"},"binaryData":{"c":"AA=="}}"""));
+        Assert.Equal("0", Column("", "ConfigMap", "Data", """{"metadata":{"name":"c"}}"""));
+    }
+
+    [Theory]
+    [InlineData("""{"status":{"conditions":[{"type":"Complete","status":"True"}]}}""", "Complete")]
+    [InlineData("""{"status":{"conditions":[{"type":"Failed","status":"True"}]}}""", "Failed")]
+    [InlineData("""{"status":{"active":1}}""", "Running")]
+    [InlineData("""{"status":{}}""", "Pending")]
+    public void Job_Status(string status, string expected)
+    {
+        var job = Obj("""{"metadata":{"name":"j"},""" + status[1..]);
+
+        Assert.Equal(expected, ResourceColumns.JobStatus(job));
+    }
+
+    [Fact]
+    public void Bindings_SplitSubjectsByKind()
+    {
+        const string binding = """
+            {"metadata":{"name":"b"},"roleRef":{"kind":"ClusterRole","name":"admin"},"subjects":[
+              {"kind":"User","name":"alice"},{"kind":"Group","name":"devs"},{"kind":"ServiceAccount","name":"bot","namespace":"ci"},{"kind":"User","name":"bob"}]}
+            """;
+
+        Assert.Equal("ClusterRole/admin", Column("rbac.authorization.k8s.io", "ClusterRoleBinding", "Role", binding, namespaced: false));
+        Assert.Equal("alice,bob", Column("rbac.authorization.k8s.io", "ClusterRoleBinding", "Users", binding, namespaced: false));
+        Assert.Equal("devs", Column("rbac.authorization.k8s.io", "ClusterRoleBinding", "Groups", binding, namespaced: false));
+        Assert.Equal("ci/bot", Column("rbac.authorization.k8s.io", "ClusterRoleBinding", "Service Accounts", binding, namespaced: false));
+    }
+
+    [Fact]
+    public void Events_SortByLastSeenByDefault_AndShowTheObject()
+    {
+        var events = new ResourceType { Group = "", Version = "v1", Kind = "Event", Plural = "events", Namespaced = true };
+        var columns = ResourceColumns.For(events);
+
+        Assert.Equal("Last Seen", Assert.Single(columns, c => c.DefaultSort).Title);
+        Assert.Equal("pod/web-1", Column("", "Event", "Object", """{"metadata":{"name":"x"},"involvedObject":{"kind":"Pod","name":"web-1"}}"""));
+    }
+
+    [Fact]
+    public void EventTime_PrefersLastTimestampThenEventTime()
+    {
+        var withLast = Obj("""{"metadata":{"name":"e","creationTimestamp":"2025-01-01T00:00:00Z"},"lastTimestamp":"2025-01-03T00:00:00Z","eventTime":"2025-01-02T00:00:00Z"}""");
+        var withEventTime = Obj("""{"metadata":{"name":"e","creationTimestamp":"2025-01-01T00:00:00Z"},"eventTime":"2025-01-02T00:00:00.000000Z"}""");
+
+        Assert.Equal(new DateTimeOffset(2025, 1, 3, 0, 0, 0, TimeSpan.Zero), ResourceColumns.EventTime(withLast));
+        Assert.Equal(new DateTimeOffset(2025, 1, 2, 0, 0, 0, TimeSpan.Zero), ResourceColumns.EventTime(withEventTime));
+    }
+
+    [Fact]
+    public void PodMetrics_SumContainerUsage()
+    {
+        const string metrics = """
+            {"metadata":{"name":"p"},"window":"30s","containers":[
+              {"name":"a","usage":{"cpu":"250m","memory":"64Mi"}},{"name":"b","usage":{"cpu":"500000000n","memory":"32Mi"}}]}
+            """;
+
+        Assert.Equal("750m", Column("metrics.k8s.io", "PodMetrics", "CPU", metrics));
+        Assert.Equal("96Mi", Column("metrics.k8s.io", "PodMetrics", "Memory", metrics));
+    }
+
+    [Fact]
+    public void PersistentVolume_AbbreviatesAccessModesAndShowsClaim()
+    {
+        const string pv = """{"metadata":{"name":"pv"},"spec":{"accessModes":["ReadWriteOnce","ReadOnlyMany"],"claimRef":{"namespace":"db","name":"data"}}}""";
+
+        Assert.Equal("RWO,ROX", Column("", "PersistentVolume", "Access Modes", pv, namespaced: false));
+        Assert.Equal("db/data", Column("", "PersistentVolume", "Claim", pv, namespaced: false));
+    }
+
+    [Fact]
+    public void StorageClass_MarksTheDefault()
+    {
+        const string sc = """{"metadata":{"name":"standard","annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}""";
+
+        Assert.Equal("standard (default)", Column("storage.k8s.io", "StorageClass", "Name", sc, namespaced: false));
+    }
+
     [Fact]
     public void Age_SortsByCreationTime_NotText()
     {
