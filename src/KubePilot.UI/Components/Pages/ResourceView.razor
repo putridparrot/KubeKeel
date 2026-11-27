@@ -4,6 +4,7 @@
 @inject IApiDiscovery Discovery
 @inject IResourceWatcherPool WatcherPool
 @inject IResourceColumnResolver ColumnResolver
+@inject IJSRuntime JS
 
 @if (_error is not null)
 {
@@ -18,7 +19,8 @@ else
 {
     var watcher = _lease.Watcher;
 
-    <ListComponent Title="@_type.Title" IsLoading="@(watcher.Status == WatcherStatus.Starting)" KubectlHint="@KubectlHint" Selected="@_selected" OnRefresh="Refresh">
+    <ListComponent Title="@_type.Title" IsLoading="@(watcher.Status == WatcherStatus.Starting)" KubectlHint="@KubectlHint"
+                   Selected="@_selected" ShowYaml="false" OnRefresh="Refresh">
         <Actions>
             @if (_type.Namespaced)
             {
@@ -55,32 +57,72 @@ else
                 </FluentMessageBar>
             }
 
-            <div class="resource-grid">
-                <FluentDataGrid @key="@GridKey" TGridItem="KubeObject" Items="@FilteredItems" ItemKey="@(o => o.Key)"
-                                Virtualize="true" ItemSize="34" GenerateHeader="GenerateHeaderOption.Sticky"
-                                ResizableColumns="true" OnRowClick="OnRowClick" RowClass="@RowClass">
-                    <EmptyContent>
-                        <div>@(string.IsNullOrEmpty(_filter) ? Consts.NoDataToShow : "Nothing matches the filter")</div>
-                    </EmptyContent>
-                    <ChildContent>
-                        @foreach (var column in _columns)
-                        {
-                            <TemplateColumn TGridItem="KubeObject" Title="@column.Title" Sortable="true"
-                                            SortBy="@SortFor(column)" IsDefaultSortColumn="@(column == _defaultSortColumn)">
-                                @column.Value(context)
-                            </TemplateColumn>
-                        }
-                    </ChildContent>
-                </FluentDataGrid>
+            <div class="resource-split" tabindex="-1" @onkeydown="OnKeyDown">
+                <div class="resource-grid">
+                    <FluentDataGrid @key="@GridKey" TGridItem="KubeObject" Items="@FilteredItems" ItemKey="@(o => o.Key)"
+                                    Virtualize="true" ItemSize="34" GenerateHeader="GenerateHeaderOption.Sticky"
+                                    ResizableColumns="true" OnRowClick="OnRowClick" RowClass="@RowClass">
+                        <EmptyContent>
+                            <div>@(string.IsNullOrEmpty(_filter) ? Consts.NoDataToShow : "Nothing matches the filter")</div>
+                        </EmptyContent>
+                        <ChildContent>
+                            @foreach (var column in _columns)
+                            {
+                                <TemplateColumn TGridItem="KubeObject" Title="@column.Title" Sortable="true"
+                                                SortBy="@SortFor(column)" IsDefaultSortColumn="@(column == _defaultSortColumn)">
+                                    @column.Value(context)
+                                </TemplateColumn>
+                            }
+                        </ChildContent>
+                    </FluentDataGrid>
+                </div>
+
+                @if (_selected is not null)
+                {
+                    <div class="splitter" @ref="_splitter" title="Drag to resize"></div>
+                    <div class="details-panel" @ref="_panel">
+                        <DetailsDrawer Item="_selected" Type="_type" ContextName="@(_context!)" Columns="_columns" Discovery="_discovery"
+                                       Deleted="_selectedDeleted" OnClose="CloseDetails" />
+                    </div>
+                }
             </div>
         </ChildContent>
     </ListComponent>
 }
 
 <style>
-    .resource-grid {
+    .resource-split {
+        display: flex;
         height: calc(100vh - 150px);
+        min-height: 0;
+        outline: none;
+    }
+
+    .resource-grid {
+        flex: 1;
+        min-width: 0;
         overflow: auto;
+    }
+
+    .splitter {
+        width: 6px;
+        cursor: col-resize;
+        flex: none;
+        background: var(--neutral-stroke-divider-rest);
+        border-radius: 3px;
+        margin: 0 2px;
+    }
+
+    .splitter:hover {
+        background: var(--accent-fill-rest);
+    }
+
+    .details-panel {
+        flex: none;
+        width: 45%;
+        min-width: 380px;
+        min-height: 0;
+        overflow: hidden;
     }
 
     .watch-status {
@@ -115,8 +157,12 @@ else
     [Parameter] public string Version { get; set; } = string.Empty;
     [Parameter] public string Plural { get; set; } = string.Empty;
 
+    /// <summary>An object to open on arrival, as "namespace/name" or "name" (used by owner links).</summary>
+    [SupplyParameterFromQuery(Name = "select")] public string? Select { get; set; }
+
     private string? _route;
     private string? _context;
+    private DiscoveryResult? _discovery;
     private ResourceType? _type;
     private IReadOnlyList<ResourceColumn> _columns = [];
     private ResourceColumn? _defaultSortColumn;
@@ -124,10 +170,16 @@ else
     private IReadOnlyList<KubeObject> _snapshot = [];
     private long _renderedVersion = -1;
     private KubeObject? _selected;
+    private bool _selectedDeleted;
+    private string? _pendingSelect;
+    private string? _lastSelectParameter;
     private string? _namespace;
     private string[] _namespaces = [];
     private string _filter = string.Empty;
     private string? _error;
+    private ElementReference _splitter;
+    private ElementReference _panel;
+    private bool _splitterAttached;
     private readonly CancellationTokenSource _disposed = new();
 
     private string GridKey => $"{_context}|{_type?.RoutePath}|{_namespace}";
@@ -152,10 +204,17 @@ else
 
     protected override async Task OnParametersSetAsync()
     {
+        if (Select != _lastSelectParameter)
+        {
+            _lastSelectParameter = Select;
+            _pendingSelect = NullIfEmpty(Select);
+        }
+
         var route = $"{Group}/{Version}/{Plural}";
         var context = KubernetesClientService.GetCurrentContext();
         if (route == _route && context == _context)
         {
+            TrySelectPending();
             return; // same view; navigation within the page doesn't restart the watch
         }
 
@@ -171,10 +230,9 @@ else
             return;
         }
 
-        DiscoveryResult discovery;
         try
         {
-            discovery = await Discovery.GetAsync(context, cancellationToken: _disposed.Token);
+            _discovery = await Discovery.GetAsync(context, cancellationToken: _disposed.Token);
         }
         catch (Exception e) when (!_disposed.IsCancellationRequested)
         {
@@ -182,7 +240,7 @@ else
             return;
         }
 
-        var type = discovery.Find(Group, Version, Plural);
+        var type = _discovery.Find(Group, Version, Plural);
         if (type is null)
         {
             _error = $"The cluster doesn't serve {Plural} in {Group}/{Version}.";
@@ -207,13 +265,46 @@ else
         }
     }
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_selected is null)
+        {
+            _splitterAttached = false;
+        }
+        else if (!_splitterAttached)
+        {
+            _splitterAttached = true;
+            await JS.InvokeVoidAsync("kubePilot.splitter.attach", _splitter, _panel, "kubepilot.detailsWidth", 380);
+        }
+    }
+
     private void Acquire()
     {
         ReleaseLease();
+
+        // an owner link may point into a namespace the list is currently filtered away from
+        if (_pendingSelect is { } pending && _type!.Namespaced && _namespace is not null &&
+            pending.Contains('/') && pending[..pending.IndexOf('/')] != _namespace)
+        {
+            _namespace = null;
+        }
+
         _lease = WatcherPool.Acquire(_context!, _type!, _namespace);
         _snapshot = _lease.Watcher.Snapshot();
         _renderedVersion = _lease.Watcher.Version;
         _selected = null;
+        _selectedDeleted = false;
+        TrySelectPending();
+    }
+
+    private void TrySelectPending()
+    {
+        if (_pendingSelect is { } key && _lease?.Watcher.TryGet(key, out var item) == true)
+        {
+            _selected = item;
+            _selectedDeleted = false;
+            _pendingSelect = null;
+        }
     }
 
     private void ReleaseLease()
@@ -241,11 +332,20 @@ else
 
                     _renderedVersion = watcher.Version;
                     _snapshot = watcher.Snapshot();
+                    TrySelectPending();
 
-                    // keep the selection pointing at the latest version of the object (or clear it if deleted)
+                    // keep the drawer on the latest version of the object; if it's deleted, keep showing the last state
                     if (_selected is not null)
                     {
-                        _selected = watcher.TryGet(_selected.Key, out var latest) ? latest : null;
+                        if (watcher.TryGet(_selected.Key, out var latest))
+                        {
+                            _selected = latest;
+                            _selectedDeleted = false;
+                        }
+                        else if (watcher.Status == WatcherStatus.Synced)
+                        {
+                            _selectedDeleted = true;
+                        }
                     }
 
                     StateHasChanged();
@@ -281,7 +381,22 @@ else
         if (row.Item is { } item)
         {
             _selected = _selected?.Key == item.Key ? null : item;
+            _selectedDeleted = false;
         }
+    }
+
+    private void OnKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            CloseDetails();
+        }
+    }
+
+    private void CloseDetails()
+    {
+        _selected = null;
+        _selectedDeleted = false;
     }
 
     private string? RowClass(KubeObject item) => _selected?.Key == item.Key ? "selected-row" : null;

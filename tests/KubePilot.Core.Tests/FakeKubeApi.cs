@@ -47,6 +47,38 @@ internal sealed class FakeKubeApi : IKubeApi
         }
     }
 
+    private readonly Channel<FakeLogStream> _logStreams = Channel.CreateUnbounded<FakeLogStream>();
+
+    /// <summary>Optionally fails a line stream as it's opened.</summary>
+    public Func<string, Exception?> OnStreamOpen { get; set; } = _ => null;
+
+    public ConcurrentQueue<string> Streams { get; } = new();
+
+    public async IAsyncEnumerable<string> StreamLinesAsync(string pathAndQuery,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        Streams.Enqueue(pathAndQuery);
+        if (OnStreamOpen(pathAndQuery) is { } failure)
+        {
+            throw failure;
+        }
+
+        var stream = new FakeLogStream(pathAndQuery);
+        await _logStreams.Writer.WriteAsync(stream, cancellationToken);
+
+        await foreach (var line in stream.Lines.Reader.ReadAllAsync(cancellationToken))
+        {
+            yield return line;
+        }
+    }
+
+    /// <summary>Waits for the code under test to open its next line stream (e.g. pod logs).</summary>
+    public async Task<FakeLogStream> NextStreamAsync()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        return await _logStreams.Reader.ReadAsync(timeout.Token);
+    }
+
     /// <summary>Waits for the code under test to open its next watch.</summary>
     public async Task<FakeWatch> NextWatchAsync()
     {
@@ -82,6 +114,23 @@ internal sealed class FakeWatch(string path)
 
     /// <summary>The connection dropping.</summary>
     public void Fail(Exception exception) => Events.Writer.TryComplete(exception);
+}
+
+internal sealed class FakeLogStream(string path)
+{
+    public string Path { get; } = path;
+    public Channel<string> Lines { get; } = Channel.CreateUnbounded<string>();
+
+    public void Send(params string[] lines)
+    {
+        foreach (var line in lines)
+        {
+            Lines.Writer.TryWrite(line);
+        }
+    }
+
+    public void End() => Lines.Writer.TryComplete();
+    public void Fail(Exception exception) => Lines.Writer.TryComplete(exception);
 }
 
 internal static class Eventually

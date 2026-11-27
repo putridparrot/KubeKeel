@@ -1,0 +1,158 @@
+@using System.Text.Json
+
+<div class="overview">
+    <section>
+        <h4>Details</h4>
+        <dl class="facts">
+            <dt>Kind</dt><dd>@Item.Kind <span class="hint">@Item.ApiVersion</span></dd>
+            <dt>Name</dt><dd>@Item.Name</dd>
+            @if (Item.Namespace is not null)
+            {
+                <dt>Namespace</dt><dd>@Item.Namespace</dd>
+            }
+            <dt>Created</dt>
+            <dd>@Item.Age ago <span class="hint">@Item.CreationTimestamp?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</span></dd>
+            @if (Item.DeletionTimestamp is not null)
+            {
+                <dt>Deleting</dt><dd class="warn">since @Item.DeletionTimestamp?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</dd>
+            }
+            <dt>UID</dt><dd class="mono">@Item.Uid</dd>
+
+            @foreach (var owner in Item.GetArray("metadata", "ownerReferences"))
+            {
+                var kind = Str(owner, "kind");
+                var name = Str(owner, "name");
+                var href = OwnerHref(owner);
+                <dt>Owner</dt>
+                <dd>
+                    @if (href is not null)
+                    {
+                        <a href="@href">@kind/@name</a>
+                    }
+                    else
+                    {
+                        <span>@kind/@name</span>
+                    }
+                </dd>
+            }
+
+            @foreach (var column in Summary)
+            {
+                var value = column.Value(Item);
+                if (!string.IsNullOrEmpty(value))
+                {
+                    <dt>@column.Title</dt><dd>@value</dd>
+                }
+            }
+        </dl>
+    </section>
+
+    @if (Item.Labels.Count > 0)
+    {
+        <section>
+            <h4>Labels</h4>
+            <div class="pills">
+                @foreach (var (key, value) in Item.Labels.OrderBy(l => l.Key))
+                {
+                    <span class="pill" title="@key=@value">@key=@value</span>
+                }
+            </div>
+        </section>
+    }
+
+    @if (Item.Annotations.Count > 0)
+    {
+        <section>
+            <h4>Annotations</h4>
+            <dl class="facts annotations">
+                @foreach (var (key, value) in Item.Annotations.OrderBy(a => a.Key))
+                {
+                    <dt title="@key">@key</dt>
+                    <dd title="@Truncate(value, 2000)">@(value.Length > 200 ? $"{value[..200]}… ({value.Length:N0} chars)" : value)</dd>
+                }
+            </dl>
+        </section>
+    }
+
+    @if (Item.GetArray("status", "conditions").Any())
+    {
+        <section>
+            <h4>Conditions</h4>
+            <table class="mini">
+                <thead><tr><th>Type</th><th>Status</th><th>Reason</th><th>Message</th><th>Since</th></tr></thead>
+                <tbody>
+                    @foreach (var condition in Item.GetArray("status", "conditions"))
+                    {
+                        var status = Str(condition, "status");
+                        <tr>
+                            <td>@Str(condition, "type")</td>
+                            <td class="@(status == "True" ? "ok" : status == "False" ? "warn" : "")">@status</td>
+                            <td>@Str(condition, "reason")</td>
+                            <td>@Str(condition, "message")</td>
+                            <td>@Since(Str(condition, "lastTransitionTime"))</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </section>
+    }
+
+    @if (Item is { Kind: "Pod", ApiVersion: "v1" })
+    {
+        <PodContainers Pod="Item" />
+    }
+</div>
+
+<style>
+    .overview { display: flex; flex-direction: column; gap: 16px; overflow: auto; height: 100%; padding-right: 4px; }
+    .overview h4 { margin: 0 0 6px; }
+    .facts { display: grid; grid-template-columns: minmax(110px, max-content) 1fr; gap: 4px 12px; margin: 0; }
+    .facts dt { color: var(--neutral-foreground-hint); }
+    .facts dd { margin: 0; overflow-wrap: anywhere; }
+    .annotations dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+    .hint { color: var(--neutral-foreground-hint); margin-left: 6px; font-size: 12px; }
+    .mono { font-family: Consolas, Menlo, monospace; font-size: 12px; }
+    .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill { background: var(--neutral-fill-secondary-rest); border-radius: 10px; padding: 2px 8px; font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    table.mini { border-collapse: collapse; width: 100%; font-size: 13px; }
+    table.mini th { text-align: left; color: var(--neutral-foreground-hint); font-weight: 600; padding: 4px 8px 4px 0; }
+    table.mini td { padding: 4px 8px 4px 0; vertical-align: top; border-top: 1px solid var(--neutral-stroke-divider-rest); }
+    .ok { color: var(--success, #107c10); }
+    .warn { color: var(--error, #d13438); }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+
+    /// <summary>The list's columns for this type; their values make a kind-specific summary.</summary>
+    [Parameter] public IReadOnlyList<ResourceColumn> Columns { get; set; } = [];
+
+    /// <summary>Used to turn owner references into links to the owner's list.</summary>
+    [Parameter] public DiscoveryResult? Discovery { get; set; }
+
+    private static readonly HashSet<string> SkippedColumns = ["Namespace", "Name", "Age"];
+
+    private IEnumerable<ResourceColumn> Summary => Columns.Where(c => !SkippedColumns.Contains(c.Title));
+
+    private string? OwnerHref(JsonElement owner)
+    {
+        var type = Discovery?.FindKind(Str(owner, "apiVersion"), Str(owner, "kind"));
+        var name = Str(owner, "name");
+        if (type is null || name is null)
+        {
+            return null;
+        }
+
+        // owners are in the same namespace (or cluster-scoped)
+        var key = KubeObject.KeyFor(type.Namespaced ? Item.Namespace : null, name);
+        return $"{type.RoutePath}?select={Uri.EscapeDataString(key)}";
+    }
+
+    private static string? Str(JsonElement element, string property) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var value) ? value.ValueKind == JsonValueKind.String ? value.GetString() : value.GetRawText() : null;
+
+    private static string Since(string? time) =>
+        DateTimeOffset.TryParse(time, out var t) ? ((DateTime?)t.UtcDateTime).ToAge() : string.Empty;
+
+    private static string Truncate(string value, int max) => value.Length > max ? value[..max] + "…" : value;
+}

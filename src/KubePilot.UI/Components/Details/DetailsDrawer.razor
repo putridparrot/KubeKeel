@@ -1,0 +1,99 @@
+@inject IClipboardService ClipboardService
+
+<div class="drawer">
+    <div class="drawer-header">
+        <div class="drawer-title">
+            <div class="drawer-kind">@Type.Kind@(Item.Namespace is null ? "" : $" · {Item.Namespace}")</div>
+            <div class="drawer-name" title="@Item.Name">@Item.Name</div>
+        </div>
+        <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(Item.Name))" Title="Copy name">
+            <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
+        </FluentButton>
+        <FluentButton Appearance="Appearance.Stealth" OnClick="OnClose" Title="Close (Esc)">
+            <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" />
+        </FluentButton>
+    </div>
+
+    @if (Item.DeletionTimestamp is null && Deleted)
+    {
+        <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">This object has been deleted; showing its last known state.</FluentMessageBar>
+    }
+
+    <FluentTabs @bind-ActiveTabId="_tab" Size="TabSize.Medium" Class="drawer-tabs">
+        <FluentTab Id="overview" Label="Overview" />
+        <FluentTab Id="yaml" Label="YAML" />
+        <FluentTab Id="events" Label="Events" />
+        @if (HasLogs)
+        {
+            <FluentTab Id="logs" Label="Logs" />
+        }
+    </FluentTabs>
+
+    @* tab content is rendered here (not inside FluentTab) so only the active tab exists: hidden tabs don't stream *@
+    <div class="drawer-body">
+        @switch (_tab)
+        {
+            case "yaml":
+                <div class="yaml-view">
+                    <FluentButton Class="yaml-copy" OnClick="@(() => ClipboardService.ToClipboardAsync(Item.ToYaml()))">Copy</FluentButton>
+                    <pre>@Item.ToYaml()</pre>
+                </div>
+                break;
+            case "events":
+                <ObjectEvents Item="Item" ContextName="@ContextName" />
+                break;
+            case "logs" when HasLogs:
+                <LogViewer Item="Item" ContextName="@ContextName" />
+                break;
+            default:
+                <ObjectOverview Item="Item" Columns="Columns" Discovery="Discovery" />
+                break;
+        }
+    </div>
+</div>
+
+<style>
+    .drawer { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 8px; padding: 0 4px 0 12px; }
+    .drawer-header { display: flex; align-items: center; gap: 4px; }
+    .drawer-title { flex: 1; min-width: 0; }
+    .drawer-kind { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .drawer-name { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .drawer-body { flex: 1; min-height: 0; overflow: hidden; }
+    .yaml-view { position: relative; height: 100%; overflow: auto; }
+    .yaml-view pre { margin: 0; font-family: Consolas, Menlo, monospace; font-size: 12px; }
+    .yaml-copy { position: sticky; top: 0; float: right; z-index: 1; }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+    [Parameter, EditorRequired] public ResourceType Type { get; set; } = default!;
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+    [Parameter] public IReadOnlyList<ResourceColumn> Columns { get; set; } = [];
+    [Parameter] public DiscoveryResult? Discovery { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    /// <summary>The object no longer exists in the cluster (the list removed it).</summary>
+    [Parameter] public bool Deleted { get; set; }
+
+    private string _tab = "overview";
+    private string? _typeKey;
+
+    // pods have logs; so do workloads and Services, via the pods they select
+    private bool HasLogs => Item is { Kind: "Pod", ApiVersion: "v1" } || LabelSelector.PodSelectorOf(Item) is not null;
+
+    protected override void OnParametersSet()
+    {
+        // keep the chosen tab while moving between objects of the same type (e.g. pod to pod with Logs open)
+        var typeKey = Type.RoutePath;
+        if (typeKey != _typeKey)
+        {
+            _typeKey = typeKey;
+            _tab = "overview";
+        }
+
+        if (_tab == "logs" && !HasLogs)
+        {
+            _tab = "overview";
+        }
+    }
+}

@@ -57,9 +57,6 @@ public class KubernetesClientService : IKubernetesClientService
             ? connection!.Client
             : null;
 
-    private IKubernetes RequireClient() =>
-        Client ?? throw new InvalidOperationException("No Kubernetes context is selected.");
-
     public async Task<string[]> GetNamespaceNamesAsync()
     {
         var namespaces = await GetNamespacesAsync();
@@ -76,16 +73,6 @@ public class KubernetesClientService : IKubernetesClientService
     {
         return await GetOrDefault(contextName is null ? Client : ClientFor(contextName),
             k => k.CoreV1.ListNamespaceAsync(), () => new V1NamespaceList { Items = [] });
-    }
-
-    public async Task<string> GetPodLogsAsync(string nameSpace, string podName)
-    {
-        var stream = await RequireClient().CoreV1.ReadNamespacedPodLogAsync(
-            name: podName, nameSpace,
-            follow: false,
-            tailLines: 100);
-        using var reader = new StreamReader(stream);
-        return await reader.ReadToEndAsync();
     }
 
     private static async Task<IResult<T>> GetOrDefault<T>(IKubernetes? k, Func<IKubernetes, Task<T>> getter, Func<T> defaultResult)

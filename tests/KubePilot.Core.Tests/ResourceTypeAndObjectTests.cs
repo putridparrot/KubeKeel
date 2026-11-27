@@ -97,6 +97,30 @@ public class ResourceTypeAndObjectTests
     }
 
     [Fact]
+    public void KubeObject_ToYaml_HidesManagedFieldsUnlessAsked()
+    {
+        var item = new KubeObject(Json("""{"metadata":{"name":"web","managedFields":[{"manager":"kubectl"}]}}"""), "Pod", "v1");
+
+        Assert.DoesNotContain("managedFields", item.ToYaml());
+        Assert.Contains("managedFields", item.ToYaml(includeManagedFields: true));
+    }
+
+    [Fact]
+    public void Discovery_FindKind_ResolvesApiVersionAndKind()
+    {
+        var replicaSets = Type("apps", "ReplicaSet", "replicasets");
+        var hpaV2 = new ResourceType { Group = "autoscaling", Version = "v2", Kind = "HorizontalPodAutoscaler", Plural = "horizontalpodautoscalers" };
+        var nodes = Type("", "Node", "nodes", namespaced: false);
+        var result = new DiscoveryResult([replicaSets, hpaV2, nodes], []);
+
+        Assert.Same(replicaSets, result.FindKind("apps/v1", "ReplicaSet"));
+        Assert.Same(nodes, result.FindKind("v1", "Node"));
+        Assert.Same(hpaV2, result.FindKind("autoscaling/v1", "HorizontalPodAutoscaler")); // falls back to the served version
+        Assert.Null(result.FindKind("apps/v1", "Deployment"));
+        Assert.Null(result.FindKind(null, "Node"));
+    }
+
+    [Fact]
     public void KubeObject_As_DeserialisesTypedModel()
     {
         var item = new KubeObject(Json("""{"apiVersion":"v1","kind":"Pod","metadata":{"name":"web"},"spec":{"nodeName":"n1"}}"""));

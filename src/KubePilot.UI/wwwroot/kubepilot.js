@@ -1,5 +1,77 @@
 window.kubePilot = window.kubePilot || {};
 
+// A draggable divider that resizes the panel to its right; the width is remembered per storage key.
+window.kubePilot.splitter = {
+    attach: function (handle, panel, storageKey, minWidth) {
+        if (!handle || !panel || handle.dataset.attached) {
+            return;
+        }
+        handle.dataset.attached = "true";
+
+        try {
+            const saved = parseInt(localStorage.getItem(storageKey), 10);
+            if (saved > 0) {
+                panel.style.width = saved + "px";
+            }
+        } catch { /* storage unavailable */ }
+
+        handle.addEventListener("pointerdown", function (down) {
+            down.preventDefault();
+            handle.setPointerCapture(down.pointerId);
+            const startX = down.clientX;
+            const startWidth = panel.getBoundingClientRect().width;
+            const max = Math.max(minWidth, window.innerWidth - 500);
+
+            function move(e) {
+                const width = Math.min(max, Math.max(minWidth, startWidth + (startX - e.clientX)));
+                panel.style.width = width + "px";
+            }
+
+            function up(e) {
+                handle.releasePointerCapture(e.pointerId);
+                handle.removeEventListener("pointermove", move);
+                handle.removeEventListener("pointerup", up);
+                try {
+                    localStorage.setItem(storageKey, Math.round(panel.getBoundingClientRect().width));
+                } catch { /* storage unavailable */ }
+            }
+
+            handle.addEventListener("pointermove", move);
+            handle.addEventListener("pointerup", up);
+        });
+    }
+};
+
+// Log view auto-scroll: stay pinned to the bottom while new lines arrive, unless the user has scrolled up.
+window.kubePilot.logs = {
+    attach: function (element, dotNet) {
+        if (!element || element.dataset.attached) {
+            return;
+        }
+        element.dataset.attached = "true";
+        element.dataset.pinned = "true";
+
+        element.addEventListener("scroll", function () {
+            const pinned = element.scrollHeight - element.scrollTop - element.clientHeight < 30;
+            if (String(pinned) !== element.dataset.pinned) {
+                element.dataset.pinned = String(pinned);
+                dotNet.invokeMethodAsync("OnPinnedChanged", pinned);
+            }
+        });
+    },
+    scrollIfPinned: function (element) {
+        if (element && element.dataset.pinned === "true") {
+            element.scrollTop = element.scrollHeight;
+        }
+    },
+    scrollToBottom: function (element) {
+        if (element) {
+            element.dataset.pinned = "true";
+            element.scrollTop = element.scrollHeight;
+        }
+    }
+};
+
 // Copy text to the clipboard. The async Clipboard API needs a secure context, which a
 // custom web view scheme may not provide, so fall back to a hidden textarea + execCommand.
 window.kubePilot.copyText = async function (text) {

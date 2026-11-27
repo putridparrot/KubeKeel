@@ -19,6 +19,13 @@ public interface IKubeApi
     /// </summary>
     /// <exception cref="KubeApiException">The server returned a non-success status (e.g. 410 Gone).</exception>
     IAsyncEnumerable<WatchEvent> WatchAsync(string pathAndQuery, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// GETs a plain-text endpoint (e.g. <c>pods/{name}/log?follow=true</c>) and yields it line by line
+    /// until the server closes the stream.
+    /// </summary>
+    /// <exception cref="KubeApiException">The server returned a non-success status.</exception>
+    IAsyncEnumerable<string> StreamLinesAsync(string pathAndQuery, CancellationToken cancellationToken = default);
 }
 
 /// <summary>One line of a watch stream.</summary>

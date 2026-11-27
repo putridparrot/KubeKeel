@@ -82,10 +82,18 @@ public sealed class KubeObject
     public T As<T>() where T : class =>
         _typed as T ?? (T)(_typed = KubernetesJson.Deserialize<T>(Json.GetRawText()));
 
-    /// <summary>The object as YAML, with kind/apiVersion first like kubectl's output.</summary>
-    public string ToYaml()
+    /// <summary>
+    /// The object as YAML, with kind/apiVersion first like kubectl's output. metadata.managedFields is
+    /// left out unless asked for (kubectl hides it too; it's long and rarely what you're looking for).
+    /// </summary>
+    public string ToYaml(bool includeManagedFields = false)
     {
         var graph = (Dictionary<string, object?>)ToPlain(Json)!;
+        if (!includeManagedFields && graph.GetValueOrDefault("metadata") is Dictionary<string, object?> metadata)
+        {
+            metadata.Remove("managedFields");
+        }
+
         var ordered = new Dictionary<string, object?>();
         if (ApiVersion is not null) ordered["apiVersion"] = ApiVersion;
         if (Kind is not null) ordered["kind"] = Kind;

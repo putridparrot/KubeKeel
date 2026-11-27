@@ -25,6 +25,4 @@ public interface IKubernetesClientService
 
     /// <summary>Lists namespaces of the active context, or of <paramref name="contextName"/> when given.</summary>
     Task<IResult<V1NamespaceList>> GetNamespacesAsync(string? contextName = null);
-
-    Task<string> GetPodLogsAsync(string nameSpace, string podName);
 }

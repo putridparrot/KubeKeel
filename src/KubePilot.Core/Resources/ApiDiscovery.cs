@@ -10,6 +10,25 @@ public sealed record DiscoveryResult(IReadOnlyList<ResourceType> Types, IReadOnl
 {
     public ResourceType? Find(string routeGroup, string version, string plural) =>
         Types.FirstOrDefault(t => t.Matches(routeGroup, version, plural));
+
+    /// <summary>
+    /// Finds the type for an object reference (e.g. an ownerReference's apiVersion "apps/v1" + kind "ReplicaSet").
+    /// Falls back to the same group at another version, since discovery only lists each group's preferred one.
+    /// </summary>
+    public ResourceType? FindKind(string? apiVersion, string? kind)
+    {
+        if (string.IsNullOrEmpty(apiVersion) || string.IsNullOrEmpty(kind))
+        {
+            return null;
+        }
+
+        var slash = apiVersion.IndexOf('/');
+        var group = slash < 0 ? string.Empty : apiVersion[..slash];
+        var version = slash < 0 ? apiVersion : apiVersion[(slash + 1)..];
+
+        return Types.FirstOrDefault(t => t.Group == group && t.Version == version && t.Kind == kind)
+               ?? Types.FirstOrDefault(t => t.Group == group && t.Kind == kind);
+    }
 }
 
 /// <param name="GroupVersion">The group/version that failed, e.g. "metrics.k8s.io/v1beta1".</param>
