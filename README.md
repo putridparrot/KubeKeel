@@ -10,9 +10,31 @@ A Blazor based Kubernetes UI along the lines of kubectl.
 
 # Operating Systems
 
-The application is built on Blazor Hybrid, so runs on Windows, Mac Catalyst and Android. 
+KubePilot is a Blazor desktop app hosted in [Photino](https://www.tryphotino.io/), so it runs on **Windows, macOS and Linux** using the operating system's own web view.
 
-I've not yet got it running on Mac Catalyst as I seem to have an XCode/.NET compatibility issues and I've not tested on Android. I'll amend this README if I confirm it working on these OS's, but my primary focus if the Windows client.
+- **Windows** – uses WebView2, which ships with Windows 10/11.
+- **macOS** – uses WKWebView, nothing extra to install.
+- **Linux** – needs WebKitGTK, e.g. `sudo apt install libwebkit2gtk-4.1-0` on Debian/Ubuntu.
+
+# Building and running
+
+Requires the .NET 10 SDK (or later).
+
+```
+dotnet run --project src/KubePilot.Desktop
+```
+
+To produce a self-contained build for a platform, use one of `win-x64`, `linux-x64`, `osx-arm64` or `osx-x64`:
+
+```
+dotnet publish src/KubePilot.Desktop -c Release -r linux-x64 --self-contained
+```
+
+Projects:
+
+- `src/KubePilot.Core` – Kubernetes access (no UI)
+- `src/KubePilot.UI` – Razor components, pages and static assets (FluentUI)
+- `src/KubePilot.Desktop` – the Photino desktop host
 
 # Code Generation
 

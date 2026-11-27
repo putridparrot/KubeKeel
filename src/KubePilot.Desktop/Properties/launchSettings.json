@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "KubePilot": {
+      "commandName": "Project",
+      "nativeDebugging": false
+    }
+  }
+}

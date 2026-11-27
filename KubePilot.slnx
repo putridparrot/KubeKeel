@@ -1,3 +1,7 @@
 <Solution>
-  <Project Path="KubePilot/KubePilot.csproj" />
+  <Folder Name="/src/">
+    <Project Path="src/KubePilot.Desktop/KubePilot.Desktop.csproj" />
+    <Project Path="src/KubePilot.UI/KubePilot.UI.csproj" />
+    <Project Path="src/KubePilot.Core/KubePilot.Core.csproj" />
+  </Folder>
 </Solution>
