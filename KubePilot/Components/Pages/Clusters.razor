@@ -73,7 +73,7 @@
             if (namespaces.IsSuccess())
             {
                 var ns = namespaces.Value.Items.Select(s => s.Metadata.Name).ToList();
-                if (!string.IsNullOrEmpty(selectable.Item.Context.ContextDetails.Namespace) && !ns.Contains(selectable.Item.Context.ContextDetails.Namespace))
+                if (!string.IsNullOrEmpty(selectable.Item.Context.ContextDetails?.Namespace) && !ns.Contains(selectable.Item.Context.ContextDetails.Namespace))
                 {
                     ns.Add(selectable.Item.Context.ContextDetails.Namespace);
                 }
