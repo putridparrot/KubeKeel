@@ -47,6 +47,17 @@ internal sealed class FakeKubeApi : IKubeApi
         }
     }
 
+    public Func<FakePatch, JsonElement> OnPatch { get; set; } = patch => throw new InvalidOperationException($"Unexpected PATCH {patch.Path}");
+
+    public ConcurrentQueue<FakePatch> Patches { get; } = new();
+
+    public Task<JsonElement> PatchAsync(string pathAndQuery, string contentType, string body, CancellationToken cancellationToken = default)
+    {
+        var patch = new FakePatch(pathAndQuery, contentType, body);
+        Patches.Enqueue(patch);
+        return Task.FromResult(OnPatch(patch));
+    }
+
     private readonly Channel<FakeLogStream> _logStreams = Channel.CreateUnbounded<FakeLogStream>();
 
     /// <summary>Optionally fails a line stream as it's opened.</summary>
@@ -114,6 +125,11 @@ internal sealed class FakeWatch(string path)
 
     /// <summary>The connection dropping.</summary>
     public void Fail(Exception exception) => Events.Writer.TryComplete(exception);
+}
+
+internal sealed record FakePatch(string Path, string ContentType, string Body)
+{
+    public JsonElement BodyJson => FakeKubeApi.Json(Body);
 }
 
 internal sealed class FakeLogStream(string path)

@@ -37,6 +37,10 @@ public sealed record ResourceType
             ? $"{ApiPrefix}/namespaces/{Uri.EscapeDataString(ns)}/{Plural}"
             : $"{ApiPrefix}/{Plural}";
 
+    /// <summary>The URL of one object of this type.</summary>
+    public string ObjectPath(string? ns, string name) =>
+        $"{ListPath(Namespaced ? ns : null)}/{Uri.EscapeDataString(name)}";
+
     /// <summary>The name kubectl accepts for this type, qualified with the group when not core (e.g. "deployments.apps").</summary>
     public string KubectlName => IsCore ? Plural : $"{Plural}.{Group}";
 

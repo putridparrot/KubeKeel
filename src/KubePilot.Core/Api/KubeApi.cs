@@ -60,13 +60,29 @@ public sealed class KubeApi(Kubernetes client) : IKubeApi
         }
     }
 
+    public async Task<JsonElement> PatchAsync(string pathAndQuery, string contentType, string body,
+        CancellationToken cancellationToken = default)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(RequestTimeout);
+
+        var content = new StringContent(body, System.Text.Encoding.UTF8);
+        content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+
+        using var response = await SendAsync(pathAndQuery, timeout.Token, method: HttpMethod.Patch, content: content);
+        await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: timeout.Token);
+        return document.RootElement.Clone();
+    }
+
     private async Task<HttpResponseMessage> SendAsync(string pathAndQuery, CancellationToken cancellationToken,
-        string accept = "application/json")
+        string accept = "application/json", HttpMethod? method = null, HttpContent? content = null)
     {
         // Append rather than resolve, so a BaseUri with a path prefix (e.g. a Rancher proxy) is kept.
         var uri = new Uri(client.BaseUri.ToString().TrimEnd('/') + pathAndQuery);
-        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        using var request = new HttpRequestMessage(method ?? HttpMethod.Get, uri);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
+        request.Content = content;
 
         if (client.Credentials is { } credentials)
         {

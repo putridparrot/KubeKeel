@@ -26,6 +26,25 @@ public interface IKubeApi
     /// </summary>
     /// <exception cref="KubeApiException">The server returned a non-success status.</exception>
     IAsyncEnumerable<string> StreamLinesAsync(string pathAndQuery, CancellationToken cancellationToken = default);
+
+    /// <summary>PATCHes a resource and returns the server's resulting object.</summary>
+    /// <param name="contentType">
+    /// The patch type: <see cref="PatchTypes.JsonPatch"/>, <see cref="PatchTypes.MergePatch"/> or <see cref="PatchTypes.Apply"/>.
+    /// </param>
+    /// <exception cref="KubeApiException">The server rejected the patch (validation, conflict, precondition...).</exception>
+    Task<JsonElement> PatchAsync(string pathAndQuery, string contentType, string body, CancellationToken cancellationToken = default);
+}
+
+public static class PatchTypes
+{
+    /// <summary>RFC 6902 JSON Patch: a list of operations (used for edits of existing objects).</summary>
+    public const string JsonPatch = "application/json-patch+json";
+
+    /// <summary>RFC 7386 JSON Merge Patch.</summary>
+    public const string MergePatch = "application/merge-patch+json";
+
+    /// <summary>Server-side apply (kubectl apply --server-side). The body is YAML or JSON.</summary>
+    public const string Apply = "application/apply-patch+yaml";
 }
 
 /// <summary>One line of a watch stream.</summary>

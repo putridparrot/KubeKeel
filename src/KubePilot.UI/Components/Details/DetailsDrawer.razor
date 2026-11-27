@@ -34,10 +34,8 @@
         @switch (_tab)
         {
             case "yaml":
-                <div class="yaml-view">
-                    <FluentButton Class="yaml-copy" OnClick="@(() => ClipboardService.ToClipboardAsync(Item.ToYaml()))">Copy</FluentButton>
-                    <pre>@Item.ToYaml()</pre>
-                </div>
+                @* keyed by object, so an edit in progress never carries over to a different object *@
+                <YamlTab @key="@($"{Type.RoutePath}|{Item.Key}")" Item="Item" Type="Type" ContextName="@ContextName" />
                 break;
             case "events":
                 <ObjectEvents Item="Item" ContextName="@ContextName" />
@@ -59,9 +57,6 @@
     .drawer-kind { font-size: 12px; color: var(--neutral-foreground-hint); }
     .drawer-name { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .drawer-body { flex: 1; min-height: 0; overflow: hidden; }
-    .yaml-view { position: relative; height: 100%; overflow: auto; }
-    .yaml-view pre { margin: 0; font-family: Consolas, Menlo, monospace; font-size: 12px; }
-    .yaml-copy { position: sticky; top: 0; float: right; z-index: 1; }
 </style>
 
 @code {

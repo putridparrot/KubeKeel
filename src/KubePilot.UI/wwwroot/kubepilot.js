@@ -42,6 +42,16 @@ window.kubePilot.splitter = {
     }
 };
 
+// BlazorMonaco keeps a registry entry (holding .NET callback references) for every editor it has created,
+// even after the editor is disposed; drop the entries for an editor (and a diff editor's inner editors).
+window.kubePilot.monaco = {
+    forget: function (id) {
+        if (window.blazorMonaco && Array.isArray(window.blazorMonaco.editors)) {
+            window.blazorMonaco.editors = window.blazorMonaco.editors.filter(h => h.id !== id && !String(h.id).startsWith(id + "_"));
+        }
+    }
+};
+
 // Log view auto-scroll: stay pinned to the bottom while new lines arrive, unless the user has scrolled up.
 window.kubePilot.logs = {
     attach: function (element, dotNet) {

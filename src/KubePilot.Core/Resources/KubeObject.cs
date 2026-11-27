@@ -102,7 +102,9 @@ public sealed class KubeObject
             ordered.TryAdd(key, value);
         }
 
-        return new SerializerBuilder().Build().Serialize(ordered);
+        // quote strings that would otherwise read back as another type ("true", "8080", "null", "1e3"...),
+        // so editing and saving YAML round-trips string values exactly
+        return new SerializerBuilder().WithQuotingNecessaryStrings().Build().Serialize(ordered);
     }
 
     private IReadOnlyDictionary<string, string> GetStringMap(params string[] path)
