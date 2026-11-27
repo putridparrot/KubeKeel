@@ -6,12 +6,12 @@
     </Actions>
 
     <ChildContent>
-        <FluentDataGrid TGridItem="Selectable<V1beta1VolumeAttributesClass>" Items="@FilteredItems" HeaderCellAsButtonWithMenu="false">
+        <FluentDataGrid TGridItem="Selectable<V1VolumeAttributesClass>" Items="@FilteredItems" HeaderCellAsButtonWithMenu="false">
             <EmptyContent>
                 <div>@(_failure ?? Consts.NoDataToShow)</div>
             </EmptyContent>
             <ChildContent>
-                <SelectColumn TGridItem="Selectable<V1beta1VolumeAttributesClass>"
+                <SelectColumn TGridItem="Selectable<V1VolumeAttributesClass>"
                       SelectMode="DataGridSelectMode.Single"
                       SelectFromEntireRow="true"
                       Property="@(p => p.Selected)"
@@ -32,13 +32,13 @@
 
 @code {
     private bool _loading;
-    private IQueryable<Selectable<V1beta1VolumeAttributesClass>>? _list;
-    private V1beta1VolumeAttributesClass? _selected;
+    private IQueryable<Selectable<V1VolumeAttributesClass>>? _list;
+    private V1VolumeAttributesClass? _selected;
     private string? _failure;
     private string _kubeCtlHint = string.Empty;
     private string _nameFilter = string.Empty; 
 
-    private IQueryable<Selectable<V1beta1VolumeAttributesClass>>? FilteredItems => _list?.Where(p => 
+    private IQueryable<Selectable<V1VolumeAttributesClass>>? FilteredItems => _list?.Where(p => 
         p.Item.Metadata.Name.Contains(_nameFilter, StringComparison.CurrentCultureIgnoreCase)
     );
 
@@ -72,7 +72,7 @@
         }
     }
 
-    private void Select((Selectable<V1beta1VolumeAttributesClass> Item, bool Selected) p)
+    private void Select((Selectable<V1VolumeAttributesClass> Item, bool Selected) p)
     {
         p.Item.Selected = p.Selected;
         _selected = p.Item.Selected ? p.Item.Item : null;

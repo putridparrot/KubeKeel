@@ -8,7 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="KubernetesClient" Version="16.0.2" />
+    <PackageReference Include="KubernetesClient" Version="21.0.41" />
     <PackageReference Include="PutridParrot.Results" Version="1.0.0-alpha" />
   </ItemGroup>
 

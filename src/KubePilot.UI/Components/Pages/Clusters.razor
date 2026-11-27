@@ -1,54 +1,62 @@
 ﻿@page "/"
-@inject IKubernetesClientService KubernetesClientService;
+@inject IKubernetesClientService KubernetesClientService
+@inject IClusterManager ClusterManager
 
-@if (!_isUpdatingNamespaces)
-{
-    <ListComponent Title="Clusters" IsLoading="@_loading" Selected="@_selected" IsCluster="true" OnRefresh="async () => await ReloadAsync()">
-        <Actions>
-            <FluentButton Id="UseCluster" OnClick="@UseClusterAsync" Disabled="@(_selected is null)">
-                <FluentIcon Icon="Icons.Filled.Size16.SelectAllOn"></FluentIcon>
-            </FluentButton>
-            <FluentTooltip Anchor="UseCluster">Use selected Cluster</FluentTooltip>
-        </Actions>
+<ListComponent Title="Clusters" IsLoading="@_loading" Selected="@_selected?.Context" IsCluster="true" OnRefresh="ReloadAsync">
+    <Actions>
+        <FluentButton Id="UseCluster" OnClick="UseSelected" Disabled="@(_selected is null || _selected.Context.Name == _activeContext && (_selected.Namespace ?? "") == _activeNamespace)">
+            <FluentIcon Icon="Icons.Filled.Size16.SelectAllOn"></FluentIcon>
+        </FluentButton>
+        <FluentTooltip Anchor="UseCluster">Use selected context</FluentTooltip>
+    </Actions>
 
-        <ChildContent>
-            <FluentDataGrid TGridItem="Selectable<ClusterViewModel>" Items="@_list" RowClass="@RowClass">
+    <ChildContent>
+        @foreach (var error in ClusterManager.LastLoad.Errors)
+        {
+            <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false" Style="margin-bottom: 8px">
+                Couldn't read @error.File: @error.Message
+            </FluentMessageBar>
+        }
+
+        <FluentDataGrid TGridItem="Selectable<ClusterViewModel>" Items="@_list" RowClass="@RowClass">
+            <EmptyContent>
+                <div>No kubeconfig contexts found in @string.Join(", ", ClusterManager.KubeConfigPaths)</div>
+            </EmptyContent>
+            <ChildContent>
                 <SelectColumn TGridItem="Selectable<ClusterViewModel>"
-                SelectMode="DataGridSelectMode.SingleSticky"
-                SelectFromEntireRow="true"
-                Property="@(p => p.Selected)"
-                OnSelect="@(async p =>
-                                        {
-                                            p.Item.Selected = p.Selected;
-                                            _selected = p.Item.Selected ? p.Item.Item : null;
-                                            await GetNamespacesForSelected(p.Item);
-                                        })"/>
+                              SelectMode="DataGridSelectMode.SingleSticky"
+                              SelectFromEntireRow="true"
+                              Property="@(p => p.Selected)"
+                              OnSelect="@(p => Select(p.Item, p.Selected))" />
 
-                <PropertyColumn Property="@(p => p.Item.Cluster.Name)" Sortable="true"/>
-                <PropertyColumn Property="@(p => p.Item.Cluster.ClusterEndpoint.Server)" Sortable="true"/>
-                @*                 <PropertyColumn Title="Namespace" Property="@(p => p.Item.Context.ContextDetails.Namespace)" Sortable="true"/>
- *@
-                <TemplateColumn Title="Namespace" Sortable="true" Style="overflow: visible">
-                    @if (context.Selected)
+                <PropertyColumn Title="Context" Property="@(p => p.Item.Context.Name)" Sortable="true" IsDefaultSortColumn="true" Comparer="@ColumnStringComparer.Instance" />
+                <PropertyColumn Title="Cluster" Property="@(p => p.Item.Context.ClusterName)" Sortable="true" />
+                <PropertyColumn Title="Server" Property="@(p => p.Item.Context.Server)" Sortable="true" />
+                <PropertyColumn Title="User" Property="@(p => p.Item.Context.UserName)" Sortable="true" />
+                <TemplateColumn Title="Namespace" Style="overflow: visible">
+                    @if (context.Selected && context.Item.Namespaces is not null)
                     {
-                        <FluentCombobox Autocomplete="ComboboxAutocomplete.Both" Height="200px" TOption="string" Items="@context.Item.Namespaces" @bind-Value="@context.Item.Context.ContextDetails.Namespace" />
+                        <FluentCombobox Autocomplete="ComboboxAutocomplete.Both" Height="200px" TOption="string"
+                                        Placeholder="All namespaces"
+                                        Items="@context.Item.Namespaces" @bind-Value="@context.Item.Namespace" />
+                    }
+                    else if (context.Selected && context.Item.NamespacesError is not null)
+                    {
+                        <span title="@context.Item.NamespacesError">@(context.Item.Namespace ?? "All namespaces") (unreachable)</span>
                     }
                     else
                     {
-                        <div style="margin-left: 10px">@context.Item.Context.ContextDetails?.Namespace</div>
+                        <span>@(context.Item.Namespace ?? "All namespaces")</span>
                     }
                 </TemplateColumn>
-            </FluentDataGrid>
-        </ChildContent>
-    </ListComponent>
-}
+            </ChildContent>
+        </FluentDataGrid>
+    </ChildContent>
+</ListComponent>
+
 <style>
     .highlight-row {
-    font-weight: bold;
-    }
-
-    .normal-row {
-    font-weight: normal;
+        font-weight: bold;
     }
 </style>
 
@@ -56,110 +64,48 @@
     private bool _loading;
     private IQueryable<Selectable<ClusterViewModel>>? _list;
     private ClusterViewModel? _selected;
-    private bool _isUpdatingNamespaces = false;
-
-    private string? RowClass(Selectable<ClusterViewModel> item)
-    {
-        var current = KubernetesClientService.GetCurrentContext();
-        return item.Item.Cluster.Name == current ? "highlight-row" : null;
-    }
-
-    private async Task GetNamespacesForSelected(Selectable<ClusterViewModel> selectable)
-    {
-        _isUpdatingNamespaces = true;
-        try
-        {
-            var namespaces = await KubernetesClientService.GetNamespacesAsync();
-            if (namespaces.IsSuccess())
-            {
-                var ns = namespaces.Value.Items.Select(s => s.Metadata.Name).ToList();
-                if (!string.IsNullOrEmpty(selectable.Item.Context.ContextDetails?.Namespace) && !ns.Contains(selectable.Item.Context.ContextDetails.Namespace))
-                {
-                    ns.Add(selectable.Item.Context.ContextDetails.Namespace);
-                }
-
-                selectable.Item.Namespaces = ns.OrderBy(s => s).ToList();
-                selectable.Item.Namespaces.Insert(0, string.Empty); // insert all "no namespace" option equiv to all namespaces
-            }
-            else
-            {
-                selectable.Item.Namespaces = null;
-            }
-        }
-        finally
-        {
-            _isUpdatingNamespaces = false;
-        }
-    }
-
-    private void UseClusterAsync()
-    {
-        if (_selected != null)
-        {
-            try
-            {
-                KubernetesClientService.LoadConfig(null, _selected.Context.Name, _selected.Context.ContextDetails.Namespace);
-
-                var current = KubernetesClientService.GetCurrentContext();
-                var currentSelected = _list.FirstOrDefault(c => c.Item.Cluster.Name == current);
-                if (currentSelected != null)
-                {
-                    foreach(var item in _list)
-                    {
-                        item.Selected = false;
-                    }
-
-                    currentSelected.Selected = true;
-                }
-            }
-            catch
-            {
-                // ignore for now
-            }
-        }
-    }
+    private string _activeContext = string.Empty;
+    private string _activeNamespace = string.Empty;
 
     protected override async Task OnInitializedAsync()
     {
         await LoadAsync();
     }
 
+    private string? RowClass(Selectable<ClusterViewModel> item) =>
+        item.Item.Context.Name == _activeContext ? "highlight-row" : null;
+
     private async Task ReloadAsync()
     {
-        KubernetesClientService.LoadKubeConfig();
-        //KubernetesClientService.LoadConfig(null, null);
-        KubernetesClientService.LoadConfig(null, _selected?.Context.Name, _selected?.Context.ContextDetails.Namespace);
-
+        ClusterManager.Reload();
         await LoadAsync();
     }
-
 
     private async Task LoadAsync()
     {
         try
         {
             _loading = true;
-            var configuration = KubernetesClientService.GetClustersConfiguration();
-            var clusters = configuration.Clusters.ToArray();
-            var contexts = configuration.Contexts.ToArray();
-            var items = new List<ClusterViewModel>();
-            for (var i = 0; i < clusters.Length; i++)
-            {
-                var cluster = clusters[i];
-                var context = i < contexts.Length ? contexts[i] : new Context();
+            _activeContext = KubernetesClientService.GetCurrentContext();
+            _activeNamespace = KubernetesClientService.GetCurrentNamespace();
 
-                items.Add(new ClusterViewModel(cluster, context));
-            }
+            var items = ClusterManager.Contexts
+                .Select(c => new ClusterViewModel(c)
+                {
+                    // the active row shows the namespace actually in use, not just the kubeconfig default
+                    Namespace = c.Name == _activeContext ? NullIfEmpty(_activeNamespace) : c.Namespace
+                })
+                .ToList();
 
             _list = items.ToSelectableQueryable();
+            _selected = null;
 
-            var current = KubernetesClientService.GetCurrentContext();
-            var currentSelected = _list.FirstOrDefault(c => c.Item.Cluster.Name == current);
-            if (currentSelected != null)
+            var active = _list.FirstOrDefault(c => c.Item.Context.Name == _activeContext);
+            if (active is not null)
             {
-                currentSelected.Selected = true;
-                _selected = currentSelected.Item;
-                await GetNamespacesForSelected(currentSelected);
+                active.Selected = true;
+                _selected = active.Item;
+                await LoadNamespacesAsync(active.Item);
             }
         }
         finally
@@ -167,4 +113,67 @@
             _loading = false;
         }
     }
+
+    // Must stay synchronous: FluentDataGrid awaits OnSelect while enumerating its columns, so awaiting
+    // a slow call here lets a re-render modify that collection ("Collection was modified").
+    private void Select(Selectable<ClusterViewModel> row, bool selected)
+    {
+        row.Selected = selected;
+        _selected = selected ? row.Item : null;
+
+        if (selected && row.Item.Namespaces is null && row.Item.NamespacesError is null)
+        {
+            _ = LoadNamespacesInBackgroundAsync(row.Item);
+        }
+    }
+
+    private async Task LoadNamespacesInBackgroundAsync(ClusterViewModel item)
+    {
+        try
+        {
+            await LoadNamespacesAsync(item);
+        }
+        catch (Exception e)
+        {
+            item.NamespacesError = e.Message;
+        }
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    // Namespaces come from the *selected* context's own connection, not the active one
+    private async Task LoadNamespacesAsync(ClusterViewModel item)
+    {
+        var result = await KubernetesClientService.GetNamespacesAsync(item.Context.Name);
+        if (result.IsSuccess())
+        {
+            var names = result.Value.Items.Select(n => n.Metadata.Name).ToList();
+            if (!string.IsNullOrEmpty(item.Namespace) && !names.Contains(item.Namespace))
+            {
+                names.Add(item.Namespace); // keep a configured namespace selectable even if we can't see it
+            }
+
+            item.Namespaces = [string.Empty, .. names.Order(StringComparer.OrdinalIgnoreCase)];
+            item.NamespacesError = null;
+        }
+        else
+        {
+            item.Namespaces = null;
+            item.NamespacesError = result is IFailure failure ? failure.FailureMessage() : "Unable to list namespaces";
+        }
+    }
+
+    private void UseSelected()
+    {
+        if (_selected is null)
+        {
+            return;
+        }
+
+        KubernetesClientService.UseContext(_selected.Context.Name, _selected.Namespace);
+        _activeContext = KubernetesClientService.GetCurrentContext();
+        _activeNamespace = KubernetesClientService.GetCurrentNamespace();
+    }
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 }

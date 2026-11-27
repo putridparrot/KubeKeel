@@ -4,4 +4,7 @@
     <Project Path="src/KubePilot.UI/KubePilot.UI.csproj" />
     <Project Path="src/KubePilot.Core/KubePilot.Core.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/KubePilot.Core.Tests/KubePilot.Core.Tests.csproj" />
+  </Folder>
 </Solution>

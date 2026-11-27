@@ -1,29 +1,27 @@
-﻿using k8s.KubeConfigModels;
-using k8s.Models;
+﻿using k8s.Models;
 using PutridParrot.Results;
 
 namespace KubePilot.Services;
 
 public interface IKubernetesClientService
 {
-    void LoadKubeConfig(string? configLocation = null);
-    void LoadConfig(string? configLocation, string? context);
-    void LoadConfig(string? configLocation, string? context, string? ns);
+    /// <summary>Makes a kubeconfig context the active one, optionally with a default namespace.</summary>
+    /// <exception cref="KeyNotFoundException">No context with that name exists.</exception>
+    void UseContext(string contextName, string? ns = null);
     string GetCurrentContext();
-    K8SConfiguration? GetClustersConfiguration();
 
     void SetNamespace(string? ns = null);
     string GetCurrentNamespace();
 
     Task<string[]> GetNamespaceNamesAsync();
 
-    Task<List<Cluster>> GetClustersAsync();
     Task<IResult<V1PodList>> GetPodsAsync(string? nameSpace = null, bool? watch = null);
     Task<IResult<V1ConfigMapList>> GetConfigMapsAsync(string? nameSpace = null);
     Task<IResult<V1DaemonSetList>> GetDaemonSetsAsync(string? nameSpace = null);
     Task<IResult<V1DeploymentList>> GetDeploymentsAsync(string? nameSpace = null);
     Task<IResult<V1EndpointsList>> GetEndpointsAsync(string? nameSpace = null);
-    Task<IResult<V1NamespaceList>> GetNamespacesAsync();
+    /// <summary>Lists namespaces of the active context, or of <paramref name="contextName"/> when given.</summary>
+    Task<IResult<V1NamespaceList>> GetNamespacesAsync(string? contextName = null);
     Task<IResult<V1NodeList>> GetNodesAsync();
     Task<IResult<V1ReplicationControllerList>> GetReplicationControllersAsync(string? nameSpace = null);
     Task<IResult<V1ReplicaSetList>> GetReplicaSetsAsync(string? nameSpace = null);
@@ -39,14 +37,14 @@ public interface IKubernetesClientService
     Task<IResult<V1PersistentVolumeClaimList>> GetPersistentVolumeClaimsAsync(string? nameSpace = null);
     Task<IResult<V1StorageClassList>> GetStorageClassesAsync();
     Task<IResult<V1VolumeAttachmentList>> GetVolumeAttachmentsAsync();
-    Task<IResult<V1beta1VolumeAttributesClassList>> GetVolumeAttributesClassesAsync();
+    Task<IResult<V1VolumeAttributesClassList>> GetVolumeAttributesClassesAsync();
     Task<IResult<V1APIServiceList>> GetApiServicesAsync();
     Task<IResult<V1CertificateSigningRequestList>> GetCertificateSigningRequestsAsync();
     Task<IResult<V1ClusterRoleList>> GetClusterRolesAsync();
     Task<IResult<V1ClusterRoleBindingList>> GetClusterRoleBindingsAsync();
     Task<IResult<V1ComponentStatusList>> GetComponentStatusesAsync();
     Task<IResult<V1FlowSchemaList>> GetFlowSchemasAsync();
-    Task<IResult<V1beta1IPAddressList>> GetIPAddressesAsync();
+    Task<IResult<V1IPAddressList>> GetIPAddressesAsync();
     Task<IResult<V1LeaseList>> GetLeasesAsync(string? nameSpace = null);
     Task<IResult<V1alpha2LeaseCandidateList>> GetLeaseCandidatesAsync(string? nameSpace = null);
     Task<IResult<V1PriorityLevelConfigurationList>> GetPriorityLevelConfigurationsAsync();
@@ -55,10 +53,10 @@ public interface IKubernetesClientService
     Task<IResult<V1RoleBindingList>> GetRoleBindingsAsync(string? nameSpace = null);
     Task<IResult<V1RuntimeClassList>> GetRuntimeClassesAsync();
     Task<IResult<V1ServiceAccountList>> GetServiceAccountsAsync(string? nameSpace = null);
-    Task<IResult<V1beta1ServiceCIDRList>> GetServiceCIDRSAsync();
+    Task<IResult<V1ServiceCIDRList>> GetServiceCIDRSAsync();
     Task<IResult<V1alpha1StorageVersionList>> GetStorageVersionsAsync();
-    Task<IResult<V1alpha1StorageVersionMigrationList>> GetStorageVersionMigrationsAsync();
-    Task<IResult<V1alpha1ClusterTrustBundleList>> GetClusterTrustBundlesAsync();
+    Task<IResult<V1beta1StorageVersionMigrationList>> GetStorageVersionMigrationsAsync();
+    Task<IResult<V1beta1ClusterTrustBundleList>> GetClusterTrustBundlesAsync();
     Task<IResult<V1ControllerRevisionList>> GetControllerRevisionsAsync(string? nameSpace = null);
     Task<IResult<V1CustomResourceDefinitionList>> GetCustomResourceDefinitionsAsync();
     Task<IResult<V1beta1DeviceClassList>> GetDeviceClassesAsync();

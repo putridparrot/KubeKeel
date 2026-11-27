@@ -1,10 +1,11 @@
-@inject IKubernetesClientService KubernetesClientService
+@implements IDisposable
+@inject IClusterManager ClusterManager
  
 <div style="height: 100vh; overflow-y: auto; width:400px">
     <FluentNavMenu Width="400" Collapsible="false" Title="Navigation Menu" Margin="10px">
         <FluentNavLink Href="/" Match="NavLinkMatch.All" Class="bold-nav-link">Clusters</FluentNavLink>
 
-        @if (_clusters != null)
+        @if (ClusterManager.Contexts.Count > 0)
         {
             <FluentNavLink Href="/apiresources" Class="normal-nav-link">API Resources</FluentNavLink>
             <FluentNavLink Href="/apiservices" Class="normal-nav-link">API Services</FluentNavLink>
@@ -75,10 +76,15 @@
 </div>
 
 @code {
-    private List<Cluster>? _clusters;
-
-    protected override async Task OnInitializedAsync()
+    protected override void OnInitialized()
     {
-        _clusters = await KubernetesClientService.GetClustersAsync();
+        ClusterManager.ContextsChanged += OnContextsChanged;
+    }
+
+    private void OnContextsChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        ClusterManager.ContextsChanged -= OnContextsChanged;
     }
 }

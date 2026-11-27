@@ -1,3 +1,4 @@
+using KubePilot.Clusters;
 using KubePilot.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.FluentUI.AspNetCore.Components;
@@ -16,13 +17,9 @@ public static class ServiceCollectionExtensions
 
         services.AddScoped<IClipboardService, ClipboardService>();
         services.AddScoped<ITooltipService, TooltipService>();
-        services.AddScoped<IKubernetesClientService>(_ =>
-        {
-            var client = new KubernetesClientService();
-            client.LoadKubeConfig();
-            client.LoadConfig(null, null);
-            return client;
-        });
+        // one kubeconfig + connection pool for the whole app; the typed service tracks the "active" context
+        services.AddSingleton<IClusterManager>(_ => new ClusterManager());
+        services.AddScoped<IKubernetesClientService, KubernetesClientService>();
 
         return services;
     }

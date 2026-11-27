@@ -21,10 +21,11 @@
                     </ChildContent>
                     <ErrorContent Context="ex">
                         <div class="blazor-error-boundary">
-                            @*                         <FluentButton OnClick="@(_ => errorBoundary?.Recover())">
-                            <FluentIcon Icon="Icons.Regular.Size16.AlertOff"></FluentIcon>
-                        </FluentButton>
- *@ @ex.Message
+                            <details>
+                                <summary>@ex.Message</summary>
+                                <pre style="white-space: pre-wrap; font-size: 12px">@ex.ToString()</pre>
+                            </details>
+                            <FluentButton OnClick="@(() => errorBoundary?.Recover())">Dismiss</FluentButton>
                         </div>
                     </ErrorContent>
                 </ErrorBoundary>
@@ -43,4 +44,10 @@
 
 @code {
     private ErrorBoundary? errorBoundary;
+
+    // Body changes on every navigation; clear any error so one failing page doesn't break all the others
+    protected override void OnParametersSet()
+    {
+        errorBoundary?.Recover();
+    }
 }
