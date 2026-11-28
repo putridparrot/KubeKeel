@@ -32,12 +32,7 @@
             </div>
         }
 
-        <div class="kubectl">
-            <code>@Action.Kubectl(Type, Item, _input)</code>
-            <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(Action.Kubectl(Type, Item, _input)))" Title="Copy the kubectl command">
-                <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
-            </FluentButton>
-        </div>
+        <div class="dialog-command"><CommandButton Command="@Action.Kubectl(Type, Item, _input)" /></div>
 
         @if (_result is not null)
         {

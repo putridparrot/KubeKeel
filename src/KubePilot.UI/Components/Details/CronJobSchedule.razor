@@ -1,0 +1,96 @@
+@* A CronJob's schedule in words, its time zone and next runs, and how recent runs went. *@
+<section>
+    <h4>Schedule</h4>
+    <dl class="cron-facts">
+        <dt>Schedule</dt>
+        <dd>
+            <code>@_expression</code>
+            @if (_schedule is not null)
+            {
+                <div class="cron-words">@_schedule.Describe()@(_zone == TimeZoneInfo.Utc ? " (UTC)" : $" ({_zone.Id})")</div>
+            }
+            else if (!string.IsNullOrEmpty(_expression))
+            {
+                <div class="cron-note">Couldn't read this schedule.</div>
+            }
+        </dd>
+
+        @if (_suspended)
+        {
+            <dt>Suspended</dt>
+            <dd class="cron-warn">⚠ yes: no new runs are started</dd>
+        }
+        else if (_next.Count > 0)
+        {
+            <dt>Next runs</dt>
+            <dd>
+                @foreach (var run in _next)
+                {
+                    <div>@run.ToLocalTime().ToString("ddd d MMM yyyy, HH:mm") <span class="cron-note">in @Until(run)</span></div>
+                }
+            </dd>
+        }
+
+        @if (Item.GetTime("status", "lastScheduleTime") is { } last)
+        {
+            <dt>Last scheduled</dt>
+            <dd>@last.ToLocalTime().ToString("ddd d MMM, HH:mm") <span class="cron-note">@(((DateTime?)last.UtcDateTime).ToAge()) ago</span></dd>
+        }
+        @if (Item.GetTime("status", "lastSuccessfulTime") is { } success)
+        {
+            <dt>Last success</dt>
+            <dd>@success.ToLocalTime().ToString("ddd d MMM, HH:mm") <span class="cron-note">@(((DateTime?)success.UtcDateTime).ToAge()) ago</span></dd>
+        }
+        @if (Item.GetArray("status", "active").Count() is > 0 and var active)
+        {
+            <dt>Running now</dt>
+            <dd>@active job@(active == 1 ? "" : "s")</dd>
+        }
+        @if (Item.GetString("spec", "concurrencyPolicy") is { } policy)
+        {
+            <dt>Concurrency</dt>
+            <dd title="Allow: overlapping runs; Forbid: skip a run while one is going; Replace: stop the running one">@policy</dd>
+        }
+    </dl>
+</section>
+
+<style>
+    .cron-facts { display: grid; grid-template-columns: minmax(110px, max-content) 1fr; gap: 4px 12px; margin: 0; }
+    .cron-facts dt { color: var(--neutral-foreground-hint); }
+    .cron-facts dd { margin: 0; }
+    .cron-words { margin-top: 2px; font-weight: 600; }
+    .cron-note { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .cron-warn { color: var(--warning, #d83b01); }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+
+    private string? _expression;
+    private CronSchedule? _schedule;
+    private TimeZoneInfo _zone = TimeZoneInfo.Utc;
+    private bool _suspended;
+    private IReadOnlyList<DateTimeOffset> _next = [];
+
+    protected override void OnParametersSet()
+    {
+        var expression = Item.GetString("spec", "schedule");
+        if (expression != _expression)
+        {
+            _expression = expression;
+            _schedule = CronSchedule.TryParse(expression);
+        }
+
+        _zone = CronSchedule.ZoneOf(Item);
+        _suspended = Item.Get("spec", "suspend")?.ValueKind == System.Text.Json.JsonValueKind.True;
+        _next = _schedule?.NextRuns(DateTimeOffset.UtcNow, _zone) ?? [];
+    }
+
+    private static string Until(DateTimeOffset time)
+    {
+        var span = time - DateTimeOffset.UtcNow;
+        return span.TotalDays >= 1 ? $"{(int)span.TotalDays}d {span.Hours}h"
+            : span.TotalHours >= 1 ? $"{(int)span.TotalHours}h {span.Minutes}m"
+            : $"{Math.Max(1, (int)Math.Ceiling(span.TotalMinutes))}m";
+    }
+}

@@ -3,6 +3,7 @@
 @inject IKubernetesClientService KubernetesClientService
 @inject IClusterManager ClusterManager
 @inject IApiDiscovery Discovery
+@inject StatusBarState StatusBar
 
 <h3>Search</h3>
 
@@ -116,6 +117,8 @@ else if (_context is not null)
         {
             _box?.FocusAsync();
         }
+
+        ReportStatus();
     }
 
     private void OnScopeChanged(object? sender, EventArgs e) => InvokeAsync(ReloadAsync);
@@ -195,8 +198,14 @@ else if (_context is not null)
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 
+    private void ReportStatus() =>
+        StatusBar.SetPage(this, _loading
+            ? new PageStatus($"Loading names… {_loadedTypes} / {_totalTypes} types", PageStatusKind.Loading)
+            : _context is null ? null : new PageStatus($"{_items.Count:N0} objects searchable", PageStatusKind.Neutral, "Names are loaded once; reload to pick up changes"));
+
     public void Dispose()
     {
+        StatusBar.SetPage(this, null);
         KubernetesClientService.NamespaceChanged -= OnScopeChanged;
         KubernetesClientService.ContextChanged -= OnScopeChanged;
         _load?.Cancel();

@@ -76,6 +76,37 @@ public class ClusterOverviewTests
     }
 
     [Fact]
+    public void Services_WithoutReadyPods_AreProblems()
+    {
+        // placeholders rather than interpolation: the JSON ends in runs of braces
+        KubeObject Service(string name, string app, string type = "ClusterIP") => new(Json("""
+            {"metadata":{"name":"NAME","namespace":"shop"},"spec":{"type":"TYPE","selector":{"app":"APP"}}}
+            """.Replace("NAME", name).Replace("TYPE", type).Replace("APP", app)), "Service", "v1");
+        KubeObject LabelledPod(string name, string app, bool ready) => new(Json("""
+            {"metadata":{"name":"NAME","namespace":"shop","labels":{"app":"APP"}},"spec":{"containers":[{"name":"c"}]},
+             "status":{"phase":"Running","containerStatuses":[{"name":"c","ready":READY,"restartCount":0,"state":{"running":{}}}]}}
+            """.Replace("NAME", name).Replace("APP", app).Replace("READY", ready ? "true" : "false")), "Pod", "v1");
+
+        var pods = new[] { LabelledPod("web-1", "web", ready: true), LabelledPod("api-1", "api", ready: false) };
+        var services = new[] { Service("web", "web"), Service("api", "api"), Service("ghost", "nothing"), Service("ext", "x", "ExternalName") };
+
+        var problems = ClusterOverview.Services(services, pods);
+
+        Assert.Equal([("api", "none of its 1 pod ready"), ("ghost", "no pods match its selector")], problems.Select(p => (p.Service.Name, p.Why)));
+    }
+
+    [Fact]
+    public void NodePressure_ListsConditionsThatAreTrue()
+    {
+        var node = new KubeObject(Json("""
+            {"metadata":{"name":"n1"},"status":{"conditions":[
+              {"type":"Ready","status":"True"},{"type":"MemoryPressure","status":"True"},{"type":"DiskPressure","status":"False"}]}}
+            """), "Node", "v1");
+
+        Assert.Equal([("n1", "MemoryPressure")], ClusterOverview.NodePressure([node]).Select(p => (p.Node.Name, p.Condition)));
+    }
+
+    [Fact]
     public void Capacity_SumsRequestsOfScheduledUnfinishedPods()
     {
         var node = new KubeObject(Json("""{"metadata":{"name":"n1"},"status":{"allocatable":{"cpu":"4","memory":"8Gi"}}}"""), "Node", "v1");

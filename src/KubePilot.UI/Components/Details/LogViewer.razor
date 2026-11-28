@@ -12,7 +12,7 @@
                       OptionText="@(c => c == AllContainers ? "All containers" : c)" Width="180px" AriaLabel="Container" />
 
         <FluentSelect TOption="int" Items="@TailChoices" Value="@_tail.ToString()" ValueChanged="@(v => SetOptions(tail: int.Parse(v)))"
-                      OptionText="@(n => $"Last {n:N0}")" Width="120px" AriaLabel="Lines to load per container" />
+                      OptionText="@(n => n == 0 ? "New lines only" : $"Last {n:N0}")" Width="140px" AriaLabel="Lines to load per container" />
 
         @if (_isPod)
         {
@@ -107,12 +107,30 @@
 @code {
     private const string AllContainers = "*";
     private const int LogCapacity = 50_000;
-    private const int MaxPods = 20;
-    private static readonly int[] TailChoices = [100, 500, 2000, 10000];
+    private const int MaxPods = 30;
 
-    /// <summary>A pod, or a workload/Service whose pods' logs are merged.</summary>
-    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+    // 0: only lines written from now on (kubectl logs -f --tail=0), for watching live
+    private static readonly int[] TailChoices = [0, 100, 500, 2000, 10000];
+
+    /// <summary>A pod, or a workload/Service whose pods' logs are merged. Leave null to use <see cref="PodMatch"/>.</summary>
+    [Parameter] public KubeObject? Item { get; set; }
     [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    /// <summary>Without an <see cref="Item"/>: which pods to follow (e.g. by name), merged; pods that appear later join in.</summary>
+    [Parameter] public Func<KubeObject, bool>? PodMatch { get; set; }
+
+    /// <summary>Changes when <see cref="PodMatch"/> means something different (it restarts the streams).</summary>
+    [Parameter] public string? MatchKey { get; set; }
+
+    /// <summary>With <see cref="PodMatch"/>: the namespace to look in; null for all.</summary>
+    [Parameter] public string? MatchNamespace { get; set; }
+
+    /// <summary>The lines to load per container when streams open (0 = new lines only).</summary>
+    [Parameter] public int InitialTail { get; set; } = 500;
+
+    // which pods a workload (or a name filter) follows
+    private Func<KubeObject, bool>? _podMatch;
+    private string? _podNamespace;
 
     private string? _itemKey;
     private bool _isPod;
@@ -156,12 +174,14 @@
     protected override async Task OnParametersSetAsync()
     {
         // the drawer passes the live object on every update; only (re)start when it's a different object
-        var key = $"{ContextName}|{Item.ApiVersion}|{Item.Kind}|{Item.Key}";
+        var key = Item is not null
+            ? $"{ContextName}|{Item.ApiVersion}|{Item.Kind}|{Item.Key}"
+            : $"{ContextName}|match|{MatchNamespace}|{MatchKey}";
         if (key == _itemKey)
         {
             if (_isPod)
             {
-                UpdateContainerChoices(PodContainers(Item));
+                UpdateContainerChoices(PodContainers(Item!));
             }
 
             return;
@@ -171,6 +191,7 @@
         _isPod = Item is { Kind: "Pod", ApiVersion: "v1" };
         _previous = false;
         _container = AllContainers;
+        _tail = InitialTail;
         _note = null;
 
         await StopAsync();
@@ -178,22 +199,46 @@
 
         if (_isPod)
         {
-            UpdateContainerChoices(PodContainers(Item));
+            UpdateContainerChoices(PodContainers(Item!));
             ApplyTargets();
             return;
         }
 
-        // a workload: follow its pods via the shared pods watcher, matched by the workload's selector
-        try
+        // a workload (by its selector) or a caller's filter (e.g. by name): follow the matching pods via the
+        // shared pods watcher, so pods that start later join in
+        if (Item is not null)
         {
-            var pods = (await Discovery.GetAsync(ContextName)).Find("core", "v1", "pods");
-            if (pods is null || LabelSelector.PodSelectorOf(Item) is null)
+            if (LabelSelector.PodSelectorOf(Item) is not { } selector)
             {
                 _note = "This object has no pod selector, so there are no logs to show.";
                 return;
             }
 
-            _podsLease = WatcherPool.Acquire(ContextName, pods, Item.Namespace);
+            var ns = Item.Namespace;
+            _podMatch = p => p.Namespace == ns && LabelSelector.Matches(selector, p.Labels);
+            _podNamespace = ns;
+        }
+        else if (PodMatch is not null)
+        {
+            _podMatch = PodMatch;
+            _podNamespace = MatchNamespace;
+        }
+        else
+        {
+            _note = "Nothing to show logs for.";
+            return;
+        }
+
+        try
+        {
+            var pods = (await Discovery.GetAsync(ContextName)).Find("core", "v1", "pods");
+            if (pods is null)
+            {
+                _note = "This cluster doesn't serve pods.";
+                return;
+            }
+
+            _podsLease = WatcherPool.Acquire(ContextName, pods, _podNamespace);
             _podsVersion = -1;
             RefreshWorkloadPods();
         }
@@ -244,8 +289,9 @@
         IEnumerable<LogTarget> targets;
         if (_isPod)
         {
-            var containers = _container == AllContainers ? PodContainers(Item, includeInit: false) : [_container];
-            targets = containers.Select(c => new LogTarget(Item.Namespace ?? "default", Item.Name, c));
+            var pod = Item!;
+            var containers = _container == AllContainers ? PodContainers(pod, includeInit: false) : [_container];
+            targets = containers.Select(c => new LogTarget(pod.Namespace ?? "default", pod.Name, c));
         }
         else
         {
@@ -261,21 +307,22 @@
 
     private void RefreshWorkloadPods()
     {
-        if (_podsLease is null || _podsLease.Watcher.Version == _podsVersion || LabelSelector.PodSelectorOf(Item) is not { } selector)
+        if (_podsLease is null || _podsLease.Watcher.Version == _podsVersion || _podMatch is null)
         {
             return;
         }
 
         _podsVersion = _podsLease.Watcher.Version;
         var matching = _podsLease.Watcher.Snapshot()
-            .Where(p => p.Namespace == Item.Namespace && LabelSelector.Matches(selector, p.Labels))
+            .Where(p => p.DeletionTimestamp is null)
+            .Where(_podMatch)
             .OrderBy(p => p.CreationTimestamp)
             .ToList();
 
         _workloadPods = matching.Take(MaxPods).ToList();
         _note = matching.Count switch
         {
-            0 => "No pods match this object's selector.",
+            0 => Item is null ? "No pods match yet; they'll join in as soon as one starts." : "No pods match this object's selector.",
             > MaxPods => $"Showing logs from {MaxPods} of {matching.Count} pods.",
             _ => $"Merged logs from {matching.Count} pod{(matching.Count == 1 ? "" : "s")}."
         };

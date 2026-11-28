@@ -4,6 +4,7 @@
 @inject IApiDiscovery Discovery
 @inject IResourceWatcherPool WatcherPool
 @inject StatusBarState StatusBar
+@inject IClusterManager ClusterManager
 
 <div class="ov">
     <div class="ov-title">
@@ -170,6 +171,36 @@
             </section>
         </div>
 
+        @* things that look fine on their own but aren't: Services nothing can reach, nodes under pressure, stuck
+           volumes, Helm releases that failed or never finished *@
+        <section class="ov-section">
+            <h4>Other problems <span class="ov-count">@_others.Count</span></h4>
+            @if (_others.Count == 0)
+            {
+                <div class="ov-empty ok">✓ No Services without ready pods, nodes under pressure, stuck volumes or failed Helm releases.</div>
+            }
+            else
+            {
+                <table class="mini ov-table">
+                    <thead><tr><th>What</th><th>Namespace</th><th>Problem</th></tr></thead>
+                    <tbody>
+                        @foreach (var other in _others.Take(MaxRows))
+                        {
+                            <tr>
+                                <td><a href="@other.Link">@other.Label</a></td>
+                                <td>@other.Namespace</td>
+                                <td class="@(other.Severe ? "bad" : "warn")">@(other.Severe ? "✗" : "⚠") @other.Why</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            @if (_helmError is not null)
+            {
+                <div class="ov-scope" title="@_helmError">Helm releases couldn't be read (they're stored as Secrets, which you may not be allowed to list).</div>
+            }
+        </section>
+
         <section class="ov-section">
             <h4>Latest warnings <a class="ov-more" href="/events">all events →</a></h4>
             @if (_warnings.Count == 0)
@@ -252,8 +283,16 @@
     private bool _loaded;
     private DiscoveryResult? _discovery;
 
-    private ResourceType? _nodesType, _podsType, _deploymentsType, _statefulSetsType, _daemonSetsType, _eventsType, _nodeMetricsType;
-    private WatcherLease? _nodesLease, _podsLease, _deploymentsLease, _statefulSetsLease, _daemonSetsLease, _eventsLease, _nodeMetricsLease;
+    private ResourceType? _nodesType, _podsType, _deploymentsType, _statefulSetsType, _daemonSetsType, _eventsType, _nodeMetricsType, _servicesType, _claimsType;
+    private WatcherLease? _nodesLease, _podsLease, _deploymentsLease, _statefulSetsLease, _daemonSetsLease, _eventsLease, _nodeMetricsLease, _servicesLease, _claimsLease;
+
+    /// <summary>A row of "Other problems".</summary>
+    private sealed record OtherProblem(string Label, string? Namespace, string Why, string Link, bool Severe);
+
+    private IReadOnlyList<OtherProblem> _others = [];
+    private IReadOnlyList<KubePilot.Helm.HelmReleaseHistory> _helmProblems = [];
+    private string? _helmError;
+    private CancellationTokenSource? _helmLoop;
     private long _renderedVersion = -1;
 
     private NodeSummary _nodes = new(0, 0, 0, 0, []);
@@ -309,6 +348,8 @@
         _daemonSetsType = _discovery.FindKind("apps/v1", "DaemonSet");
         _eventsType = _discovery.Find("core", "v1", "events");
         _nodeMetricsType = _discovery.Types.FirstOrDefault(t => t.Group == ResourceMetrics.Group && t.Plural == "nodes" && t.CanList);
+        _servicesType = _discovery.Find("core", "v1", "services");
+        _claimsType = _discovery.Find("core", "v1", "persistentvolumeclaims");
 
         // nodes, all pods (for capacity) and node metrics are cluster-wide; the rest follow the namespace
         _nodesLease = Acquire(_nodesType, null);
@@ -318,14 +359,53 @@
         _daemonSetsLease = Acquire(_daemonSetsType, _namespace);
         _eventsLease = Acquire(_eventsType, _namespace);
         _nodeMetricsLease = Acquire(_nodeMetricsType, null);
+        _servicesLease = Acquire(_servicesType, _namespace);
+        _claimsLease = Acquire(_claimsType, _namespace);
         Refresh();
+
+        // Helm releases embed whole charts, so they're read now and every minute rather than watched
+        _helmLoop?.Cancel();
+        var loop = _helmLoop = CancellationTokenSource.CreateLinkedTokenSource(_disposed.Token);
+        _ = HelmLoopAsync(_context, _namespace, loop.Token);
+    }
+
+    private async Task HelmLoopAsync(string context, string? ns, CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                try
+                {
+                    var releases = await KubePilot.Helm.HelmReleases.ListAsync(ClusterManager.GetConnection(context).Api, ns, cancellationToken);
+                    _helmProblems = releases.Where(r => r.Latest.IsFailed || r.Latest.IsPending).ToList();
+                    _helmError = null;
+                }
+                catch (Exception e) when (!cancellationToken.IsCancellationRequested)
+                {
+                    _helmProblems = [];
+                    _helmError = e.Message;
+                }
+
+                await InvokeAsync(() =>
+                {
+                    Refresh();
+                    StateHasChanged();
+                });
+                await Task.Delay(TimeSpan.FromMinutes(1), cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // left the page or changed scope
+        }
     }
 
     private WatcherLease? Acquire(ResourceType? type, string? ns) =>
         type is { CanList: true } ? WatcherPool.Acquire(_context!, type, type.Namespaced ? ns : null) : null;
 
     private IEnumerable<WatcherLease> Leases =>
-        new[] { _nodesLease, _podsLease, _deploymentsLease, _statefulSetsLease, _daemonSetsLease, _eventsLease, _nodeMetricsLease }.OfType<WatcherLease>();
+        new[] { _nodesLease, _podsLease, _deploymentsLease, _statefulSetsLease, _daemonSetsLease, _eventsLease, _nodeMetricsLease, _servicesLease, _claimsLease }.OfType<WatcherLease>();
 
     private long Version => Leases.Sum(l => l.Watcher.Version + (long)l.Watcher.Status);
 
@@ -369,12 +449,27 @@
         _capacity = ClusterOverview.Capacity(nodes, allPods, _nodeMetricsLease?.Watcher.Snapshot());
         _warnings = ClusterEvents.Filter((_eventsLease?.Watcher.Snapshot() ?? []).Select(ClusterEvents.Read), warningsOnly: true, null);
 
+        var scopedPods = _namespace is null ? allPods : allPods.Where(p => p.Namespace == _namespace).ToList();
+        var others = new List<OtherProblem>();
+        others.AddRange(ClusterOverview.Services(_servicesLease?.Watcher.Snapshot() ?? [], scopedPods)
+            .Select(s => new OtherProblem($"svc/{s.Service.Name}", s.Service.Namespace, s.Why, ObjectLink(_servicesType, s.Service), Severe: true)));
+        others.AddRange(ClusterOverview.NodePressure(nodes)
+            .Select(p => new OtherProblem($"node/{p.Node.Name}", null, p.Condition, ObjectLink(_nodesType, p.Node), Severe: true)));
+        others.AddRange((_claimsLease?.Watcher.Snapshot() ?? [])
+            .Select(c => (Claim: c, Health: ResourceHealth.Of(c, DateTimeOffset.UtcNow)))
+            .Where(c => c.Health.Level != HealthLevel.Ok)
+            .Select(c => new OtherProblem($"pvc/{c.Claim.Name}", c.Claim.Namespace, c.Health.Reason ?? "", ObjectLink(_claimsType, c.Claim), c.Health.Level == HealthLevel.Problem)));
+        others.AddRange(_helmProblems
+            .Select(h => new OtherProblem($"helm/{h.Latest.Name}", h.Latest.Namespace,
+                $"{h.Latest.Status} (revision {h.Latest.Revision}){(h.Latest.Description is { Length: > 0 } d ? $": {d}" : "")}", "/helm", h.Latest.IsFailed)));
+        _others = others;
+
         // shown once the main lists have loaded (the rest fill in as they arrive)
         _loaded = _podsLease is null || _podsLease.Watcher.Status != WatcherStatus.Starting;
     }
 
     protected override void OnAfterRender(bool firstRender) =>
-        StatusBar.SetPage(this, !_loaded ? new PageStatus("Loading the overview…")
+        StatusBar.SetPage(this, !_loaded && _error is null ? new PageStatus("Loading the overview…", PageStatusKind.Loading)
             : Leases.Any(l => l.Watcher.Status == WatcherStatus.Reconnecting)
                 ? new PageStatus("Reconnecting…", PageStatusKind.Warning, "Some lists lost their connection; showing the last known state.")
                 : new PageStatus("Live overview", PageStatusKind.Live, "Updates as the cluster changes (Kubernetes watches)."));
@@ -423,7 +518,8 @@
             lease.Dispose();
         }
 
-        _nodesLease = _podsLease = _deploymentsLease = _statefulSetsLease = _daemonSetsLease = _eventsLease = _nodeMetricsLease = null;
+        _nodesLease = _podsLease = _deploymentsLease = _statefulSetsLease = _daemonSetsLease = _eventsLease = _nodeMetricsLease = _servicesLease = _claimsLease = null;
+        _helmLoop?.Cancel();
         _renderedVersion = -1;
     }
 

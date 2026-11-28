@@ -8,6 +8,9 @@
 @inject ISettingsService Settings
 @inject StatusBarState StatusBar
 
+@* a full-height column of its own, so the list and its details panel reach the status bar (the page area can't be a
+   flex container: FluentDataGrid has flex: 1 and would stretch its rows) *@
+<div class="resource-page">
 @if (_error is not null)
 {
     <h3>@(_type?.Title ?? Plural)</h3>
@@ -98,11 +101,19 @@ else
         </ChildContent>
     </ListComponent>
 }
+</div>
 
 <style>
+    .resource-page {
+        height: calc(100vh - var(--kp-header) - var(--kp-status));
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+    }
+
     .resource-split {
         display: flex;
-        height: calc(100vh - var(--kp-header) - var(--kp-status) - 150px);
+        flex: 1; /* fills the page down to the status bar (.content is a flex column), so the details panel does too */
         min-height: 0;
         outline: none;
     }
@@ -197,6 +208,8 @@ else
     private ElementReference _panel;
     private bool _splitterAttached;
     private readonly CancellationTokenSource _disposed = new();
+    private CancellationTokenSource? _load;
+    private int _loadGeneration;
 
     private string GridKey => $"{_context}|{_type?.RoutePath}|{_namespace}";
 
@@ -282,22 +295,43 @@ else
         _type = null;
         ReleaseLease();
 
+        // a newer navigation cancels this load, and a load that's been superseded never applies its result (so a
+        // slow Deployments can't replace the Pods the user has since moved to)
+        _load?.Cancel();
+        var load = _load = CancellationTokenSource.CreateLinkedTokenSource(_disposed.Token);
+        var generation = ++_loadGeneration;
+
         if (string.IsNullOrEmpty(context))
         {
             _error = "No cluster context is selected. Pick one on the Clusters page.";
             return;
         }
 
+        DiscoveryResult discovery;
         try
         {
-            _discovery = await Discovery.GetAsync(context, cancellationToken: _disposed.Token);
+            discovery = await Discovery.GetAsync(context, cancellationToken: load.Token);
         }
-        catch (Exception e) when (!_disposed.IsCancellationRequested)
+        catch (Exception) when (load.IsCancellationRequested)
         {
-            _error = $"Couldn't read the API resources of '{context}': {e.Message}";
+            return;
+        }
+        catch (Exception e)
+        {
+            if (generation == _loadGeneration)
+            {
+                _error = $"Couldn't read the API resources of '{context}': {e.Message}";
+            }
+
             return;
         }
 
+        if (generation != _loadGeneration)
+        {
+            return;
+        }
+
+        _discovery = discovery;
         var type = _discovery.Find(Group, Version, Plural);
         if (type is null)
         {
@@ -311,7 +345,22 @@ else
             return;
         }
 
-        _columns = await ColumnResolver.GetColumnsAsync(context, type, _disposed.Token);
+        IReadOnlyList<ResourceColumn> columns;
+        try
+        {
+            columns = await ColumnResolver.GetColumnsAsync(context, type, load.Token);
+        }
+        catch (Exception) when (load.IsCancellationRequested)
+        {
+            return;
+        }
+
+        if (generation != _loadGeneration)
+        {
+            return; // the user has moved on
+        }
+
+        _columns = columns;
 
         // pods and nodes get CPU/Memory columns when the cluster runs metrics-server (kubectl top)
         _metricsType = type is { IsCore: true, Kind: "Pod" or "Node" }
@@ -340,7 +389,9 @@ else
     {
         if (_lease?.Watcher is not { } watcher || _type is null)
         {
-            StatusBar.SetPage(this, _error is null ? null : new PageStatus("Couldn't load", PageStatusKind.Warning, _error));
+            StatusBar.SetPage(this, _error is not null ? new PageStatus("Couldn't load", PageStatusKind.Warning, _error)
+                : _context is not null ? new PageStatus($"Loading {Plural}…", PageStatusKind.Loading) // discovering the type, reading its columns
+                : null);
             return;
         }
 
@@ -353,7 +404,7 @@ else
                 "Live: changes in the cluster appear as they happen (a Kubernetes watch)."),
             WatcherStatus.Reconnecting => new PageStatus("Reconnecting…", PageStatusKind.Warning,
                 $"The connection dropped; retrying. The list shows the last known state. {watcher.LastError}"),
-            _ => new PageStatus($"Loading {_type.Title.ToLowerInvariant()}…")
+            _ => new PageStatus($"Loading {_type.Title.ToLowerInvariant()}…", PageStatusKind.Loading)
         });
     }
 

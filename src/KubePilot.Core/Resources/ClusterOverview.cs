@@ -178,6 +178,38 @@ public static class ClusterOverview
             .ToList();
 
     /// <summary>
+    /// Services that select pods but have none ready to serve: traffic to them fails, though the Service itself
+    /// looks fine. (Services without a selector, e.g. ExternalName or hand-made Endpoints, are skipped.)
+    /// </summary>
+    public static IReadOnlyList<(KubeObject Service, string Why)> Services(IEnumerable<KubeObject> services, IReadOnlyList<KubeObject> pods) =>
+        services
+            .Where(s => s.GetString("spec", "type") != "ExternalName" && LabelSelector.PodSelectorOf(s) is not null)
+            .Select(s =>
+            {
+                var matching = RelatedObjects.Pods(s, pods).Where(p => p.DeletionTimestamp is null).ToList();
+                var ready = matching.Count(p => Classify(p, out _) == PodHealth.Running);
+                return (Service: s, Why: matching.Count == 0 ? "no pods match its selector" : ready == 0 ? $"none of its {matching.Count} pod{(matching.Count == 1 ? "" : "s")} ready" : null);
+            })
+            .Where(x => x.Why is not null)
+            .Select(x => (x.Service, x.Why!))
+            .OrderBy(x => x.Service.Namespace, StringComparer.Ordinal)
+            .ThenBy(x => x.Service.Name, StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>
+    /// Nodes reporting pressure (memory, disk, PIDs) or an unavailable network: still Ready, perhaps, but in trouble
+    /// (pods get evicted, new ones aren't scheduled there).
+    /// </summary>
+    public static IReadOnlyList<(KubeObject Node, string Condition)> NodePressure(IEnumerable<KubeObject> nodes) =>
+        nodes
+            .SelectMany(n => n.GetArray("status", "conditions")
+                .Where(c => c.TryGetProperty("type", out var t) && t.GetString() is "MemoryPressure" or "DiskPressure" or "PIDPressure" or "NetworkUnavailable" &&
+                            c.TryGetProperty("status", out var s) && s.GetString() == "True")
+                .Select(c => (Node: n, Condition: c.GetProperty("type").GetString()!)))
+            .OrderBy(x => x.Node.Name, StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>
     /// Requests and limits of pods that hold resources on a node (scheduled, not finished) against the nodes'
     /// allocatable; usage from node metrics when there are any.
     /// </summary>

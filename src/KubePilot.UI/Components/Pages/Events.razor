@@ -188,7 +188,7 @@ else
                 $"Live · {_shown.Count:N0}{(_shown.Count == _all.Count ? "" : $" of {_all.Count:N0}")} events", PageStatusKind.Live,
                 "Events appear as they happen (a Kubernetes watch). The cluster keeps them for about an hour."),
             { Status: WatcherStatus.Reconnecting } w => new PageStatus("Reconnecting…", PageStatusKind.Warning, w.LastError),
-            _ => new PageStatus("Loading events…")
+            _ => new PageStatus("Loading events…", PageStatusKind.Loading)
         });
 
     public void Dispose()

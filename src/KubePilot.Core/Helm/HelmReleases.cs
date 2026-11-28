@@ -35,6 +35,10 @@ public sealed record HelmRelease(
     public bool IsPending => Status.StartsWith("pending", StringComparison.Ordinal);
 }
 
+/// <summary>An object a release's manifest creates.</summary>
+/// <param name="Namespace">As the manifest sets it; null means the release's namespace (for namespaced kinds).</param>
+public sealed record ManifestObject(string ApiVersion, string Kind, string Name, string? Namespace);
+
 /// <summary>A release with all the revisions Helm keeps (newest first).</summary>
 public sealed record HelmReleaseHistory(HelmRelease Latest, IReadOnlyList<HelmRelease> Revisions);
 
@@ -138,6 +142,34 @@ public static class HelmReleases
             Str(root, "manifest") ?? "",
             storage,
             storageName);
+    }
+
+    /// <summary>
+    /// The objects a release's manifest creates (kind, name, and namespace when the manifest sets one; a namespaced
+    /// object without one goes in the release's namespace). Documents that don't parse are skipped.
+    /// </summary>
+    public static IReadOnlyList<ManifestObject> ManifestObjects(string manifest)
+    {
+        IReadOnlyList<System.Text.Json.Nodes.JsonNode?> documents;
+        try
+        {
+            documents = Editing.YamlJson.ParseDocuments(manifest);
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+
+        return documents
+            .Select(d => d as System.Text.Json.Nodes.JsonObject)
+            .Where(d => d is not null)
+            .Select(d => new ManifestObject(
+                d!["apiVersion"]?.GetValue<string>() ?? "",
+                d["kind"]?.GetValue<string>() ?? "",
+                d["metadata"]?["name"]?.GetValue<string>() ?? "",
+                d["metadata"]?["namespace"]?.GetValue<string>()))
+            .Where(o => o.Kind.Length > 0 && o.Name.Length > 0)
+            .ToList();
     }
 
     /// <summary>The helm command that shows the same thing (for the kubectl/helm hint).</summary>

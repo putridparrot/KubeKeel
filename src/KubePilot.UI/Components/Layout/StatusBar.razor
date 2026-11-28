@@ -36,7 +36,7 @@
     {
         <span class="kp-status-sep"></span>
         <span class="kp-status-item" title="@pageStatus.Tooltip">
-            @if (pageStatus.Kind != PageStatusKind.Neutral)
+            @if (pageStatus.Kind is PageStatusKind.Live or PageStatusKind.Warning)
             {
                 <span class="kp-dot @(pageStatus.Kind == PageStatusKind.Live ? "ok" : "warn")"></span>
             }

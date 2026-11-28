@@ -7,7 +7,7 @@
    typed, for users whose RBAC lets them use a namespace but not list namespaces. *@
 <div class="ns-picker" title="@Tooltip">
     <FluentCombobox TOption="string" Items="@_choices" Value="@Display(_namespace)" ValueChanged="OnValueChanged"
-                    Autocomplete="ComboboxAutocomplete.Both" Height="300px" Width="100%" AriaLabel="Namespace" />
+                    Autocomplete="ComboboxAutocomplete.List" Height="300px" Width="100%" AriaLabel="Namespace" />
 </div>
 
 <style>
@@ -102,8 +102,17 @@
 
     private void OnValueChanged(string? value)
     {
-        var ns = value is null || value == All ? null : NullIfEmpty(value.Trim());
-        KubernetesClientService.SetNamespace(ns); // raises NamespaceChanged, which every view follows
+        // the combobox reports "" by itself (e.g. while its items change); only a real choice changes the namespace
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return;
+        }
+
+        var ns = value == All ? null : value.Trim();
+        if (ns != _namespace)
+        {
+            KubernetesClientService.SetNamespace(ns); // raises NamespaceChanged, which every view follows
+        }
     }
 
     private void OnNamespaceChanged(object? sender, EventArgs e) => InvokeAsync(() =>

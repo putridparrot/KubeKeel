@@ -4,7 +4,10 @@ public enum PageStatusKind
 {
     Neutral,
     Live,
-    Warning
+    Warning,
+
+    /// <summary>Still loading: the header shows a progress line.</summary>
+    Loading
 }
 
 /// <summary>What the current page reports about itself, e.g. "Live · 42 pods".</summary>

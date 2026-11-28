@@ -38,9 +38,10 @@
                 <TemplateColumn Title="Namespace" Style="overflow: visible">
                     @if (context.Selected && context.Item.Namespaces is not null)
                     {
-                        <FluentCombobox Autocomplete="ComboboxAutocomplete.Both" Height="200px" TOption="string"
-                                        Placeholder="All namespaces"
-                                        Items="@context.Item.Namespaces" Value="@context.Item.Namespace"
+                        @* "All namespaces" is a real option: an empty value is never a choice, so the "" the combobox reports
+                           while its items load (which used to reset a restored namespace) is ignored *@
+                        <FluentCombobox Autocomplete="ComboboxAutocomplete.List" Height="200px" TOption="string"
+                                        Items="@context.Item.Namespaces" Value="@(context.Item.Namespace ?? AllNamespaces)"
                                         ValueChanged="@(ns => OnRowNamespaceChanged(context.Item, ns))" />
                     }
                     else if (context.Selected && context.Item.NamespacesError is not null)
@@ -91,9 +92,18 @@
 
     // a row's namespace applies straight away for the active context (the header and views follow), and is
     // remembered for any other context until it's used
+    private const string AllNamespaces = "All namespaces";
+
     private void OnRowNamespaceChanged(ClusterViewModel item, string? ns)
     {
-        item.Namespace = NullIfEmpty(ns);
+        // the combobox reports "" (and the current value) by itself, e.g. while its items load: not the user's choice
+        var value = ns == AllNamespaces ? null : NullIfEmpty(ns?.Trim());
+        if (string.IsNullOrWhiteSpace(ns) || value == item.Namespace)
+        {
+            return;
+        }
+
+        item.Namespace = value;
         KubernetesClientService.SetNamespaceFor(item.Context.Name, item.Namespace);
         if (item.Context.Name == _activeContext)
         {
@@ -184,7 +194,7 @@
                 names.Add(item.Namespace); // keep a configured namespace selectable even if we can't see it
             }
 
-            item.Namespaces = [string.Empty, .. names.Order(StringComparer.OrdinalIgnoreCase)];
+            item.Namespaces = [AllNamespaces, .. names.Order(StringComparer.OrdinalIgnoreCase)];
             item.NamespacesError = null;
         }
         else

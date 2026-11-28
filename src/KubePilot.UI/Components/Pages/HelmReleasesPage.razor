@@ -62,17 +62,14 @@ else
 
                 <FluentTabs @bind-ActiveTabId="_tab" Size="TabSize.Medium">
                     <FluentTab Id="overview" Label="Overview" />
+                    <FluentTab Id="resources" Label="Resources" />
                     <FluentTab Id="values" Label="Values" />
                     <FluentTab Id="manifest" Label="Manifest" />
+                    <FluentTab Id="changes" Label="Changes" />
                     <FluentTab Id="history" Label="@($"History ({selected.Revisions.Count})")" />
                 </FluentTabs>
 
-                <div class="kubectl helm-command">
-                    <code>@Command(release)</code>
-                    <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(Command(release)))" Title="Copy the helm command">
-                        <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
-                    </FluentButton>
-                </div>
+                <div class="dialog-command"><CommandButton Command="@Command(release)" /></div>
 
                 <div class="helm-body">
                     @switch (_tab)
@@ -89,6 +86,32 @@ else
                             break;
                         case "manifest":
                             <YamlEditor @key="@($"manifest|{release.StorageName}")" Value="@release.Manifest" ReadOnly="true" />
+                            break;
+                        case "resources":
+                            <HelmResources Release="release" ContextName="@(_context!)" />
+                            break;
+                        case "changes":
+                            @if (Previous(selected, release) is not { } previous)
+                            {
+                                <div class="helm-empty">Revision @release.Revision is the first Helm still keeps, so there's nothing to compare it with.</div>
+                            }
+                            else
+                            {
+                                <div class="helm-changes-toolbar">
+                                    <span>Revision @previous.Revision → @release.Revision</span>
+                                    <FluentSwitch @bind-Value="_compareManifest" Label="Manifest (off: values)" />
+                                </div>
+                                <div class="helm-changes">
+                                    @if (_compareManifest)
+                                    {
+                                        <YamlDiff @key="@($"m|{previous.StorageName}|{release.StorageName}")" Original="@previous.Manifest" Modified="@release.Manifest" />
+                                    }
+                                    else
+                                    {
+                                        <YamlDiff @key="@($"v|{previous.StorageName}|{release.StorageName}")" Original="@previous.Values" Modified="@release.Values" />
+                                    }
+                                </div>
+                            }
                             break;
                         case "history":
                             <table class="mini">
@@ -153,6 +176,8 @@ else
     .helm-command code { flex: 1; font-size: 12px; overflow-wrap: anywhere; }
     .helm-facts th { text-align: left; white-space: nowrap; padding-right: 16px; }
     .helm-notes { white-space: pre-wrap; font-size: 12px; background: var(--neutral-layer-2); padding: 8px; border-radius: 4px; }
+    .helm-changes-toolbar { display: flex; align-items: center; gap: 16px; font-size: 13px; margin-bottom: 6px; }
+    .helm-changes { height: calc(100% - 40px); min-height: 300px; }
     .status-failed { color: var(--error, #d13438); }
     .status-pending { color: var(--warning, #d83b01); }
     .status-deployed { color: var(--success, #107c10); }
@@ -166,6 +191,11 @@ else
     private HelmReleaseHistory? _selected;
     private HelmRelease? _revision; // an older revision picked from History; null = latest
     private string _tab = "overview";
+    private bool _compareManifest;
+
+    // the revision before this one (revisions are newest first), if Helm still keeps it
+    private static HelmRelease? Previous(HelmReleaseHistory history, HelmRelease release) =>
+        history.Revisions.Where(r => r.Revision < release.Revision).MaxBy(r => r.Revision);
     private bool _loading;
     private string? _error;
     private CancellationTokenSource? _load;
@@ -230,6 +260,8 @@ else
         "values" => HelmReleases.HelmCommand("get values", r, $"--revision {r.Revision}"),
         "manifest" => HelmReleases.HelmCommand("get manifest", r, $"--revision {r.Revision}"),
         "history" => HelmReleases.HelmCommand("history", r),
+        "changes" => HelmReleases.HelmCommand("get values", r, $"--revision {r.Revision}"),
+        "resources" => HelmReleases.HelmCommand("get manifest", r, $"--revision {r.Revision}"),
         _ => HelmReleases.HelmCommand("status", r, $"--revision {r.Revision}")
     };
 
@@ -240,7 +272,7 @@ else
 
     protected override void OnAfterRender(bool firstRender) =>
         StatusBar.SetPage(this, _loading
-            ? new PageStatus("Loading Helm releases…")
+            ? new PageStatus("Loading Helm releases…", PageStatusKind.Loading)
             : new PageStatus($"{_releases.Count} Helm release{(_releases.Count == 1 ? "" : "s")}", PageStatusKind.Neutral,
                 "Read when the page opens (releases embed whole charts, so they aren't watched); use reload to refresh."));
 

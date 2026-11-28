@@ -49,6 +49,13 @@ public class LogSessionTests
     }
 
     [Fact]
+    public void BuildPath_NewLinesOnly_FollowsWithoutHistory()
+    {
+        Assert.Equal("/api/v1/namespaces/shop/pods/web-1/log?timestamps=true&container=app&follow=true&tailLines=0",
+            LogSession.BuildPath(Web, new LogOptions { TailLines = 0 }));
+    }
+
+    [Fact]
     public async Task EndedStream_ReconnectsFromLastTimestamp_WithoutDuplicates()
     {
         var api = new FakeKubeApi();

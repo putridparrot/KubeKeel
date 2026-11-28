@@ -25,9 +25,6 @@ public sealed record AppSettings
 {
     public ThemeMode Theme { get; init; } = ThemeMode.System;
 
-    /// <summary>Show the equivalent kubectl/helm commands next to what the UI does (one of KubePilot's aims).</summary>
-    public bool ShowKubectl { get; init; } = true;
-
     public DrawerOnTypeChange DrawerOnTypeChange { get; init; } = DrawerOnTypeChange.Close;
 
     /// <summary>
@@ -43,13 +40,12 @@ public sealed record AppSettings
     public bool Equals(AppSettings? other) =>
         other is not null &&
         Theme == other.Theme &&
-        ShowKubectl == other.ShowKubectl &&
         DrawerOnTypeChange == other.DrawerOnTypeChange &&
         RevealInNavigation == other.RevealInNavigation &&
         Namespaces.Count == other.Namespaces.Count &&
         Namespaces.All(p => other.Namespaces.TryGetValue(p.Key, out var value) && value == p.Value);
 
-    public override int GetHashCode() => HashCode.Combine(Theme, ShowKubectl, DrawerOnTypeChange, RevealInNavigation, Namespaces.Count);
+    public override int GetHashCode() => HashCode.Combine(Theme, DrawerOnTypeChange, RevealInNavigation, Namespaces.Count);
 }
 
 public interface ISettingsService

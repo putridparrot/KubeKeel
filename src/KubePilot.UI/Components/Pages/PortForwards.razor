@@ -49,9 +49,7 @@ else
                         <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(forward.Url))" Title="Copy URL">
                             <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
                         </FluentButton>
-                        <FluentButton Class="kubectl-hint" Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(Kubectl(forward)))" Title="Copy the kubectl command">
-                            <FluentIcon Value="@(new Icons.Regular.Size16.Code())" />
-                        </FluentButton>
+                        <CommandButton Command="@Kubectl(forward)" />
                         <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => StopAsync(forward))" Title="Stop">
                             <FluentIcon Value="@(new Icons.Regular.Size16.Stop())" />
                         </FluentButton>

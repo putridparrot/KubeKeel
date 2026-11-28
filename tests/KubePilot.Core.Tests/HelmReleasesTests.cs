@@ -69,6 +69,37 @@ public class HelmReleasesTests
     }
 
     [Fact]
+    public void ManifestObjects_ReadsEachDocument()
+    {
+        const string manifest = """
+            ---
+            # Source: web/templates/service.yaml
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: web
+            ---
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: web
+              namespace: other
+            ---
+            # an empty document
+            """;
+
+        var objects = HelmReleases.ManifestObjects(manifest);
+
+        Assert.Equal([new ManifestObject("v1", "Service", "web", null), new ManifestObject("apps/v1", "Deployment", "web", "other")], objects);
+    }
+
+    [Fact]
+    public void ManifestObjects_InvalidYaml_IsEmpty()
+    {
+        Assert.Empty(HelmReleases.ManifestObjects("kind: [unclosed"));
+    }
+
+    [Fact]
     public void FromStorage_Garbage_IsNull()
     {
         var secret = new KubeObject(Json("""{"metadata":{"name":"x"},"data":{"release":"bm90IGEgcmVsZWFzZQ=="}}"""), "Secret", "v1");

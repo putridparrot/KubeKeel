@@ -109,6 +109,11 @@
         <PodSpec Pod="Item" />
     }
 
+    @if (Item is { Kind: "CronJob" })
+    {
+        <CronJobSchedule Item="Item" />
+    }
+
     @if (ContextName is not null && Discovery is not null && RelatedObjects.HasPods(Item))
     {
         <RelatedPods Item="Item" ContextName="@ContextName" Discovery="Discovery" />

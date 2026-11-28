@@ -37,12 +37,7 @@
                 <div class="pf-hint">No ports are declared on this object; enter the port the container listens on.</div>
             }
 
-            <div class="kubectl">
-                <code>@KubectlCommand</code>
-                <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(KubectlCommand))" Title="Copy the kubectl command">
-                    <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
-                </FluentButton>
-            </div>
+            <div class="dialog-command"><CommandButton Command="@KubectlCommand" /></div>
         }
         else
         {
