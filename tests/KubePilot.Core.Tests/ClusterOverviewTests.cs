@@ -92,7 +92,8 @@ public class ClusterOverviewTests
 
         var problems = ClusterOverview.Services(services, pods);
 
-        Assert.Equal([("api", "none of its 1 pod ready"), ("ghost", "no pods match its selector")], problems.Select(p => (p.Service.Name, p.Why)));
+        Assert.Equal([("api", "its 1 pod isn't ready"), ("ghost", "nothing in its namespace creates pods with its selector's labels")],
+            problems.Select(p => (p.Service.Name, p.Diagnosis.Summary)));
     }
 
     [Fact]

@@ -42,6 +42,9 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<ISettingsService>(_ => new SettingsService());
         services.AddSingleton<ThemeState>();
 
+        // helm, for changing releases (rollback, uninstall); it sees the same kubeconfig files as the app
+        services.AddSingleton(sp => new KubePilot.Helm.HelmCli(sp.GetRequiredService<IClusterManager>().KubeConfigPaths));
+
         // the status bar: the active cluster's health, what the page reports, recent action results
         services.AddSingleton<StatusBarState>();
         services.AddSingleton(sp =>

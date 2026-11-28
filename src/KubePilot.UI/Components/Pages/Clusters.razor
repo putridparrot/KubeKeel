@@ -38,13 +38,17 @@
                 <TemplateColumn Title="Namespace" Style="overflow: visible">
                     @if (context.Selected && context.Item.Namespaces is not null)
                     {
-                        @* only changes made while the user is in the box count (see UserEditGate): the combobox also reports
-                           changes by itself while its items load, which used to reset the restored namespace *@
-                        <div @onfocusin="_gate.Focused" @onfocusout="_gate.Blurred">
-                        <FluentCombobox @key="_resets" Autocomplete="ComboboxAutocomplete.List" Height="200px" TOption="string"
-                                        Items="@context.Item.Namespaces" Value="@(context.Item.Namespace ?? AllNamespaces)"
-                                        ValueChanged="@(ns => OnRowNamespaceChanged(context.Item, ns))" />
-                        </div>
+                        @* a native <select>: it only reports a change when the user picks something (FluentCombobox also
+                           "picked" options by itself as its list loaded, which overwrote the restored namespace) *@
+                        var row = context.Item;
+                        <select class="kp-select cluster-ns" value="@(row.Namespace ?? AllValue)" aria-label="Namespace"
+                                @onchange="@(e => OnRowNamespaceChanged(row, e.Value as string))" @onclick:stopPropagation="true">
+                            <option value="@AllValue">@AllNamespaces</option>
+                            @foreach (var ns in row.Namespaces.Where(n => n != AllNamespaces))
+                            {
+                                <option value="@ns">@ns</option>
+                            }
+                        </select>
                     }
                     else if (context.Selected && context.Item.NamespacesError is not null)
                     {
@@ -95,32 +99,15 @@
     // a row's namespace applies straight away for the active context (the header and views follow), and is
     // remembered for any other context until it's used
     private const string AllNamespaces = "All namespaces";
-    private readonly UserEditGate _gate = new();
-    private int _resets;
-    private DateTime _lastReset;
 
-    // at most every 2s: if a re-created box picks an option by itself again, this mustn't loop
-    private void ResetBox()
-    {
-        if (DateTime.UtcNow - _lastReset > TimeSpan.FromSeconds(2))
-        {
-            _lastReset = DateTime.UtcNow;
-            _resets++;
-        }
-    }
+    // an option value that can't be a namespace name (those are lowercase DNS labels)
+    private const string AllValue = "*all*";
 
     private void OnRowNamespaceChanged(ClusterViewModel item, string? ns)
     {
-        // only the user's own changes: the combobox also reports changes by itself (e.g. its first option, while its
-        // items load), which used to overwrite the restored namespace
-        var value = ns == AllNamespaces ? null : NullIfEmpty(ns?.Trim());
-        if (!_gate.IsUserEdit || string.IsNullOrWhiteSpace(ns) || value == item.Namespace)
+        var value = ns == AllValue ? null : NullIfEmpty(ns?.Trim());
+        if (string.IsNullOrWhiteSpace(ns) || value == item.Namespace)
         {
-            if (!_gate.IsUserEdit)
-            {
-                ResetBox(); // re-create the box so it shows the real namespace again
-            }
-
             return;
         }
 

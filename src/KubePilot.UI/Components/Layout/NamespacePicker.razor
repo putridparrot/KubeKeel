@@ -3,33 +3,53 @@
 @inject IApiDiscovery Discovery
 @inject IResourceWatcherPool WatcherPool
 
-@* The namespace every resource view filters to. The list is live (a namespaces watcher), and any name can be
-   typed, for users whose RBAC lets them use a namespace but not list namespaces. *@
-<div class="ns-picker" title="@Tooltip" @onfocusin="_gate.Focused" @onfocusout="_gate.Blurred">
-    <FluentCombobox @key="_resets" TOption="string" Items="@_choices" Value="@Display(_namespace)" ValueChanged="OnValueChanged"
-                    Autocomplete="ComboboxAutocomplete.List" Height="300px" Width="100%" AriaLabel="Namespace" />
+@* The namespace every resource view follows. A native <select>: unlike FluentCombobox, it only reports a change when
+   the user picks something (the combobox also "picked" options by itself as its list loaded, overwriting the restored
+   namespace). The list is live (a namespaces watcher). "Type a namespace…" switches to a text box, for users allowed
+   to use a namespace but not to list them; that's also what shows when listing fails. *@
+<div class="ns-picker" title="@Tooltip">
+    @if (_typing || (_listError is not null && _names.Count == 0))
+    {
+        <input class="kp-select" @ref="_input" value="@_namespace" placeholder="Namespace (empty: all)" aria-label="Namespace"
+               @onchange="OnTyped" @onkeydown="OnTypingKey" spellcheck="false" autocomplete="off" />
+    }
+    else
+    {
+        <select class="kp-select" value="@(_namespace ?? AllValue)" @onchange="OnSelected" aria-label="Namespace">
+            <option value="@AllValue">All namespaces</option>
+            @foreach (var ns in _names)
+            {
+                <option value="@ns">@ns</option>
+            }
+            <option value="@TypeValue">Type a namespace…</option>
+        </select>
+    }
 </div>
 
 <style>
     .ns-picker { width: 220px; flex: none; } /* sits in the header, after the context name */
-    .ns-picker fluent-combobox { width: 100%; min-width: 0; }
 </style>
 
 @code {
-    private const string All = "All namespaces";
+    // option values that can't be namespace names (those are lowercase DNS labels)
+    private const string AllValue = "*all*";
+    private const string TypeValue = "*type*";
 
-    /// <summary>The context whose namespaces to list (the nav's active context).</summary>
+    /// <summary>The context whose namespaces to list (the active context).</summary>
     [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
 
     private string? _context;
     private string? _namespace;
-    private List<string> _choices = [All];
+    private List<string> _names = [];
     private WatcherLease? _lease;
     private long _version = -1;
     private string? _listError;
+    private bool _typing;
+    private bool _focusInput;
+    private ElementReference _input;
 
     private string Tooltip => _listError is null
-        ? "The namespace resource lists show (kubectl -n). Cluster-scoped types ignore it."
+        ? "The namespace every list follows (kubectl -n). Cluster-scoped types ignore it."
         : $"Couldn't list namespaces ({_listError}); type a namespace name instead.";
 
     protected override void OnInitialized()
@@ -47,14 +67,21 @@
 
         _context = ContextName;
         _namespace = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
+        _typing = false;
         Release();
-        _choices = [All, .. CurrentIfAny()];
+        _names = [.. CurrentIfAny()];
 
         try
         {
             var type = (await Discovery.GetAsync(ContextName)).Find("core", "v1", "namespaces");
-            if (type is null || ContextName != _context)
+            if (ContextName != _context)
             {
+                return;
+            }
+
+            if (type is null)
+            {
+                _listError = "this cluster doesn't serve namespaces";
                 return;
             }
 
@@ -65,6 +92,15 @@
         catch (Exception e)
         {
             _listError = e.Message;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusInput)
+        {
+            _focusInput = false;
+            await _input.FocusAsync();
         }
     }
 
@@ -91,41 +127,47 @@
         }
 
         _version = watcher.Version;
-        var names = watcher.Snapshot().Select(n => n.Name).Order(StringComparer.OrdinalIgnoreCase);
 
-        // keep a typed (or since-deleted) namespace in the list so the box can still show it
-        _choices = [All, .. names.Union(CurrentIfAny()).Order(StringComparer.OrdinalIgnoreCase)];
+        // keep the current namespace in the list even if it's been typed or deleted, so the box can still show it
+        _names = watcher.Snapshot().Select(n => n.Name).Union(CurrentIfAny()).Order(StringComparer.OrdinalIgnoreCase).ToList();
         return true;
     }
 
     private IEnumerable<string> CurrentIfAny() => _namespace is null ? [] : [_namespace];
 
-    // only changes made while the user is in the box count: the combobox also reports changes by itself (an empty
-    // value, or its first option, when its items arrive), which used to overwrite the restored namespace on load
-    private readonly UserEditGate _gate = new();
-    private int _resets;
-    private DateTime _lastReset;
-
-    // at most every 2s: if a re-created box picks an option by itself again, this mustn't loop
-    private void ResetBox()
+    private void OnSelected(ChangeEventArgs args)
     {
-        if (DateTime.UtcNow - _lastReset > TimeSpan.FromSeconds(2))
+        switch (args.Value as string)
         {
-            _lastReset = DateTime.UtcNow;
-            _resets++;
+            case TypeValue:
+                _typing = true;
+                _focusInput = true;
+                break;
+            case AllValue:
+                Apply(null);
+                break;
+            case { Length: > 0 } ns:
+                Apply(ns);
+                break;
         }
     }
 
-    private void OnValueChanged(string? value)
+    private void OnTyped(ChangeEventArgs args)
     {
-        if (!_gate.IsUserEdit || string.IsNullOrWhiteSpace(value))
-        {
-            ResetBox(); // re-create the box so it shows the real namespace again, not the option it picked
-            StateHasChanged();
-            return;
-        }
+        Apply(NullIfEmpty((args.Value as string)?.Trim()));
+        _typing = _listError is not null && _names.Count == 0; // back to the list, unless there isn't one
+    }
 
-        var ns = value == All ? null : value.Trim();
+    private void OnTypingKey(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape" && (_listError is null || _names.Count > 0))
+        {
+            _typing = false;
+        }
+    }
+
+    private void Apply(string? ns)
+    {
         if (ns != _namespace)
         {
             KubernetesClientService.SetNamespace(ns); // raises NamespaceChanged, which every view follows
@@ -135,15 +177,13 @@
     private void OnNamespaceChanged(object? sender, EventArgs e) => InvokeAsync(() =>
     {
         _namespace = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
-        if (_namespace is not null && !_choices.Contains(_namespace))
+        if (_namespace is not null && !_names.Contains(_namespace))
         {
-            _choices = [.. _choices, _namespace];
+            _names = [.. _names.Append(_namespace).Order(StringComparer.OrdinalIgnoreCase)];
         }
 
         StateHasChanged();
     });
-
-    private static string Display(string? ns) => ns ?? All;
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 

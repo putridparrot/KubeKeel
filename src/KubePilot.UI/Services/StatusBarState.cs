@@ -6,7 +6,7 @@ public enum PageStatusKind
     Live,
     Warning,
 
-    /// <summary>Still loading: the header shows a progress line.</summary>
+    /// <summary>Still loading (the status bar says so; the page shows its own progress bar).</summary>
     Loading
 }
 

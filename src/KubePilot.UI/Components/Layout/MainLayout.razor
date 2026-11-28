@@ -2,17 +2,14 @@
 @implements IDisposable
 @inject ISettingsService Settings
 @inject ThemeState Theme
-@inject StatusBarState StatusBar
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
 
 <FluentDesignTheme Mode="@ThemeMode" OnLuminanceChanged="OnLuminanceChangedAsync" />
 
-<div class="kp-root">
+@* color-scheme: native controls (the namespace <select>'s list, scrollbars) follow the app's theme, not just the OS *@
+<div class="kp-root" style="color-scheme: @(Theme.IsDark ? "dark" : "light")">
     <AppHeader OnOpenSettings="@(() => _settingsOpen = true)" />
-
-    @* a thin progress line along the header's bottom edge while the page reports it's loading *@
-    <div class="kp-progress @(StatusBar.Page?.Kind == PageStatusKind.Loading ? "active" : "")" aria-hidden="true"><div></div></div>
 
     <FluentLayout>
         <FluentStack Class="main" Orientation="Orientation.Horizontal" Width="100%">
@@ -65,7 +62,6 @@
     protected override void OnInitialized()
     {
         Settings.Changed += OnSettingsChanged;
-        StatusBar.Changed += OnSettingsChanged; // re-render for the progress line
     }
 
     // Body changes on every navigation; clear any error so one failing page doesn't break all the others
@@ -118,7 +114,6 @@
     public void Dispose()
     {
         Settings.Changed -= OnSettingsChanged;
-        StatusBar.Changed -= OnSettingsChanged;
         _self?.Dispose();
     }
 }

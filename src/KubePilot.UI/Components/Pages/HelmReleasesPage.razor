@@ -18,7 +18,11 @@
 {
     <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
 }
-else if (!_loading && _releases.Count == 0)
+else if (_loading && _releases.Count == 0)
+{
+    <FluentProgress />
+}
+else if (_releases.Count == 0)
 {
     <div class="helm-empty">No Helm releases here. (Read from Helm's own storage: Secrets or ConfigMaps labelled owner=helm.)</div>
 }
@@ -59,6 +63,24 @@ else
                         <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" />
                     </FluentButton>
                 </div>
+
+                @* changes go through the helm CLI (a dialog confirms, with a dry run); rolling back targets the revision
+                   being viewed, or the one before when viewing the latest *@
+                <div class="helm-actions">
+                    @if ((release == selected.Latest ? Previous(selected, release) : release) is { } target)
+                    {
+                        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => _action = (target.Revision, target))"
+                                      Title="@($"helm rollback {release.Name} {target.Revision}")">Roll back to revision @target.Revision</FluentButton>
+                    }
+                    <FluentButton Appearance="Appearance.Outline" Class="danger-outline" OnClick="@(() => _action = (null, null))"
+                                  Title="@($"helm uninstall {release.Name}")">Uninstall</FluentButton>
+                </div>
+
+                @if (_action is { } action)
+                {
+                    <HelmActionDialog Release="selected.Latest" ContextName="@(_context!)" Revision="action.Revision" Target="action.Target"
+                                      OnClose="OnActionClosedAsync" />
+                }
 
                 <FluentTabs @bind-ActiveTabId="_tab" Size="TabSize.Medium">
                     <FluentTab Id="overview" Label="Overview" />
@@ -176,6 +198,8 @@ else
     .helm-command code { flex: 1; font-size: 12px; overflow-wrap: anywhere; }
     .helm-facts th { text-align: left; white-space: nowrap; padding-right: 16px; }
     .helm-notes { white-space: pre-wrap; font-size: 12px; background: var(--neutral-layer-2); padding: 8px; border-radius: 4px; }
+    .helm-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .danger-outline::part(control) { color: var(--error, #d13438); }
     .helm-changes-toolbar { display: flex; align-items: center; gap: 16px; font-size: 13px; margin-bottom: 6px; }
     .helm-changes { height: calc(100% - 40px); min-height: 300px; }
     .status-failed { color: var(--error, #d13438); }
@@ -192,6 +216,20 @@ else
     private HelmRelease? _revision; // an older revision picked from History; null = latest
     private string _tab = "overview";
     private bool _compareManifest;
+
+    // the open rollback (Revision set) or uninstall (null) dialog
+    private (int? Revision, HelmRelease? Target)? _action;
+
+    private async Task OnActionClosedAsync(bool changed)
+    {
+        _action = null;
+        if (changed)
+        {
+            _revision = null; // show the new latest revision
+            _tab = "overview";
+            await LoadAsync();
+        }
+    }
 
     // the revision before this one (revisions are newest first), if Helm still keeps it
     private static HelmRelease? Previous(HelmReleaseHistory history, HelmRelease release) =>

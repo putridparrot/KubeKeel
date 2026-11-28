@@ -20,6 +20,10 @@
 {
     <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
 }
+else if (_lease?.Watcher.Status == WatcherStatus.Starting)
+{
+    <FluentProgress />
+}
 else if (_shown.Count == 0 && _lease?.Watcher.Status == WatcherStatus.Synced)
 {
     <div class="events-empty">@(_warningsOnly && string.IsNullOrWhiteSpace(_text) ? "No warnings. 🎉" : "No events match.")</div>

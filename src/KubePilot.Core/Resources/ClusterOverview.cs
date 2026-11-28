@@ -179,20 +179,19 @@ public static class ClusterOverview
 
     /// <summary>
     /// Services that select pods but have none ready to serve: traffic to them fails, though the Service itself
-    /// looks fine. (Services without a selector, e.g. ExternalName or hand-made Endpoints, are skipped.)
+    /// looks fine. Each comes with a <see cref="ServiceDiagnosis"/> saying why (and whether it's deliberate, e.g. its
+    /// workload is scaled to 0). Services without a selector (ExternalName, hand-made Endpoints) are skipped.
     /// </summary>
-    public static IReadOnlyList<(KubeObject Service, string Why)> Services(IEnumerable<KubeObject> services, IReadOnlyList<KubeObject> pods) =>
+    /// <param name="workloads">Deployments, StatefulSets, DaemonSets (and ReplicaSets) that could make the pods.</param>
+    public static IReadOnlyList<(KubeObject Service, ServiceDiagnosis Diagnosis)> Services(
+        IEnumerable<KubeObject> services, IReadOnlyList<KubeObject> pods, IReadOnlyList<KubeObject>? workloads = null) =>
         services
-            .Where(s => s.GetString("spec", "type") != "ExternalName" && LabelSelector.PodSelectorOf(s) is not null)
-            .Select(s =>
-            {
-                var matching = RelatedObjects.Pods(s, pods).Where(p => p.DeletionTimestamp is null).ToList();
-                var ready = matching.Count(p => Classify(p, out _) == PodHealth.Running);
-                return (Service: s, Why: matching.Count == 0 ? "no pods match its selector" : ready == 0 ? $"none of its {matching.Count} pod{(matching.Count == 1 ? "" : "s")} ready" : null);
-            })
-            .Where(x => x.Why is not null)
-            .Select(x => (x.Service, x.Why!))
-            .OrderBy(x => x.Service.Namespace, StringComparer.Ordinal)
+            .Select(s => (Service: s, Diagnosis: ServiceDiagnoser.Diagnose(s, pods, workloads ?? [])))
+            .Where(x => x.Diagnosis is not null)
+            .Select(x => (x.Service, x.Diagnosis!))
+            // real faults first, then deliberate (scaled to 0)
+            .OrderByDescending(x => x.Item2.Severe)
+            .ThenBy(x => x.Service.Namespace, StringComparer.Ordinal)
             .ThenBy(x => x.Service.Name, StringComparer.Ordinal)
             .ToList();
 

@@ -4,6 +4,11 @@
 @* The pods related to an object (a workload's, a node's, the users of a claim/ConfigMap/Secret...), live. *@
 <section>
     <h4>@RelatedObjects.Title(Item) <span class="related-count">@(_lease?.Watcher.Status == WatcherStatus.Starting ? "…" : _pods.Count.ToString())</span></h4>
+    @if (_diagnosis is not null)
+    {
+        @* a Service nothing can reach: say why *@
+        <ServiceDiagnosisView Diagnosis="_diagnosis" Service="Item" Discovery="Discovery" />
+    }
     @if (_lease is null)
     {
         <div class="related-note">This cluster doesn't serve pods.</div>
@@ -72,6 +77,13 @@
     private string PodsRoute = "/r/core/v1/pods";
     private Timer? _timer;
 
+    // for a Service: the workloads that could make its pods, so a diagnosis can say which (and their state)
+    private readonly List<WatcherLease> _workloadLeases = [];
+    private long _workloadsVersion = -1;
+    private ServiceDiagnosis? _diagnosis;
+
+    private long WorkloadsVersion => _workloadLeases.Sum(l => l.Watcher.Version);
+
     // a Node's pods come from every namespace, so say which
     private bool ShowNamespace => RelatedObjects.PodNamespace(Item) is null;
 
@@ -86,10 +98,21 @@
             {
                 PodsRoute = pods.RoutePath;
                 _lease = WatcherPool.Acquire(ContextName, pods, RelatedObjects.PodNamespace(Item));
+                if (Item is { Kind: "Service" })
+                {
+                    foreach (var kind in new[] { "Deployment", "StatefulSet", "DaemonSet" })
+                    {
+                        if (Discovery.FindKind("apps/v1", kind) is { CanList: true } workloads)
+                        {
+                            _workloadLeases.Add(WatcherPool.Acquire(ContextName, workloads, Item.Namespace));
+                        }
+                    }
+                }
+
                 // pod changes arrive between drawer updates; check a couple of times a second
                 _timer = new Timer(_ => InvokeAsync(() =>
                 {
-                    if (_lease is not null && _lease.Watcher.Version != _version)
+                    if (_lease is not null && (_lease.Watcher.Version != _version || WorkloadsVersion != _workloadsVersion))
                     {
                         Refresh();
                         StateHasChanged();
@@ -110,7 +133,13 @@
         }
 
         _version = _lease.Watcher.Version;
-        _pods = RelatedObjects.Pods(Item, _lease.Watcher.Snapshot());
+        var all = _lease.Watcher.Snapshot();
+        _pods = RelatedObjects.Pods(Item, all);
+
+        _workloadsVersion = WorkloadsVersion;
+        _diagnosis = Item is { Kind: "Service" } && _lease.Watcher.Status != WatcherStatus.Starting
+            ? ServiceDiagnoser.Diagnose(Item, all, _workloadLeases.SelectMany(l => l.Watcher.Snapshot()).ToList())
+            : null;
     }
 
     private void Release()
@@ -119,8 +148,16 @@
         _timer = null;
         _lease?.Dispose();
         _lease = null;
+        foreach (var lease in _workloadLeases)
+        {
+            lease.Dispose();
+        }
+
+        _workloadLeases.Clear();
         _version = -1;
+        _workloadsVersion = -1;
         _pods = [];
+        _diagnosis = null;
     }
 
     public void Dispose() => Release();

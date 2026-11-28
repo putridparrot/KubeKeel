@@ -186,11 +186,26 @@
                     <tbody>
                         @foreach (var other in _others.Take(MaxRows))
                         {
+                            var key = $"{other.Label}|{other.Namespace}";
                             <tr>
                                 <td><a href="@other.Link">@other.Label</a></td>
                                 <td>@other.Namespace</td>
-                                <td class="@(other.Severe ? "bad" : "warn")">@(other.Severe ? "✗" : "⚠") @other.Why</td>
+                                <td class="@(other.Severe ? "bad" : "warn")">
+                                    @(other.Severe ? "✗" : "⚠") @other.Why
+                                    @if (other.Diagnosis is not null)
+                                    {
+                                        <button class="ov-why" @onclick="@(() => Toggle(key))" aria-expanded="@_expanded.Contains(key)">
+                                            @(_expanded.Contains(key) ? "Hide" : "Why?")
+                                        </button>
+                                    }
+                                </td>
                             </tr>
+                            @if (other.Diagnosis is not null && _expanded.Contains(key))
+                            {
+                                <tr class="ov-why-row">
+                                    <td colspan="3"><ServiceDiagnosisView Diagnosis="other.Diagnosis" Service="other.Item" Discovery="_discovery" /></td>
+                                </tr>
+                            }
                         }
                     </tbody>
                 </table>
@@ -269,6 +284,8 @@
     .ov-track { height: 8px; border-radius: 4px; background: var(--neutral-fill-secondary-rest); overflow: hidden; }
     .ov-fill { height: 100%; border-radius: 4px; background: var(--accent-fill-rest); }
     .ov-fill.used { background: var(--accent-foreground-rest); }
+    .ov-why { margin-left: 8px; font: inherit; font-size: 12px; color: var(--accent-foreground-rest); background: none; border: none; padding: 0; cursor: pointer; text-decoration: underline; }
+    .ov-why-row td { background: var(--neutral-layer-2); padding: 10px 12px !important; }
     .ov .ok { color: var(--success, #107c10); }
     .ov .warn { color: var(--warning, #d83b01); }
     .ov .bad { color: var(--error, #d13438); }
@@ -287,7 +304,19 @@
     private WatcherLease? _nodesLease, _podsLease, _deploymentsLease, _statefulSetsLease, _daemonSetsLease, _eventsLease, _nodeMetricsLease, _servicesLease, _claimsLease;
 
     /// <summary>A row of "Other problems".</summary>
-    private sealed record OtherProblem(string Label, string? Namespace, string Why, string Link, bool Severe);
+    private sealed record OtherProblem(string Label, string? Namespace, string Why, string Link, bool Severe,
+        ServiceDiagnosis? Diagnosis = null, KubeObject? Item = null);
+
+    // rows whose explanation is open ("Why?")
+    private readonly HashSet<string> _expanded = [];
+
+    private void Toggle(string key)
+    {
+        if (!_expanded.Remove(key))
+        {
+            _expanded.Add(key);
+        }
+    }
 
     private IReadOnlyList<OtherProblem> _others = [];
     private IReadOnlyList<KubePilot.Helm.HelmReleaseHistory> _helmProblems = [];
@@ -451,8 +480,9 @@
 
         var scopedPods = _namespace is null ? allPods : allPods.Where(p => p.Namespace == _namespace).ToList();
         var others = new List<OtherProblem>();
-        others.AddRange(ClusterOverview.Services(_servicesLease?.Watcher.Snapshot() ?? [], scopedPods)
-            .Select(s => new OtherProblem($"svc/{s.Service.Name}", s.Service.Namespace, s.Why, ObjectLink(_servicesType, s.Service), Severe: true)));
+        others.AddRange(ClusterOverview.Services(_servicesLease?.Watcher.Snapshot() ?? [], scopedPods, workloads)
+            .Select(s => new OtherProblem($"svc/{s.Service.Name}", s.Service.Namespace, s.Diagnosis.Summary, ObjectLink(_servicesType, s.Service),
+                s.Diagnosis.Severe, s.Diagnosis, s.Service)));
         others.AddRange(ClusterOverview.NodePressure(nodes)
             .Select(p => new OtherProblem($"node/{p.Node.Name}", null, p.Condition, ObjectLink(_nodesType, p.Node), Severe: true)));
         others.AddRange((_claimsLease?.Watcher.Snapshot() ?? [])
