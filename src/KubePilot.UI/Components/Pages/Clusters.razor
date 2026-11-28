@@ -2,6 +2,7 @@
 @implements IDisposable
 @inject IKubernetesClientService KubernetesClientService
 @inject IClusterManager ClusterManager
+@inject NavigationManager Navigation
 
 <ListComponent Title="Clusters" IsLoading="@_loading" Selected="@_selected?.Context" IsCluster="true" OnRefresh="ReloadAsync">
     <Actions>
@@ -203,6 +204,7 @@
         KubernetesClientService.UseContext(_selected.Context.Name, _selected.Namespace);
         _activeContext = KubernetesClientService.GetCurrentContext();
         _activeNamespace = KubernetesClientService.GetCurrentNamespace();
+        Navigation.NavigateTo("/overview"); // like opening a cluster in Lens: start on its overview
     }
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;

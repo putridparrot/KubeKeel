@@ -1,29 +1,441 @@
-﻿@page "/Overview"
+﻿@page "/overview"
+@implements IDisposable
+@inject IKubernetesClientService KubernetesClientService
+@inject IApiDiscovery Discovery
+@inject IResourceWatcherPool WatcherPool
+@inject StatusBarState StatusBar
 
-<h3>Overview</h3>
+<div class="ov">
+    <div class="ov-title">
+        <h3>Overview</h3>
+        <span class="ov-scope">
+            @(_namespace is null ? "All namespaces" : $"Namespace {_namespace}") · nodes and capacity are cluster-wide
+        </span>
+    </div>
 
-@* <Loading IsLoading="@_loading">
-    <FluentDataGrid TGridItem="Cluster" Items="@_clusters?.AsQueryable()">
-        <PropertyColumn Property="@(p => p.Name)" Sortable="true"/>
-        <PropertyColumn Property="@(p => p.ClusterInfo.Server)" Sortable="true" />
-    </FluentDataGrid>
-</Loading>
- *@
+    @if (_error is not null)
+    {
+        <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
+    }
+    else if (!_loaded)
+    {
+        <FluentProgress />
+    }
+    else
+    {
+        @* ---------- at a glance ---------- *@
+        <div class="ov-tiles">
+            <a class="ov-tile" href="@ListLink(_nodesType)">
+                <div class="ov-tile-label">Nodes</div>
+                <div class="ov-tile-value">@_nodes.Ready <span class="ov-of">/ @_nodes.Total ready</span></div>
+                @if (_nodes.NotReady > 0)
+                {
+                    <div class="ov-tile-note bad">✗ @_nodes.NotReady not ready</div>
+                }
+                else
+                {
+                    <div class="ov-tile-note ok">✓ all ready</div>
+                }
+                @if (_nodes.Cordoned > 0)
+                {
+                    <div class="ov-tile-note">@_nodes.Cordoned cordoned</div>
+                }
+            </a>
+
+            <a class="ov-tile" href="@ListLink(_podsType)">
+                <div class="ov-tile-label">Pods</div>
+                <div class="ov-tile-value">@_pods.Count(PodHealth.Running) <span class="ov-of">/ @_pods.Total running</span></div>
+                @if (_pods.Count(PodHealth.Failing) > 0)
+                {
+                    <div class="ov-tile-note bad">✗ @_pods.Count(PodHealth.Failing) failing</div>
+                }
+                @if (_pods.Count(PodHealth.NotReady) > 0)
+                {
+                    <div class="ov-tile-note warn">⚠ @_pods.Count(PodHealth.NotReady) not ready</div>
+                }
+                @if (_pods.Count(PodHealth.Pending) > 0)
+                {
+                    <div class="ov-tile-note">@_pods.Count(PodHealth.Pending) pending</div>
+                }
+                @if (_pods.Count(PodHealth.Succeeded) > 0)
+                {
+                    <div class="ov-tile-note">@_pods.Count(PodHealth.Succeeded) completed</div>
+                }
+                @if (_pods.Count(PodHealth.Failing) == 0 && _pods.Count(PodHealth.NotReady) == 0)
+                {
+                    <div class="ov-tile-note ok">✓ none failing</div>
+                }
+            </a>
+
+            <a class="ov-tile" href="@ListLink(_deploymentsType)">
+                <div class="ov-tile-label">Workloads</div>
+                <div class="ov-tile-value">@(_workloadCount - _workloads.Count) <span class="ov-of">/ @_workloadCount available</span></div>
+                @if (_workloads.Count > 0)
+                {
+                    <div class="ov-tile-note warn">⚠ @_workloads.Count not fully ready</div>
+                }
+                else
+                {
+                    <div class="ov-tile-note ok">✓ all ready</div>
+                }
+                <div class="ov-tile-note">Deployments, StatefulSets, DaemonSets</div>
+            </a>
+
+            <a class="ov-tile" href="/events">
+                <div class="ov-tile-label">Warnings</div>
+                <div class="ov-tile-value">@_warnings.Count <span class="ov-of">recent</span></div>
+                <div class="ov-tile-note @(_warnings.Count > 0 ? "warn" : "ok")">@(_warnings.Count > 0 ? "⚠ see the latest below" : "✓ none")</div>
+                <div class="ov-tile-note">kept for about an hour</div>
+            </a>
+        </div>
+
+        @* ---------- capacity ---------- *@
+        <section class="ov-section">
+            <h4>Capacity <span class="ov-scope">what pods reserve (requests) and use, against what the nodes offer</span></h4>
+            <div class="ov-meters">
+                @Meter("CPU", _capacity.Requests.Cpu, _capacity.Used?.Cpu, _capacity.Limits.Cpu, _capacity.Allocatable.Cpu, ResourceMetrics.FormatCpu)
+                @Meter("Memory", _capacity.Requests.Memory, _capacity.Used?.Memory, _capacity.Limits.Memory, _capacity.Allocatable.Memory, ResourceMetrics.FormatMemory)
+            </div>
+            @if (_capacity.Used is null)
+            {
+                <div class="ov-scope">Actual usage needs metrics-server, which this cluster doesn't run.</div>
+            }
+        </section>
+
+        @* ---------- what needs attention ---------- *@
+        <div class="ov-columns">
+            <section class="ov-section">
+                <h4>Pods needing attention <span class="ov-count">@_pods.Problems.Count</span></h4>
+                @if (_pods.Problems.Count == 0)
+                {
+                    <div class="ov-empty ok">✓ Nothing failing, stuck or restarting a lot.</div>
+                }
+                else
+                {
+                    <table class="mini ov-table">
+                        <thead><tr><th>Pod</th><th>Namespace</th><th>Status</th><th>Restarts</th><th>Why</th></tr></thead>
+                        <tbody>
+                            @foreach (var problem in _pods.Problems.Take(MaxRows))
+                            {
+                                <tr>
+                                    <td><a href="@ObjectLink(_podsType, problem.Pod)">@problem.Pod.Name</a></td>
+                                    <td>@problem.Pod.Namespace</td>
+                                    <td class="@(problem.Health == PodHealth.Failing ? "bad" : "warn")">@(problem.Health == PodHealth.Failing ? "✗" : "⚠") @problem.Status</td>
+                                    <td>@problem.Restarts</td>
+                                    <td>@problem.Why</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                    @if (_pods.Problems.Count > MaxRows)
+                    {
+                        <div class="ov-scope">and @(_pods.Problems.Count - MaxRows) more</div>
+                    }
+                }
+            </section>
+
+            <section class="ov-section">
+                <h4>Workloads not fully ready <span class="ov-count">@_workloads.Count</span></h4>
+                @if (_workloads.Count == 0)
+                {
+                    <div class="ov-empty ok">✓ Every workload has all its replicas ready.</div>
+                }
+                else
+                {
+                    <table class="mini ov-table">
+                        <thead><tr><th>Workload</th><th>Namespace</th><th>Ready</th></tr></thead>
+                        <tbody>
+                            @foreach (var w in _workloads.Take(MaxRows))
+                            {
+                                <tr>
+                                    <td><a href="@ObjectLink(TypeOf(w.Item), w.Item)">@(w.Item.Kind?.ToLowerInvariant())/@w.Item.Name</a></td>
+                                    <td>@w.Item.Namespace</td>
+                                    <td class="warn">⚠ @w.Ready / @w.Desired</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+
+                @if (_nodes.Problems.Count > 0)
+                {
+                    <h4 class="ov-sub">Nodes not ready</h4>
+                    <ul class="ov-list">
+                        @foreach (var node in _nodes.Problems)
+                        {
+                            <li class="bad">✗ <a href="@ObjectLink(_nodesType, node)">@node.Name</a> · @ResourceColumns.NodeStatus(node)</li>
+                        }
+                    </ul>
+                }
+            </section>
+        </div>
+
+        <section class="ov-section">
+            <h4>Latest warnings <a class="ov-more" href="/events">all events →</a></h4>
+            @if (_warnings.Count == 0)
+            {
+                <div class="ov-empty ok">✓ No warning events.</div>
+            }
+            else
+            {
+                <table class="mini ov-table">
+                    <thead><tr><th>Last seen</th><th>Reason</th><th>Object</th><th>Message</th></tr></thead>
+                    <tbody>
+                        @foreach (var e in _warnings.Take(8))
+                        {
+                            <tr>
+                                <td>@(e.LastSeen is { } t ? ((DateTime?)t.UtcDateTime).ToAge() : "")</td>
+                                <td class="warn">⚠ @e.Reason</td>
+                                <td>
+                                    @if (_discovery is not null && ClusterEvents.ObjectLink(_discovery, e) is { } link)
+                                    {
+                                        <a href="@link">@e.ObjectLabel</a>
+                                    }
+                                    else
+                                    {
+                                        @e.ObjectLabel
+                                    }
+                                </td>
+                                <td class="ov-message">@e.Message</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+    }
+</div>
+
+<style>
+    .ov { display: flex; flex-direction: column; gap: 16px; height: calc(100vh - var(--kp-header) - var(--kp-status) - 24px); overflow: auto; padding-right: 8px; }
+    .ov-title { display: flex; align-items: baseline; gap: 12px; }
+    .ov-title h3 { margin: 0; }
+    .ov-scope { font-size: 12px; color: var(--neutral-foreground-hint); font-weight: normal; }
+    .ov-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+    .ov-tile {
+        display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 6px; text-decoration: none;
+        color: var(--neutral-foreground-rest); background: var(--neutral-layer-1); border: 1px solid var(--neutral-stroke-divider-rest);
+    }
+    .ov-tile:hover { border-color: var(--accent-fill-rest); }
+    .ov-tile-label { font-size: 12px; color: var(--neutral-foreground-hint); text-transform: uppercase; letter-spacing: 0.4px; }
+    .ov-tile-value { font-size: 26px; font-weight: 600; line-height: 1.2; }
+    .ov-of { font-size: 13px; font-weight: normal; color: var(--neutral-foreground-hint); }
+    .ov-tile-note { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .ov-section h4 { margin: 0 0 8px; display: flex; align-items: baseline; gap: 8px; }
+    .ov-sub { margin-top: 14px !important; }
+    .ov-count { font-size: 12px; font-weight: normal; padding: 0 6px; border-radius: 8px; background: var(--neutral-fill-secondary-rest); }
+    .ov-more { font-size: 12px; font-weight: normal; margin-left: auto; }
+    .ov-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+    .ov-table { width: 100%; }
+    .ov-message { white-space: normal; }
+    .ov-empty { font-size: 13px; }
+    .ov-list { margin: 0; padding-left: 0; list-style: none; font-size: 13px; }
+    .ov-meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px 24px; }
+    .ov-meter-title { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px; }
+    .ov-meter-row { display: grid; grid-template-columns: 80px 1fr 150px; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 4px; }
+    .ov-meter-row .ov-meter-text { text-align: right; color: var(--neutral-foreground-rest); }
+    .ov-meter-row .ov-meter-name { color: var(--neutral-foreground-hint); }
+    .ov-track { height: 8px; border-radius: 4px; background: var(--neutral-fill-secondary-rest); overflow: hidden; }
+    .ov-fill { height: 100%; border-radius: 4px; background: var(--accent-fill-rest); }
+    .ov-fill.used { background: var(--accent-foreground-rest); }
+    .ov .ok { color: var(--success, #107c10); }
+    .ov .warn { color: var(--warning, #d83b01); }
+    .ov .bad { color: var(--error, #d13438); }
+</style>
+
 @code {
-    //private bool _loading = false;
-    // private List<Cluster>? _clusters;
+    private const int MaxRows = 15;
 
-    // protected override Task OnInitializedAsync()
-    // {
-    //     try
-    //     {
-    //         _clusters = KubernetesClient.Clusters;
-    //     }
-    //     finally
-    //     {
-    //         _loading = false;
-    //     }
+    private string? _context;
+    private string? _namespace;
+    private string? _error;
+    private bool _loaded;
+    private DiscoveryResult? _discovery;
 
-    //     return base.OnInitializedAsync();
-    // }
+    private ResourceType? _nodesType, _podsType, _deploymentsType, _statefulSetsType, _daemonSetsType, _eventsType, _nodeMetricsType;
+    private WatcherLease? _nodesLease, _podsLease, _deploymentsLease, _statefulSetsLease, _daemonSetsLease, _eventsLease, _nodeMetricsLease;
+    private long _renderedVersion = -1;
+
+    private NodeSummary _nodes = new(0, 0, 0, 0, []);
+    private PodSummary _pods = new(new Dictionary<PodHealth, int>(), 0, []);
+    private IReadOnlyList<ProblemWorkload> _workloads = [];
+    private int _workloadCount;
+    private CapacitySummary _capacity = new(new(), new(), new(), null);
+    private IReadOnlyList<ClusterEvent> _warnings = [];
+
+    private readonly CancellationTokenSource _disposed = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        KubernetesClientService.ContextChanged += OnScopeChanged;
+        KubernetesClientService.NamespaceChanged += OnScopeChanged;
+        _ = RenderLoopAsync(_disposed.Token);
+        await StartAsync();
+    }
+
+    private void OnScopeChanged(object? sender, EventArgs e) => InvokeAsync(async () =>
+    {
+        await StartAsync();
+        StateHasChanged();
+    });
+
+    private async Task StartAsync()
+    {
+        Release();
+        _error = null;
+        _loaded = false;
+        _context = NullIfEmpty(KubernetesClientService.GetCurrentContext());
+        _namespace = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
+        if (_context is null)
+        {
+            _error = "No cluster context is selected. Pick one on the Clusters page.";
+            return;
+        }
+
+        try
+        {
+            _discovery = await Discovery.GetAsync(_context, cancellationToken: _disposed.Token);
+        }
+        catch (Exception e) when (!_disposed.IsCancellationRequested)
+        {
+            _error = $"Couldn't read the API resources of '{_context}': {e.Message}";
+            return;
+        }
+
+        _nodesType = _discovery.Find("core", "v1", "nodes");
+        _podsType = _discovery.Find("core", "v1", "pods");
+        _deploymentsType = _discovery.FindKind("apps/v1", "Deployment");
+        _statefulSetsType = _discovery.FindKind("apps/v1", "StatefulSet");
+        _daemonSetsType = _discovery.FindKind("apps/v1", "DaemonSet");
+        _eventsType = _discovery.Find("core", "v1", "events");
+        _nodeMetricsType = _discovery.Types.FirstOrDefault(t => t.Group == ResourceMetrics.Group && t.Plural == "nodes" && t.CanList);
+
+        // nodes, all pods (for capacity) and node metrics are cluster-wide; the rest follow the namespace
+        _nodesLease = Acquire(_nodesType, null);
+        _podsLease = Acquire(_podsType, null);
+        _deploymentsLease = Acquire(_deploymentsType, _namespace);
+        _statefulSetsLease = Acquire(_statefulSetsType, _namespace);
+        _daemonSetsLease = Acquire(_daemonSetsType, _namespace);
+        _eventsLease = Acquire(_eventsType, _namespace);
+        _nodeMetricsLease = Acquire(_nodeMetricsType, null);
+        Refresh();
+    }
+
+    private WatcherLease? Acquire(ResourceType? type, string? ns) =>
+        type is { CanList: true } ? WatcherPool.Acquire(_context!, type, type.Namespaced ? ns : null) : null;
+
+    private IEnumerable<WatcherLease> Leases =>
+        new[] { _nodesLease, _podsLease, _deploymentsLease, _statefulSetsLease, _daemonSetsLease, _eventsLease, _nodeMetricsLease }.OfType<WatcherLease>();
+
+    private long Version => Leases.Sum(l => l.Watcher.Version + (long)l.Watcher.Status);
+
+    private async Task RenderLoopAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                await InvokeAsync(() =>
+                {
+                    if (Version != _renderedVersion)
+                    {
+                        Refresh();
+                        StateHasChanged();
+                    }
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // disposed
+        }
+    }
+
+    private void Refresh()
+    {
+        _renderedVersion = Version;
+        var allPods = _podsLease?.Watcher.Snapshot() ?? [];
+        var nodes = _nodesLease?.Watcher.Snapshot() ?? [];
+
+        _nodes = ClusterOverview.Nodes(nodes);
+        _pods = ClusterOverview.Pods(_namespace is null ? allPods : allPods.Where(p => p.Namespace == _namespace), DateTimeOffset.UtcNow);
+
+        var workloads = new[] { _deploymentsLease, _statefulSetsLease, _daemonSetsLease }
+            .OfType<WatcherLease>().SelectMany(l => l.Watcher.Snapshot()).ToList();
+        _workloadCount = workloads.Count;
+        _workloads = ClusterOverview.Workloads(workloads);
+
+        _capacity = ClusterOverview.Capacity(nodes, allPods, _nodeMetricsLease?.Watcher.Snapshot());
+        _warnings = ClusterEvents.Filter((_eventsLease?.Watcher.Snapshot() ?? []).Select(ClusterEvents.Read), warningsOnly: true, null);
+
+        // shown once the main lists have loaded (the rest fill in as they arrive)
+        _loaded = _podsLease is null || _podsLease.Watcher.Status != WatcherStatus.Starting;
+    }
+
+    protected override void OnAfterRender(bool firstRender) =>
+        StatusBar.SetPage(this, !_loaded ? new PageStatus("Loading the overview…")
+            : Leases.Any(l => l.Watcher.Status == WatcherStatus.Reconnecting)
+                ? new PageStatus("Reconnecting…", PageStatusKind.Warning, "Some lists lost their connection; showing the last known state.")
+                : new PageStatus("Live overview", PageStatusKind.Live, "Updates as the cluster changes (Kubernetes watches)."));
+
+    private RenderFragment Meter(string title, decimal? requested, decimal? used, decimal? limits, decimal? allocatable, Func<decimal, string> format) => __builder =>
+    {
+        var of = allocatable is > 0 ? allocatable.Value : (decimal?)null;
+        string Percent(decimal? v) => v is { } x && of is { } a ? $"{Math.Round(x / a * 100, MidpointRounding.AwayFromZero):0}%" : "";
+        string Width(decimal? v) => v is { } x && of is { } a ? $"{Math.Min(100, Math.Round(x / a * 100, 1)).ToString(System.Globalization.CultureInfo.InvariantCulture)}%" : "0%";
+        string Text(decimal? v) => v is { } x ? $"{format(x)}{(of is { } a ? $" / {format(a)}" : "")}" : "—";
+
+        <div class="ov-meter">
+            <div class="ov-meter-title"><strong>@title</strong><span class="ov-scope">allocatable @(of is { } a ? format(a) : "—")</span></div>
+            <div class="ov-meter-row" title="@($"{title} requested by pods: {Text(requested)} ({Percent(requested)} of allocatable)")">
+                <span class="ov-meter-name">Requested</span>
+                <div class="ov-track"><div class="ov-fill" style="width: @Width(requested)"></div></div>
+                <span class="ov-meter-text">@Percent(requested) · @(requested is { } r ? format(r) : "—")</span>
+            </div>
+            @if (used is not null)
+            {
+                <div class="ov-meter-row" title="@($"{title} in use now: {Text(used)} ({Percent(used)} of allocatable)")">
+                    <span class="ov-meter-name">Used</span>
+                    <div class="ov-track"><div class="ov-fill used" style="width: @Width(used)"></div></div>
+                    <span class="ov-meter-text">@Percent(used) · @format(used.Value)</span>
+                </div>
+            }
+            <div class="ov-meter-row" title="Limits can add up to more than the nodes have (overcommitted): pods may be throttled (CPU) or OOM-killed (memory) under load">
+                <span class="ov-meter-name">Limits</span>
+                <span></span>
+                <span class="ov-meter-text @(limits > of ? "warn" : "")">@(limits > of ? "⚠ " : "")@Percent(limits) · @(limits is { } l ? format(l) : "—")</span>
+            </div>
+        </div>
+    };
+
+    private ResourceType? TypeOf(KubeObject item) => _discovery?.FindKind(item.ApiVersion, item.Kind);
+
+    private static string ListLink(ResourceType? type) => type?.RoutePath ?? "/";
+
+    private static string ObjectLink(ResourceType? type, KubeObject item) =>
+        type is null ? "/" : $"{type.RoutePath}?select={Uri.EscapeDataString(item.Key)}";
+
+    private void Release()
+    {
+        foreach (var lease in Leases)
+        {
+            lease.Dispose();
+        }
+
+        _nodesLease = _podsLease = _deploymentsLease = _statefulSetsLease = _daemonSetsLease = _eventsLease = _nodeMetricsLease = null;
+        _renderedVersion = -1;
+    }
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+
+    public void Dispose()
+    {
+        StatusBar.SetPage(this, null);
+        KubernetesClientService.ContextChanged -= OnScopeChanged;
+        KubernetesClientService.NamespaceChanged -= OnScopeChanged;
+        _disposed.Cancel();
+        Release();
+        _disposed.Dispose();
+    }
 }

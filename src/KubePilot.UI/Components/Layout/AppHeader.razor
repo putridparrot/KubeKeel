@@ -22,6 +22,10 @@
     @if (!string.IsNullOrEmpty(_context))
     {
         <nav class="kp-header-links" aria-label="Cluster pages">
+            <NavLink class="kp-header-link" href="/overview" title="Cluster overview: what's healthy and what needs attention">
+                <FluentIcon Value="@(new Icons.Regular.Size16.Board())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>Overview</span>
+            </NavLink>
             <NavLink class="kp-header-link" href="/events" title="Live cluster events (warnings by default)">
                 <FluentIcon Value="@(new Icons.Regular.Size16.Alert())" Color="Color.Custom" CustomColor="currentColor" />
                 <span>Events</span>

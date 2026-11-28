@@ -31,6 +31,11 @@ else
             }
 
             <FluentSearch @bind-Value="_filter" @oninput="OnFilterInput" Placeholder="Filter by name..." />
+            @if (_showHealth)
+            {
+                <FluentSwitch @bind-Value="_problemsOnly" Label="@($"Problems only{(ProblemCount > 0 ? $" ({ProblemCount})" : "")}")"
+                              title="Only objects that are failing, not ready, stuck or restarting a lot" />
+            }
             @* the live/polling status and object count are in the status bar (see ReportStatus) *@
         </Actions>
 
@@ -48,9 +53,21 @@ else
                                     Virtualize="true" ItemSize="34" GenerateHeader="GenerateHeaderOption.Sticky"
                                     ResizableColumns="true" OnRowClick="OnRowClick" RowClass="@RowClass">
                         <EmptyContent>
-                            <div>@(string.IsNullOrEmpty(_filter) ? Consts.NoDataToShow : "Nothing matches the filter")</div>
+                            <div>@(_problemsOnly && string.IsNullOrEmpty(_filter) ? "✓ No problems" : string.IsNullOrEmpty(_filter) ? Consts.NoDataToShow : "Nothing matches the filter")</div>
                         </EmptyContent>
                         <ChildContent>
+                            @if (_showHealth)
+                            {
+                                @* icon + reason, so state is never colour alone; sorts problems first *@
+                                <TemplateColumn TGridItem="KubeObject" Title="" Width="34px" Sortable="true"
+                                                SortBy="@(GridSort<KubeObject>.ByDescending(o => (int)HealthOf(o).Level))">
+                                    @{ var health = HealthOf(context); }
+                                    @if (health.Level != HealthLevel.Ok)
+                                    {
+                                        <span class="health-icon @HealthClass(health.Level)" title="@health.Reason">@(health.Level == HealthLevel.Problem ? "✗" : "⚠")</span>
+                                    }
+                                </TemplateColumn>
+                            }
                             @foreach (var column in _columns)
                             {
                                 <TemplateColumn TGridItem="KubeObject" Title="@column.Title" Sortable="true"
@@ -134,6 +151,13 @@ else
         white-space: nowrap;
     }
 
+    /* problems stand out: a tint on the row (the icon column says why) */
+    .problem-row { background: color-mix(in srgb, var(--error, #d13438) 9%, transparent); }
+    .warning-row { background: color-mix(in srgb, var(--warning, #d83b01) 7%, transparent); }
+    .health-icon { font-weight: 700; cursor: default; }
+    .health-icon.problem { color: var(--error, #d13438); }
+    .health-icon.warning { color: var(--warning, #d83b01); }
+
     .selected-row {
         background: var(--neutral-fill-secondary-rest);
     }
@@ -184,7 +208,37 @@ else
         (string.IsNullOrWhiteSpace(_filter)
             ? _snapshot
             : _snapshot.Where(o => o.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase)))
+        .Where(o => !_problemsOnly || HealthOf(o).Level != HealthLevel.Ok)
         .AsQueryable();
+
+    // ---------- health (pods, workloads, nodes, jobs, claims, events) ----------
+
+    private bool _showHealth;
+    private bool _problemsOnly;
+
+    // computed once per object version: the grid asks for it several times per row (icon, sort, row class, filter)
+    private readonly Dictionary<string, (string? Version, Health Health)> _healthCache = new();
+
+    private Health HealthOf(KubeObject item)
+    {
+        if (!_showHealth)
+        {
+            return Health.Ok;
+        }
+
+        if (_healthCache.TryGetValue(item.Key, out var cached) && cached.Version == item.ResourceVersion)
+        {
+            return cached.Health;
+        }
+
+        var health = ResourceHealth.Of(item, DateTimeOffset.UtcNow);
+        _healthCache[item.Key] = (item.ResourceVersion, health);
+        return health;
+    }
+
+    private int ProblemCount => _showHealth ? _snapshot.Count(o => HealthOf(o).Level != HealthLevel.Ok) : 0;
+
+    private static string HealthClass(HealthLevel level) => level == HealthLevel.Problem ? "problem" : "warning";
 
     private static GridSort<KubeObject> SortFor(ResourceColumn column) =>
         GridSort<KubeObject>.ByAscending(o => column.SortValue(o));
@@ -268,6 +322,9 @@ else
 
         _defaultSortColumn = _columns.FirstOrDefault(c => c.DefaultSort) ?? _columns.FirstOrDefault(c => c.Title == "Name");
         _type = type;
+        _showHealth = ResourceHealth.Supports(type);
+        _problemsOnly = false;
+        _healthCache.Clear();
         _namespace = type.Namespaced ? NullIfEmpty(KubernetesClientService.GetCurrentNamespace()) : null;
         Acquire();
 
@@ -415,6 +472,10 @@ else
                     {
                         _renderedVersion = watcher.Version;
                         _snapshot = watcher.Snapshot();
+                        if (_healthCache.Count > _snapshot.Count * 2 + 100)
+                        {
+                            _healthCache.Clear(); // drop entries for objects that have gone
+                        }
                         TrySelectPending();
 
                         // back on the pinned object's own type, now that this list has loaded
@@ -497,7 +558,16 @@ else
         _selectedDeleted = false;
     }
 
-    private string? RowClass(KubeObject item) => _pinned is null && _selected?.Key == item.Key ? "selected-row" : null;
+    private string? RowClass(KubeObject item)
+    {
+        var classes = _pinned is null && _selected?.Key == item.Key ? "selected-row" : "";
+        return HealthOf(item).Level switch
+        {
+            HealthLevel.Problem => classes + " problem-row",
+            HealthLevel.Warning => classes + " warning-row",
+            _ => classes.Length == 0 ? null : classes
+        };
+    }
 
     private void Refresh() => _lease?.Watcher.Resync();
 

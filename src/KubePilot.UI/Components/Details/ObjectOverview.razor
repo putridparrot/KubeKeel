@@ -106,6 +106,12 @@
     {
         <PodContainers Pod="Item" />
         <PodResources Pod="Item" Metrics="Metrics" MetricsAvailable="MetricsAvailable" />
+        <PodSpec Pod="Item" />
+    }
+
+    @if (ContextName is not null && Discovery is not null && RelatedObjects.HasPods(Item))
+    {
+        <RelatedPods Item="Item" ContextName="@ContextName" Discovery="Discovery" />
     }
 </div>
 
@@ -138,6 +144,9 @@
 
     /// <summary>Used to turn owner references into links to the owner's list.</summary>
     [Parameter] public DiscoveryResult? Discovery { get; set; }
+
+    /// <summary>The context, for watching related objects (e.g. a Deployment's pods).</summary>
+    [Parameter] public string? ContextName { get; set; }
 
     /// <summary>For a pod: its PodMetrics, when metrics-server has reported any.</summary>
     [Parameter] public KubeObject? Metrics { get; set; }

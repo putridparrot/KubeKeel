@@ -1,0 +1,127 @@
+@implements IDisposable
+@inject IResourceWatcherPool WatcherPool
+
+@* The pods related to an object (a workload's, a node's, the users of a claim/ConfigMap/Secret...), live. *@
+<section>
+    <h4>@RelatedObjects.Title(Item) <span class="related-count">@(_lease?.Watcher.Status == WatcherStatus.Starting ? "…" : _pods.Count.ToString())</span></h4>
+    @if (_lease is null)
+    {
+        <div class="related-note">This cluster doesn't serve pods.</div>
+    }
+    else if (_lease.Watcher.Status == WatcherStatus.Starting)
+    {
+        <FluentProgress />
+    }
+    else if (_pods.Count == 0)
+    {
+        <div class="related-note">None.</div>
+    }
+    else
+    {
+        <table class="mini related">
+            <thead><tr><th></th><th>Pod</th>@if (ShowNamespace){<th>Namespace</th>}<th>Ready</th><th>Status</th><th>Restarts</th><th>Node</th></tr></thead>
+            <tbody>
+                @foreach (var pod in _pods.Take(MaxRows))
+                {
+                    var health = ResourceHealth.Of(pod, DateTimeOffset.UtcNow);
+                    <tr>
+                        <td title="@health.Reason">
+                            @if (health.Level != HealthLevel.Ok)
+                            {
+                                <span class="@(health.Level == HealthLevel.Problem ? "bad" : "warn")">@(health.Level == HealthLevel.Problem ? "✗" : "⚠")</span>
+                            }
+                        </td>
+                        <td><a href="@($"{PodsRoute}?select={Uri.EscapeDataString(pod.Key)}")">@pod.Name</a></td>
+                        @if (ShowNamespace)
+                        {
+                            <td>@pod.Namespace</td>
+                        }
+                        <td>@ResourceColumns.PodReady(pod)</td>
+                        <td>@ResourceColumns.PodStatus(pod)</td>
+                        <td>@ResourceColumns.PodRestarts(pod)</td>
+                        <td>@pod.GetString("spec", "nodeName")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        @if (_pods.Count > MaxRows)
+        {
+            <div class="related-note">and @(_pods.Count - MaxRows) more</div>
+        }
+    }
+</section>
+
+<style>
+    .related-count { font-size: 12px; font-weight: normal; padding: 0 6px; border-radius: 8px; background: var(--neutral-fill-secondary-rest); }
+    .related-note { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .related .bad { color: var(--error, #d13438); font-weight: 700; }
+    .related .warn { color: var(--warning, #d83b01); font-weight: 700; }
+</style>
+
+@code {
+    private const int MaxRows = 50;
+
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+    [Parameter, EditorRequired] public DiscoveryResult Discovery { get; set; } = default!;
+
+    private string? _key;
+    private WatcherLease? _lease;
+    private long _version = -1;
+    private IReadOnlyList<KubeObject> _pods = [];
+    private string PodsRoute = "/r/core/v1/pods";
+    private Timer? _timer;
+
+    // a Node's pods come from every namespace, so say which
+    private bool ShowNamespace => RelatedObjects.PodNamespace(Item) is null;
+
+    protected override void OnParametersSet()
+    {
+        var key = $"{ContextName}|{Item.Kind}|{Item.Key}";
+        if (key != _key)
+        {
+            _key = key;
+            Release();
+            if (Discovery.Find("core", "v1", "pods") is { CanList: true } pods)
+            {
+                PodsRoute = pods.RoutePath;
+                _lease = WatcherPool.Acquire(ContextName, pods, RelatedObjects.PodNamespace(Item));
+                // pod changes arrive between drawer updates; check a couple of times a second
+                _timer = new Timer(_ => InvokeAsync(() =>
+                {
+                    if (_lease is not null && _lease.Watcher.Version != _version)
+                    {
+                        Refresh();
+                        StateHasChanged();
+                    }
+                }), null, TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(500));
+            }
+        }
+
+        Refresh(); // the object itself may have changed (e.g. a new selector)
+    }
+
+    private void Refresh()
+    {
+        if (_lease is null)
+        {
+            _pods = [];
+            return;
+        }
+
+        _version = _lease.Watcher.Version;
+        _pods = RelatedObjects.Pods(Item, _lease.Watcher.Snapshot());
+    }
+
+    private void Release()
+    {
+        _timer?.Dispose();
+        _timer = null;
+        _lease?.Dispose();
+        _lease = null;
+        _version = -1;
+        _pods = [];
+    }
+
+    public void Dispose() => Release();
+}

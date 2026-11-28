@@ -1,0 +1,226 @@
+@* A pod's environment, mounts, probes, volumes and scheduling: what kubectl describe shows beyond the basics. *@
+
+@foreach (var container in _containers)
+{
+    <section class="podspec">
+        <h4>@container.Name</h4>
+
+        @if (container.Probes.Count > 0)
+        {
+            <dl class="podspec-facts">
+                @foreach (var probe in container.Probes)
+                {
+                    <dt>@probe.Kind</dt>
+                    <dd class="mono">@probe.Description</dd>
+                }
+            </dl>
+        }
+        else
+        {
+            <div class="podspec-note">No liveness or readiness probes.</div>
+        }
+
+        @if (container.Env.Count > 0)
+        {
+            <details open="@(container.Env.Count <= 8)">
+                <summary>Environment (@container.Env.Count)</summary>
+                <table class="mini podspec-table">
+                    <tbody>
+                        @foreach (var env in container.Env)
+                        {
+                            <tr>
+                                <td class="mono">@env.Name</td>
+                                <td>
+                                    @if (env.Value is not null)
+                                    {
+                                        <span class="mono podspec-value">@env.Value</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="podspec-source">
+                                            @if (env.Ref is { } r)
+                                            {
+                                                @Source(env.Source, r)
+                                            }
+                                            else
+                                            {
+                                                @env.Source
+                                            }
+                                        </span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </details>
+        }
+
+        @if (container.Mounts.Count > 0)
+        {
+            <details open="@(container.Mounts.Count <= 6)">
+                <summary>Mounts (@container.Mounts.Count)</summary>
+                <table class="mini podspec-table">
+                    <tbody>
+                        @foreach (var mount in container.Mounts)
+                        {
+                            <tr>
+                                <td class="mono">@mount.MountPath</td>
+                                <td>@mount.Name@(mount.SubPath is null ? "" : $" (subPath {mount.SubPath})")</td>
+                                <td class="podspec-note">@(mount.ReadOnly ? "read-only" : "")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </details>
+        }
+    </section>
+}
+
+@if (_volumes.Count > 0)
+{
+    <section class="podspec">
+        <h4>Volumes</h4>
+        <table class="mini podspec-table">
+            <thead><tr><th>Name</th><th>Type</th><th>Source</th></tr></thead>
+            <tbody>
+                @foreach (var volume in _volumes)
+                {
+                    <tr>
+                        <td>@volume.Name</td>
+                        <td>@volume.Type</td>
+                        <td>
+                            @if (volume.Ref is { } r)
+                            {
+                                <a href="@Link(r)">@r.Name</a>
+                            }
+                            else
+                            {
+                                @volume.Detail
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </section>
+}
+
+<section class="podspec">
+    <h4>Scheduling</h4>
+    <dl class="podspec-facts">
+        <dt>Node</dt>
+        <dd>
+            @if (_scheduling.Node is { } node)
+            {
+                <a href="@Link(node)">@node.Name</a>
+            }
+            else
+            {
+                <span class="podspec-note">not scheduled yet</span>
+            }
+        </dd>
+        @if (_scheduling.NodeSelector.Count > 0)
+        {
+            <dt>Node selector</dt>
+            <dd class="mono">@string.Join(", ", _scheduling.NodeSelector.Select(p => $"{p.Key}={p.Value}"))</dd>
+        }
+        @if (_scheduling.HasAffinity)
+        {
+            <dt>Affinity</dt>
+            <dd>has affinity rules <span class="podspec-note">(see the YAML tab)</span></dd>
+        }
+        @if (_scheduling.Tolerations.Count > 0)
+        {
+            <dt>Tolerations</dt>
+            <dd>
+                @foreach (var toleration in _scheduling.Tolerations)
+                {
+                    <div class="mono">@toleration</div>
+                }
+            </dd>
+        }
+        <dt>Service account</dt><dd>@_scheduling.ServiceAccount</dd>
+        @if (_scheduling.QosClass is not null)
+        {
+            <dt>QoS class</dt><dd title="Guaranteed: requests = limits; Burstable: some requests; BestEffort: none (evicted first)">@_scheduling.QosClass</dd>
+        }
+        @if (_scheduling.PriorityClass is not null)
+        {
+            <dt>Priority class</dt><dd>@_scheduling.PriorityClass</dd>
+        }
+        @if (_scheduling.RestartPolicy is not null)
+        {
+            <dt>Restart policy</dt><dd>@_scheduling.RestartPolicy</dd>
+        }
+        @if (_scheduling.HostNetwork)
+        {
+            <dt>Host network</dt><dd>yes</dd>
+        }
+    </dl>
+</section>
+
+<style>
+    .podspec h4 { margin: 0 0 6px; }
+    .podspec details { margin-top: 6px; }
+    .podspec summary { cursor: pointer; font-size: 13px; user-select: none; }
+    .podspec-facts { display: grid; grid-template-columns: minmax(110px, max-content) 1fr; gap: 4px 12px; margin: 0; }
+    .podspec-facts dt { color: var(--neutral-foreground-hint); }
+    .podspec-facts dd { margin: 0; overflow-wrap: anywhere; }
+    .podspec-table { width: 100%; margin-top: 4px; }
+    .podspec-table td { overflow-wrap: anywhere; }
+    .podspec-value { white-space: pre-wrap; }
+    .podspec-source, .podspec-note { font-size: 12px; color: var(--neutral-foreground-hint); }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Pod { get; set; } = default!;
+
+    private IReadOnlyList<ContainerDetails> _containers = [];
+    private IReadOnlyList<VolumeInfo> _volumes = [];
+    private SchedulingDetails _scheduling = default!;
+    private string? _parsedVersion;
+
+    protected override void OnParametersSet()
+    {
+        var version = $"{Pod.Key}|{Pod.ResourceVersion}";
+        if (version == _parsedVersion)
+        {
+            return; // the drawer re-renders on every watch event
+        }
+
+        _parsedVersion = version;
+        _containers = PodSpecDetails.Containers(Pod);
+        _volumes = PodSpecDetails.Volumes(Pod);
+        _scheduling = PodSpecDetails.Scheduling(Pod);
+    }
+
+    // core kinds have fixed routes, so no discovery is needed for these links
+    private static string Link(ObjectRef r) => r.Kind switch
+    {
+        "ConfigMap" => "/r/core/v1/configmaps",
+        "Secret" => "/r/core/v1/secrets",
+        "PersistentVolumeClaim" => "/r/core/v1/persistentvolumeclaims",
+        "Node" => "/r/core/v1/nodes",
+        _ => "/"
+    } + $"?select={Uri.EscapeDataString(r.Key)}";
+
+    // "secret db, key password" with the object's name as a link
+    private static RenderFragment Source(string? source, ObjectRef r) => builder =>
+    {
+        var text = source ?? r.Name;
+        var at = text.IndexOf(r.Name, StringComparison.Ordinal);
+        if (at < 0)
+        {
+            builder.AddContent(0, text);
+            return;
+        }
+
+        builder.AddContent(0, text[..at]);
+        builder.OpenElement(1, "a");
+        builder.AddAttribute(2, "href", Link(r));
+        builder.AddContent(3, r.Name);
+        builder.CloseElement();
+        builder.AddContent(4, text[(at + r.Name.Length)..]);
+    };
+}

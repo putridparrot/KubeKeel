@@ -93,7 +93,7 @@
                 <PodShell @key="@($"{ContextName}|{Item.Key}")" Item="Item" ContextName="@ContextName" />
                 break;
             default:
-                <ObjectOverview Item="Item" Columns="Columns" Discovery="Discovery" Metrics="Metrics" MetricsAvailable="MetricsAvailable" />
+                <ObjectOverview Item="Item" Columns="Columns" Discovery="Discovery" ContextName="@ContextName" Metrics="Metrics" MetricsAvailable="MetricsAvailable" />
                 break;
         }
     </div>
