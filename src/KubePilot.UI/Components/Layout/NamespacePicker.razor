@@ -5,8 +5,8 @@
 
 @* The namespace every resource view filters to. The list is live (a namespaces watcher), and any name can be
    typed, for users whose RBAC lets them use a namespace but not list namespaces. *@
-<div class="ns-picker" title="@Tooltip">
-    <FluentCombobox TOption="string" Items="@_choices" Value="@Display(_namespace)" ValueChanged="OnValueChanged"
+<div class="ns-picker" title="@Tooltip" @onfocusin="_gate.Focused" @onfocusout="_gate.Blurred">
+    <FluentCombobox @key="_resets" TOption="string" Items="@_choices" Value="@Display(_namespace)" ValueChanged="OnValueChanged"
                     Autocomplete="ComboboxAutocomplete.List" Height="300px" Width="100%" AriaLabel="Namespace" />
 </div>
 
@@ -100,11 +100,28 @@
 
     private IEnumerable<string> CurrentIfAny() => _namespace is null ? [] : [_namespace];
 
+    // only changes made while the user is in the box count: the combobox also reports changes by itself (an empty
+    // value, or its first option, when its items arrive), which used to overwrite the restored namespace on load
+    private readonly UserEditGate _gate = new();
+    private int _resets;
+    private DateTime _lastReset;
+
+    // at most every 2s: if a re-created box picks an option by itself again, this mustn't loop
+    private void ResetBox()
+    {
+        if (DateTime.UtcNow - _lastReset > TimeSpan.FromSeconds(2))
+        {
+            _lastReset = DateTime.UtcNow;
+            _resets++;
+        }
+    }
+
     private void OnValueChanged(string? value)
     {
-        // the combobox reports "" by itself (e.g. while its items change); only a real choice changes the namespace
-        if (string.IsNullOrWhiteSpace(value))
+        if (!_gate.IsUserEdit || string.IsNullOrWhiteSpace(value))
         {
+            ResetBox(); // re-create the box so it shows the real namespace again, not the option it picked
+            StateHasChanged();
             return;
         }
 
