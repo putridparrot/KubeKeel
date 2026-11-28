@@ -125,7 +125,7 @@ public class ObjectEditorTests
         Assert.True(result.Success);
         Assert.Equal("101", result.Updated!.ResourceVersion);
         var patch = Assert.Single(api.Patches);
-        Assert.Equal("/apis/apps/v1/namespaces/shop/deployments/web?fieldManager=kubepilot&fieldValidation=Strict", patch.Path);
+        Assert.Equal("/apis/apps/v1/namespaces/shop/deployments/web?fieldManager=kubekeel&fieldValidation=Strict", patch.Path);
         Assert.Equal(PatchTypes.JsonPatch, patch.ContentType);
         Assert.Equal("test", patch.BodyJson[0].GetProperty("op").GetString());
     }

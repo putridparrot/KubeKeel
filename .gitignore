@@ -400,3 +400,4 @@ FodyWeavers.xsd
 /CodeGenerator/.Generated
 /CodeGenerator/CodeGenerator/.Generated
 /.idea
+/BACKLOG.md

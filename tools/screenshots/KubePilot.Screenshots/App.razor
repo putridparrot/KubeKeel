@@ -1,0 +1,30 @@
+@* The page the screenshots are taken of: the desktop app's index.html, with Blazor Server in place of the WebView. *@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@AppIdentity.DisplayName</title>
+    <base href="/" />
+    <link rel="stylesheet" href="_content/KubePilot.UI/css/app.css" />
+    <link rel="stylesheet" href="KubePilot.Screenshots.styles.css" />
+    @* no FluentUI lib.module.js tag here (the desktop page has one): blazor.web.js loads it itself, and a second copy breaks it *@
+    <script src="_content/KubePilot.UI/kubepilot.js"></script>
+    <link rel="stylesheet" href="_content/KubePilot.UI/lib/xterm/xterm.css" />
+    <script src="_content/KubePilot.UI/lib/xterm/xterm.js"></script>
+    <script src="_content/KubePilot.UI/lib/xterm/addon-fit.js"></script>
+    <style>
+        /* no blinking caret or scrollbars in the pictures */
+        * { caret-color: transparent !important; }
+        ::-webkit-scrollbar { width: 0; height: 0; }
+    </style>
+</head>
+<body>
+    <Routes @rendermode="new InteractiveServerRenderMode(prerender: false)" />
+
+    <script src="_content/BlazorMonaco/jsInterop.js"></script>
+    <script src="_content/BlazorMonaco/lib/monaco-editor/min/vs/loader.js"></script>
+    <script src="_content/BlazorMonaco/lib/monaco-editor/min/vs/editor/editor.main.js"></script>
+    <script src="_framework/blazor.web.js"></script>
+</body>
+</html>

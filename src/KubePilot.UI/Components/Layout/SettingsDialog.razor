@@ -1,4 +1,5 @@
 @inject ISettingsService Settings
+@inject ITerminalLauncher Terminals
 
 <div class="action-backdrop" @onclick="Close">
     <div class="action-dialog" role="dialog" aria-modal="true" aria-label="Settings" @onclick:stopPropagation="true"
@@ -37,6 +38,36 @@
             </FluentRadioGroup>
         </section>
 
+        <section class="setting">
+            <FluentSwitch Value="@Current.CheckForUpdates" ValueChanged="@(v => Settings.Update(s => s with { CheckForUpdates = v }))"
+                          Label="Check for updates" />
+            <div class="setting-hint">Asks GitHub for the latest release every 12 hours (nothing about you or your clusters is sent) and shows a newer one in the status bar.</div>
+        </section>
+
+        <section class="setting">
+            <label class="setting-name" for="kp-terminal">Terminal</label>
+            <select id="kp-terminal" class="kp-select" value="@TerminalChoice" @onchange="@(e => Settings.Update(s => s with { Terminal = e.Value?.ToString() ?? "auto" }))">
+                @foreach (var (value, label) in Terminals.Choices)
+                {
+                    <option value="@value">@label</option>
+                }
+            </select>
+            @if (TerminalChoice == "custom")
+            {
+                <input class="kp-select" value="@Current.TerminalCommand" aria-label="Custom terminal command" spellcheck="false"
+                       placeholder="@CustomExample"
+                       @onchange="@(e => Settings.Update(s => s with { TerminalCommand = e.Value?.ToString() }))" />
+                <div class="setting-hint">
+                    The program and its arguments ("quote" paths with spaces). KUBECONFIG is set for it; {kubeconfig}, {title} and {banner} are filled in
+                    for terminals that need them passed, e.g. <code>@CustomExample</code>.
+                </div>
+            }
+            else
+            {
+                <div class="setting-hint">What the header's terminal button opens. kubectl and helm in it use the current context and namespace; your kubeconfig isn't changed.</div>
+            }
+        </section>
+
         <div class="setting-hint">Changes apply straight away and are saved in @AppIdentity.DisplayPath("settings.json").</div>
 
         <div class="buttons">
@@ -55,6 +86,13 @@
     [Parameter] public EventCallback OnClose { get; set; }
 
     private AppSettings Current => Settings.Current;
+
+    // a value this platform doesn't offer (settings copied from another OS) shows as the default
+    private string TerminalChoice => Terminals.Choices.Any(c => c.Value == Current.Terminal) ? Current.Terminal : "auto";
+
+    private static string CustomExample => OperatingSystem.IsWindows()
+        ? "\"C:\\Program Files\\Alacritty\\alacritty.exe\" --title {title}"
+        : OperatingSystem.IsMacOS() ? "open -na Alacritty --args --title {title}" : "kitty --title {title}";
 
     private Task Close() => OnClose.InvokeAsync();
 

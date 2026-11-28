@@ -1,6 +1,6 @@
 {
   "profiles": {
-    "KubePilot": {
+    "KubeKeel": {
       "commandName": "Project",
       "nativeDebugging": false
     }

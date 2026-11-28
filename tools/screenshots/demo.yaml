@@ -1,0 +1,283 @@
+# Demo workloads for the website screenshots: a made-up shop in its own namespace, with a few healthy services and a
+# few deliberate problems (a bad image, a crash loop, a Service that matches no pods) so the Overview has something
+# to show. Apply with tools/screenshots/run.ps1, remove with: kubectl delete namespace kubekeel-demo
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubekeel-demo
+  labels:
+    app.kubernetes.io/part-of: demo-shop
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: storefront-config
+  namespace: kubekeel-demo
+data:
+  FEATURE_FLAGS: "new-checkout,dark-mode"
+  CATALOG_URL: "http://catalog-api.kubekeel-demo.svc.cluster.local"
+  CACHE_TTL_SECONDS: "300"
+  nginx.conf: |
+    server {
+      listen 80;
+      location / { root /usr/share/nginx/html; }
+      location /healthz { return 200 'ok'; }
+    }
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: payments-keys
+  namespace: kubekeel-demo
+type: Opaque
+stringData:
+  API_KEY: "demo-not-a-real-key-4f9c2a"
+  WEBHOOK_SECRET: "demo-whsec-81b7e0"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storefront
+  namespace: kubekeel-demo
+  labels: { app: storefront, tier: web }
+spec:
+  replicas: 3
+  selector: { matchLabels: { app: storefront } }
+  template:
+    metadata:
+      labels: { app: storefront, tier: web }
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27-alpine
+          ports: [{ containerPort: 80, name: http }]
+          envFrom: [{ configMapRef: { name: storefront-config } }]
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          readinessProbe: { httpGet: { path: /, port: 80 }, periodSeconds: 10 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: storefront
+  namespace: kubekeel-demo
+spec:
+  selector: { app: storefront }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-api
+  namespace: kubekeel-demo
+  labels: { app: catalog-api, tier: api }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: catalog-api } }
+  template:
+    metadata:
+      labels: { app: catalog-api, tier: api }
+    spec:
+      containers:
+        - name: api
+          image: nginx:1.27-alpine
+          ports: [{ containerPort: 80, name: http }]
+          resources:
+            requests: { cpu: 100m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-api
+  namespace: kubekeel-demo
+spec:
+  selector: { app: catalog-api }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+# logs something every second or so, for the Logs page
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: checkout
+  namespace: kubekeel-demo
+  labels: { app: checkout, tier: api }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: checkout } }
+  template:
+    metadata:
+      labels: { app: checkout, tier: api }
+    spec:
+      containers:
+        - name: checkout
+          image: busybox:1.36
+          command: ["sh", "-c"]
+          args:
+            - |
+              i=0
+              while true; do
+                i=$((i+1))
+                order=$((100000 + RANDOM % 900000))
+                ms=$((20 + RANDOM % 180))
+                case $((i % 9)) in
+                  0) echo "$(date -u +%FT%TZ) WARN  payment provider slow: order=$order latency_ms=$((ms*7))";;
+                  4) echo "$(date -u +%FT%TZ) INFO  cart validated: order=$order items=$((1 + RANDOM % 5))";;
+                  *) echo "$(date -u +%FT%TZ) INFO  POST /api/checkout 200 order=$order duration_ms=$ms";;
+                esac
+                sleep 1
+              done
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 100m, memory: 64Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: checkout
+  namespace: kubekeel-demo
+spec:
+  selector: { app: checkout }
+  ports: [{ name: http, port: 80, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: cart-cache
+  namespace: kubekeel-demo
+  labels: { app: cart-cache, tier: data }
+spec:
+  serviceName: cart-cache
+  replicas: 1
+  selector: { matchLabels: { app: cart-cache } }
+  template:
+    metadata:
+      labels: { app: cart-cache, tier: data }
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          ports: [{ containerPort: 6379, name: redis }]
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 250m, memory: 256Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cart-cache
+  namespace: kubekeel-demo
+spec:
+  clusterIP: None
+  selector: { app: cart-cache }
+  ports: [{ name: redis, port: 6379 }]
+---
+# problem 1: an image tag that doesn't exist (ImagePullBackOff)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments
+  namespace: kubekeel-demo
+  labels: { app: payments, tier: api }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: payments } }
+  template:
+    metadata:
+      labels: { app: payments, tier: api }
+    spec:
+      containers:
+        - name: payments
+          image: nginx:1.27-does-not-exist
+          envFrom: [{ secretRef: { name: payments-keys } }]
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+---
+# problem 2: crashes a few seconds after starting (CrashLoopBackOff)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-worker
+  namespace: kubekeel-demo
+  labels: { app: orders-worker, tier: worker }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: orders-worker } }
+  template:
+    metadata:
+      labels: { app: orders-worker, tier: worker }
+    spec:
+      containers:
+        - name: worker
+          image: busybox:1.36
+          command: ["sh", "-c", "echo 'connecting to queue amqp://orders-queue:5672'; sleep 4; echo 'error: connection refused' >&2; exit 1"]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+---
+# problem 3: a Service whose selector matches nothing: it wants tier=backend, the pods say tier=api. One label of two
+# matches, so the app names the closest pod and offers the kubectl patch that fixes the selector (the website's hero
+# terminal tells this story, so keep them in step).
+apiVersion: v1
+kind: Service
+metadata:
+  name: recommendations
+  namespace: kubekeel-demo
+spec:
+  selector: { app: recommendations, tier: backend }
+  ports: [{ name: http, port: 80, targetPort: 80 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: recommendations
+  namespace: kubekeel-demo
+  labels: { app: recommendations, tier: api }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: recommendations } }
+  template:
+    metadata:
+      labels: { app: recommendations, tier: api }
+    spec:
+      containers:
+        - name: api
+          image: nginx:1.27-alpine
+          ports: [{ containerPort: 80, name: http }]
+          resources:
+            requests: { cpu: 25m, memory: 32Mi }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nightly-report
+  namespace: kubekeel-demo
+spec:
+  schedule: "0 2 * * *"
+  timeZone: "Europe/London"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: report
+              image: busybox:1.36
+              command: ["sh", "-c", "echo 'building sales report'; sleep 3; echo done"]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cache-warmer
+  namespace: kubekeel-demo
+spec:
+  schedule: "*/15 * * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: warm
+              image: busybox:1.36
+              command: ["sh", "-c", "echo 'warming catalog cache'; sleep 2; echo 'warmed 1,204 keys'"]

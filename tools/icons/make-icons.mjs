@@ -1,4 +1,4 @@
-// Renders the KubePilot app icon SVG to PNGs and packs them into a Windows .ico (PNG-compressed entries,
+// Renders the KubeKeel app icon SVG to PNGs and packs them into a Windows .ico (PNG-compressed entries,
 // supported since Windows Vista). Also writes previews of the mark for checking it by eye.
 //   cd tools/icons && npm install && npm run icons
 import { Resvg } from "@resvg/resvg-js";

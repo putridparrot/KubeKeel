@@ -6,7 +6,7 @@
 
 <div class="logs-page">
     <div class="logs-head">
-        <h3>Logs</h3>
+        <PageHeading>Logs</PageHeading>
         <FilterBox OnChanged="OnTypedChanged" Delay="TypingPause" Placeholder="Pod name contains… (e.g. myapi)" Style="width: 280px" />
         <FluentSwitch Value="@_regex" ValueChanged="@(v => { _regex = v; Apply(); })" Label="Regex" />
         <span class="logs-scope">
@@ -43,7 +43,7 @@
     .logs-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
     /* the title sits in a row with the controls, so the row takes the top margin the other pages' titles have */
     .logs-head { padding-top: 1.17em; }
-    .logs-head h3 { margin: 0 8px 0 0; }
+    .logs-head .kp-page-heading { margin: 0 8px 0 0; }
     .logs-scope, .logs-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
     .logs-error { font-size: 12px; color: var(--kp-bad); }
     .logs-viewer { flex: 1; min-height: 0; }

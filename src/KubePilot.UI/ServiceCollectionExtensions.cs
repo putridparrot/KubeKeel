@@ -50,6 +50,9 @@ public static class ServiceCollectionExtensions
 
         // the status bar: the active cluster's health, what the page reports, recent action results
         services.AddSingleton<StatusBarState>();
+        services.AddSingleton<UpdateService>();
+        services.AddScoped<HistoryService>(); // back/forward: per window, like NavigationManager
+        services.AddSingleton<KubePilot.Actions.PermissionChecker>(); // kubectl auth can-i, cached per context
         services.AddSingleton(sp =>
         {
             var clusters = sp.GetRequiredService<IClusterManager>();

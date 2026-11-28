@@ -11,6 +11,10 @@ namespace KubePilot.Actions;
 public sealed class ScaleAction : ResourceAction
 {
     public override string Id => "scale";
+
+    // scales through the scale subresource
+    public override IReadOnlyList<Permission> Requires(ResourceType type, KubeObject item) =>
+        [new Permission("patch", type.Group, type.Plural, "scale", item.Namespace, item.Name)];
     public override string Title => "Scale";
     public override ActionInputs Inputs => ActionInputs.Replicas;
 
@@ -200,6 +204,10 @@ public sealed class SuspendCronJobAction(bool suspend) : ResourceAction
 public sealed class TriggerCronJobAction : ResourceAction
 {
     public override string Id => "trigger";
+
+    // creates a Job from the CronJob's template
+    public override IReadOnlyList<Permission> Requires(ResourceType type, KubeObject item) =>
+        [new Permission("create", "batch", "jobs", null, item.Namespace)];
     public override string Title => "Run now";
 
     public override bool AppliesTo(ResourceType type, KubeObject item) => Is(type, "batch", "CronJob");

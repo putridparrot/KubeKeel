@@ -7,13 +7,15 @@
 @inject IJSRuntime JS
 @inject ISettingsService Settings
 @inject StatusBarState StatusBar
+@inject NavigationManager Navigation
+@inject HistoryService History
 
 @* a full-height column of its own, so the list and its details panel reach the status bar (the page area can't be a
    flex container: FluentDataGrid has flex: 1 and would stretch its rows) *@
 <div class="resource-page">
 @if (_error is not null)
 {
-    <h3>@(_type?.Title ?? Plural)</h3>
+    <PageHeading>@(_type?.Title ?? Plural)</PageHeading>
     <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
 }
 else if (_type is null || _lease is null)
@@ -43,6 +45,28 @@ else
         </Actions>
 
         <ChildContent>
+            @if (_checked.Count > 0)
+            {
+                @* the actions that suit every ticked object (no per-object input) *@
+                var selected = CheckedItems();
+                <div class="bulk-bar">
+                    <strong>@selected.Count selected</strong>
+                    @foreach (var action in KubePilot.Actions.BulkActions.For(_type, selected))
+                    {
+                        <FluentButton Appearance="Appearance.Outline" Class="@(action.IsDangerous ? "danger-outline" : "")"
+                                      OnClick="@(() => _bulkAction = action)">@action.Title</FluentButton>
+                    }
+                    <span class="bulk-spacer"></span>
+                    <button class="bulk-link" @onclick="SelectAllShown">Select all shown (@_items.Count())</button>
+                    <button class="bulk-link" @onclick="@(() => _checked.Clear())">Clear</button>
+                </div>
+            }
+
+            @if (_bulkAction is not null)
+            {
+                <BulkActionDialog Action="_bulkAction" Type="_type" Items="@CheckedItems()" ContextName="@(_context!)" OnClose="OnBulkClosed" />
+            }
+
             @if (watcher.Status == WatcherStatus.Reconnecting)
             {
                 <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-bottom: 8px">
@@ -61,15 +85,21 @@ else
                 <div class="resource-grid">
                     <FluentDataGrid @key="@GridKey" TGridItem="KubeObject" Items="@_items" ItemKey="@(o => o.Key)"
                                     Virtualize="true" ItemSize="34" GenerateHeader="GenerateHeaderOption.Sticky"
-                                    ResizableColumns="true" OnRowClick="OnRowClick" RowClass="@RowClass">
+                                    ResizableColumns="true" GridTemplateColumns="@GridTemplate" OnRowClick="OnRowClick" RowClass="@RowClass">
                         <EmptyContent>
                             <div>@(_problemsOnly && string.IsNullOrEmpty(_filter) ? "✓ No problems" : string.IsNullOrEmpty(_filter) ? Consts.NoDataToShow : "Nothing matches the filter")</div>
                         </EmptyContent>
                         <ChildContent>
+                            @* tick rows to act on several at once (the click doesn't open the row's details) *@
+                            <TemplateColumn TGridItem="KubeObject" Title="">
+                                <input type="checkbox" class="bulk-check" aria-label="@($"Select {context.Name}")"
+                                       checked="@_checked.Contains(context.Key)" @onchange="@(e => ToggleChecked(context, e.Value is true))"
+                                       @onclick:stopPropagation="true" />
+                            </TemplateColumn>
                             @if (_showHealth)
                             {
                                 @* icon + reason, so state is never colour alone; sorts problems first *@
-                                <TemplateColumn TGridItem="KubeObject" Title="" Width="34px" Sortable="true"
+                                <TemplateColumn TGridItem="KubeObject" Title="" Sortable="true"
                                                 SortBy="@(GridSort<KubeObject>.ByDescending(o => (int)HealthOf(o).Level))">
                                     @{ var health = HealthOf(context); }
                                     @if (health.Level != HealthLevel.Ok)
@@ -78,7 +108,7 @@ else
                                     }
                                 </TemplateColumn>
                             }
-                            @foreach (var column in _columns)
+                            @foreach (var column in GridColumns)
                             {
                                 <TemplateColumn TGridItem="KubeObject" Title="@column.Title" Sortable="true"
                                                 SortBy="@SortFor(column)" IsDefaultSortColumn="@(column == _defaultSortColumn)">
@@ -178,6 +208,12 @@ else
     .health-icon.problem { color: var(--kp-bad); }
     .health-icon.warning { color: var(--kp-warn); }
 
+    .bulk-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 10px; margin-bottom: 8px; border-radius: 6px;
+        background: var(--neutral-layer-2); border: 1px solid var(--neutral-stroke-divider-rest); }
+    .bulk-spacer { flex: 1; }
+    .bulk-link { font: inherit; font-size: 13px; background: none; border: none; color: var(--accent-foreground-rest); cursor: pointer; text-decoration: underline; }
+    .bulk-check { cursor: pointer; width: 15px; height: 15px; accent-color: var(--accent-fill-rest); }
+
     .selected-row {
         background: var(--neutral-fill-secondary-rest);
     }
@@ -222,6 +258,24 @@ else
 
     private string GridKey => $"{_context}|{_type?.RoutePath}|{_namespace}";
 
+    // In one namespace every row's Namespace is the same (and it's in the header), so the column only takes space
+    // from the others; the details panel still lists it. GridKey includes the namespace, so the grid is rebuilt
+    // with the new columns when it changes.
+    private IEnumerable<ResourceColumn> GridColumns =>
+        _namespace is null ? _columns : _columns.Where(c => c != ResourceColumns.Namespace && c.Title != "Namespace");
+
+    // Column sizes (see GridWidths): never squeezed below what the title and values need, so with the details panel
+    // open the grid scrolls sideways rather than cutting every column to "N…". Built from the data in UpdateItems, so
+    // it changes only when the objects do.
+    private string? _gridTemplate;
+    private string GridTemplate => _gridTemplate ?? BuildGridTemplate();
+
+    private string BuildGridTemplate() => GridWidths.Template(
+        [
+            "34px", _showHealth ? "40px" : null,
+            .. GridColumns.Select(c => GridWidths.Track(c.Title, _snapshot.Select(c.Value), wide: c.Title == "Name"))
+        ]);
+
     private string KubectlHint => _type is null
         ? string.Empty
         : $"kubectl get {_type.KubectlName}{(_type.Namespaced ? " " + _namespace.NamespaceParameter() : "")}";
@@ -230,11 +284,53 @@ else
     // FluentDataGrid re-filter and re-sort every row (calling the column functions for each), so building one per
     // render made every click (select a row, close the panel) slow with many objects.
     private IQueryable<KubeObject> _items = Enumerable.Empty<KubeObject>().AsQueryable();
+
+    // ---------- several at once ----------
+
+    private readonly HashSet<string> _checked = [];
+    private KubePilot.Actions.ResourceAction? _bulkAction;
+
+    private void ToggleChecked(KubeObject item, bool on)
+    {
+        if (on)
+        {
+            _checked.Add(item.Key);
+        }
+        else
+        {
+            _checked.Remove(item.Key);
+        }
+    }
+
+    private void SelectAllShown()
+    {
+        foreach (var item in _items)
+        {
+            _checked.Add(item.Key);
+        }
+    }
+
+    // the ticked objects that still exist, in their latest state
+    private List<KubeObject> CheckedItems() => _snapshot.Where(o => _checked.Contains(o.Key)).ToList();
+
+    private void OnBulkClosed(bool changed)
+    {
+        _bulkAction = null;
+        if (changed)
+        {
+            _checked.Clear(); // done with them; the list shows the results live
+        }
+    }
     private int _problemCount;
     private DateTime _lastRebuild;
 
     private void UpdateItems()
     {
+        if (_checked.Count > 0) // ticked objects that have gone drop out
+        {
+            var present = _snapshot.Select(o => o.Key).ToHashSet();
+            _checked.RemoveWhere(key => !present.Contains(key));
+        }
         var items = string.IsNullOrWhiteSpace(_filter)
             ? _snapshot
             : _snapshot.Where(o => o.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -246,6 +342,7 @@ else
         }
 
         _items = items.AsQueryable();
+        _gridTemplate = BuildGridTemplate();
     }
 
     // ---------- health (pods, workloads, nodes, jobs, claims, events) ----------
@@ -398,6 +495,8 @@ else
         _showHealth = ResourceHealth.Supports(type);
         _problemsOnly = false;
         _healthCache.Clear();
+        _checked.Clear();
+        _bulkAction = null;
         _namespace = type.Namespaced ? NullIfEmpty(KubernetesClientService.GetCurrentNamespace()) : null;
         Acquire();
 
@@ -627,8 +726,12 @@ else
             Unpin(); // a row of this list replaces a pinned object
             _selected = !wasPinned && _selected?.Key == item.Key ? null : item;
             _selectedDeleted = false;
+            RememberSelection();
         }
     }
+
+    // back/forward: coming back to this page reopens the object picked here (it's not a navigation of its own)
+    private void RememberSelection() => History.ReplaceCurrent(Navigation.GetUriWithQueryParameter("select", _selected?.Key));
 
     private void OnKeyDown(KeyboardEventArgs args)
     {
@@ -643,6 +746,7 @@ else
         Unpin();
         _selected = null;
         _selectedDeleted = false;
+        RememberSelection();
     }
 
     private string? RowClass(KubeObject item)

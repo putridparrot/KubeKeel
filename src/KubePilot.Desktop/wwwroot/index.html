@@ -4,11 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <!-- the app name (title, splash) is also in AppIdentity.DisplayName (src/KubePilot.Core/AppIdentity.cs): keep them in step -->
-    <title>KubePilot</title>
+    <title>KubeKeel</title>
     <base href="/" />
     <link rel="stylesheet" href="_content/KubePilot.UI/css/app.css" />
-    <!-- host bundle: @imports the (fingerprinted) scoped CSS of KubePilot.UI and FluentUI -->
-    <link rel="stylesheet" href="KubePilot.styles.css" />
+    <!-- host bundle, named after the AssemblyName: @imports the (fingerprinted) scoped CSS of KubePilot.UI and FluentUI -->
+    <link rel="stylesheet" href="KubeKeel.styles.css" />
     <link rel="icon" type="image/svg+xml" href="_content/KubePilot.UI/img/kubepilot.svg">
     <script src="_content/Microsoft.FluentUI.AspNetCore.Components/Microsoft.FluentUI.AspNetCore.Components.lib.module.js" type="module" async></script>
     <script src="_content/KubePilot.UI/kubepilot.js"></script>
@@ -24,9 +24,9 @@
     <!-- the splash: an overlay, not #app's content, so the app renders (and loads the active cluster's nav and
          namespaces) underneath it. MainLayout fades it out once that's ready (kubePilot.splash.hide); the timeout
          below is a fallback in case Blazor never gets that far. The bar only appears if it takes a moment. -->
-    <div id="kp-splash" class="kp-splash" role="status" aria-label="Loading KubePilot">
+    <div id="kp-splash" class="kp-splash" role="status" aria-label="Loading KubeKeel">
         <img src="_content/KubePilot.UI/img/kubepilot.svg" alt="" width="112" height="112" />
-        <div class="kp-splash-name">KubePilot</div>
+        <div class="kp-splash-name">KubeKeel</div>
         <div class="kp-splash-bar"><div></div></div>
     </div>
     <script>setTimeout(function () { window.kubePilot && window.kubePilot.splash && window.kubePilot.splash.hide(); }, 20000);</script>

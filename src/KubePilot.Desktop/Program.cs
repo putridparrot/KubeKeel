@@ -10,6 +10,9 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        // settings and window position from the app's previous name (~/.kubepilot) carry over
+        AppIdentity.MoveDataFolderFromPreviousName();
+
         // Serve _content/* from the static web assets manifest when running from a build output
         var fileProvider = StaticWebAssetsFileProvider.Create(Path.Combine(AppContext.BaseDirectory, "wwwroot"));
         var builder = PhotinoBlazorAppBuilder.CreateDefault(fileProvider, args);
@@ -23,6 +26,7 @@ internal static class Program
         });
         builder.Services.AddKubePilotUI();
         builder.Services.AddSingleton<KubePilot.Services.IExternalBrowser, ExternalBrowser>();
+        builder.Services.AddSingleton<KubePilot.Services.ITerminalLauncher, ExternalTerminal>();
         builder.Services.AddSingleton<KubePilot.Settings.ISettingsService>(_ => new KubePilot.Settings.SettingsService(AppIdentity.DataFile("settings.json")));
 
         builder.RootComponents.Add<Routes>("#app");

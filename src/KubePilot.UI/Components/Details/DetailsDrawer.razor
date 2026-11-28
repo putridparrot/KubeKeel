@@ -1,4 +1,7 @@
 @inject IClipboardService ClipboardService
+@inject IClusterManager ClusterManager
+@inject KubePilot.Actions.PermissionChecker Permissions
+@using KubePilot.Actions
 
 <div class="drawer">
     <div class="drawer-header">
@@ -17,15 +20,19 @@
     @if (!Deleted && (Actions.Count > 0 || CanForward))
     {
         <div class="drawer-actions">
+            @* disabled (with why) when the cluster says you're not allowed; enabled when allowed or unknown *@
             @if (CanForward)
             {
-                <FluentButton Appearance="Appearance.Outline" OnClick="@(() => _portForwarding = true)"
-                              Title="Forward a local port to this object (kubectl port-forward)">Port forward</FluentButton>
+                var denied = Denied(PortForwardKey);
+                <FluentButton Appearance="Appearance.Outline" OnClick="@(() => _portForwarding = true)" Disabled="@(denied is not null)"
+                              Title="@(denied is not null ? NotAllowed(denied) : "Forward a local port to this object (kubectl port-forward)")">Port forward</FluentButton>
             }
             @foreach (var action in Actions)
             {
-                <FluentButton Appearance="Appearance.Outline" Class="@(action.IsDangerous ? "danger-outline" : "")"
-                              OnClick="@(() => _openAction = action)" Title="@action.Kubectl(Type, Item, action.DefaultInput(Item))">@action.Title</FluentButton>
+                var denied = Denied(action.Id);
+                <FluentButton Appearance="Appearance.Outline" Class="@(action.IsDangerous ? "danger-outline" : "")" Disabled="@(denied is not null)"
+                              OnClick="@(() => _openAction = action)"
+                              Title="@(denied is not null ? NotAllowed(denied) : action.Kubectl(Type, Item, action.DefaultInput(Item)))">@action.Title</FluentButton>
             }
         </div>
     }
@@ -148,6 +155,44 @@
     // the same set can be port-forwarded (a Service or workload via one of its pods)
     private bool CanForward => PortForwardTargets.CanForward(Item);
 
+    // ---------- what the user may do (kubectl auth can-i), checked per object ----------
+
+    private const string PortForwardKey = "*port-forward";
+    private Dictionary<string, Permission> _denied = new();
+    private CancellationTokenSource? _permissionCheck;
+
+    private Permission? Denied(string key) => _denied.GetValueOrDefault(key);
+
+    private static string NotAllowed(Permission p) => $"You're not allowed to {p.Label}{(p.Namespace is null ? "" : $" in {p.Namespace}")}. Check with: {p.Kubectl}";
+
+    private async Task CheckPermissionsAsync()
+    {
+        _permissionCheck?.Cancel();
+        var check = _permissionCheck = new CancellationTokenSource();
+        _denied = new();
+
+        var needs = Actions.Select(a => (Key: a.Id, Needed: a.Requires(Type, Item))).ToList();
+        if (CanForward && Item.Namespace is { } ns)
+        {
+            needs.Add((PortForwardKey, [new Permission("create", "", "pods", "portforward", ns)]));
+        }
+
+        try
+        {
+            var api = ClusterManager.GetConnection(ContextName).Api;
+            var results = await Task.WhenAll(needs.Select(async n => (n.Key, Result: await Permissions.CheckAsync(ContextName, api, n.Needed, check.Token))));
+            if (!check.IsCancellationRequested)
+            {
+                _denied = results.Where(r => r.Result.Allowed == false).ToDictionary(r => r.Key, r => r.Result.Denied!);
+                StateHasChanged();
+            }
+        }
+        catch (Exception)
+        {
+            // can't tell: leave everything enabled (the action itself still reports a refusal)
+        }
+    }
+
     // re-evaluated on every update, so e.g. Pause becomes Resume as soon as the change lands
     private IReadOnlyList<KubePilot.Actions.ResourceAction> Actions => KubePilot.Actions.ResourceActions.For(Type, Item);
 
@@ -181,6 +226,7 @@
         if (itemKey != _itemKey)
         {
             _itemKey = itemKey;
+            _ = CheckPermissionsAsync();
             _openAction = null;
             _actionMessage = null;
             _portForwarding = false;
