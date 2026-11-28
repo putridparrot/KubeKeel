@@ -260,3 +260,4 @@ table.mini tbody tr:first-child td { border-top: none; }
 /* a hovered app link has its href set aside (no link-preview bubble; see kubepilot.js): keep it looking like a link */
 a[data-kp-href] { cursor: pointer; }
 .kp-header-links.icons-only .kp-header-link span { display: none; } /* the "labels on header buttons" setting, off */
+.kp-update { font: inherit; background: none; border: none; cursor: pointer; color: var(--accent-foreground-rest); font-weight: 600; }

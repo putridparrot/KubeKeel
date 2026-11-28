@@ -109,6 +109,11 @@
         <PodSpec Pod="Item" />
     }
 
+    @if (Item is { Kind: "ConfigMap" or "Secret", ApiVersion: "v1" })
+    {
+        <DataView Item="Item" />
+    }
+
     @if (Item is { Kind: "CronJob" })
     {
         <CronJobSchedule Item="Item" />

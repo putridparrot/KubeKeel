@@ -31,32 +31,34 @@ else if (_shown.Count == 0 && _lease?.Watcher.Status == WatcherStatus.Synced)
 else
 {
     <div class="events-scroll">
-        <table class="mini events-table">
-            <thead><tr><th>Last Seen</th><th>Type</th><th>Reason</th><th>Object</th><th>Namespace</th><th>Count</th><th>Message</th><th>Source</th></tr></thead>
-            <tbody>
-                <Virtualize Items="_shown" Context="e" ItemSize="30" SpacerElement="tr">
-                    <tr class="@(e.IsFailure ? "failure-row" : e.IsWarning ? "warning-row" : "")">
-                        <td title="@e.LastSeen?.ToLocalTime().ToString("G")">@(e.LastSeen is { } t ? ((DateTime?)t.UtcDateTime).ToAge() : "")</td>
-                        <td>@e.Type</td>
-                        <td>@e.Reason</td>
-                        <td>
-                            @if (_discovery is not null && ClusterEvents.ObjectLink(_discovery, e) is { } link)
-                            {
-                                <a href="@link">@e.ObjectLabel</a>
-                            }
-                            else
-                            {
-                                @e.ObjectLabel
-                            }
-                        </td>
-                        <td>@e.ObjectNamespace</td>
-                        <td>@e.Count</td>
-                        <td class="events-message">@e.Message</td>
-                        <td>@e.Source</td>
-                    </tr>
-                </Virtualize>
-            </tbody>
-        </table>
+        @* the same grid as Clusters and the resource lists; virtualized, so thousands of events stay quick *@
+        <FluentDataGrid TGridItem="ClusterEvent" Items="@_items" ItemKey="@(e => e.Key)" Virtualize="true" ItemSize="34"
+                        GenerateHeader="GenerateHeaderOption.Sticky" ResizableColumns="true" RowClass="@RowClass" Class="events-grid">
+            <TemplateColumn Title="Last Seen" Sortable="true" IsDefaultSortColumn="true" InitialSortDirection="SortDirection.Descending"
+                            SortBy="@(GridSort<ClusterEvent>.ByAscending(e => e.LastSeen ?? DateTimeOffset.MinValue))">
+                <span title="@context.LastSeen?.ToLocalTime().ToString("G")">@(context.LastSeen is { } t ? ((DateTime?)t.UtcDateTime).ToAge() : "")</span>
+            </TemplateColumn>
+            <TemplateColumn Title="Type" Sortable="true" SortBy="@(GridSort<ClusterEvent>.ByAscending(e => e.IsFailure ? 0 : e.IsWarning ? 1 : 2))">
+                @(context.IsFailure ? "✗ " : context.IsWarning ? "⚠ " : "")@context.Type
+            </TemplateColumn>
+            <PropertyColumn Title="Reason" Property="@(e => e.Reason)" Sortable="true" />
+            <TemplateColumn Title="Object" Sortable="true" SortBy="@(GridSort<ClusterEvent>.ByAscending(e => e.ObjectLabel))">
+                @if (_discovery is not null && ClusterEvents.ObjectLink(_discovery, context) is { } link)
+                {
+                    <a href="@link">@context.ObjectLabel</a>
+                }
+                else
+                {
+                    @context.ObjectLabel
+                }
+            </TemplateColumn>
+            <PropertyColumn Title="Namespace" Property="@(e => e.ObjectNamespace)" Sortable="true" />
+            <PropertyColumn Title="Count" Property="@(e => e.Count)" Sortable="true" />
+            <TemplateColumn Title="Message" Sortable="true" SortBy="@(GridSort<ClusterEvent>.ByAscending(e => e.Message))">
+                <span class="events-message" title="@context.Message">@context.Message</span>
+            </TemplateColumn>
+            <PropertyColumn Title="Source" Property="@(e => e.Source)" Sortable="true" />
+        </FluentDataGrid>
     </div>
 }
 
@@ -66,11 +68,10 @@ else
     .events-hint { margin: 4px 0 8px; }
     .events-empty { color: var(--neutral-foreground-hint); margin-top: 8px; }
     .events-scroll { height: calc(100vh - var(--kp-header) - var(--kp-status) - 170px); overflow: auto; }
-    .events-table { width: 100%; }
-    .events-table .events-message { white-space: normal; min-width: 280px; }
-    .events-table .warning-row td { color: var(--kp-warn); }
-    .events-table .failure-row td { color: var(--kp-bad); }
-    .events-table .warning-row td a, .events-table .failure-row td a { color: inherit; text-decoration: underline; }
+    .events-message { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .events-grid .warning-row td { color: var(--kp-warn); }
+    .events-grid .failure-row td { color: var(--kp-bad); }
+    .events-grid .warning-row td a, .events-grid .failure-row td a { color: inherit; text-decoration: underline; }
 </style>
 
 @code {
@@ -166,7 +167,15 @@ else
         Filter();
     }
 
-    private void Filter() => _shown = ClusterEvents.Filter(_all, _warningsOnly, _text).ToList();
+    private void Filter()
+    {
+        _shown = ClusterEvents.Filter(_all, _warningsOnly, _text).ToList();
+        _items = _shown.AsQueryable(); // a new IQueryable only when the events or filters change (it makes the grid re-sort)
+    }
+
+    private IQueryable<ClusterEvent> _items = Enumerable.Empty<ClusterEvent>().AsQueryable();
+
+    private static string? RowClass(ClusterEvent e) => e.IsFailure ? "failure-row" : e.IsWarning ? "warning-row" : null;
 
     // FilterBox reports once typing pauses, so the (possibly long) table is filtered once, not per keystroke
     private void OnTextChanged(string text)
@@ -182,6 +191,7 @@ else
         _renderedVersion = -1;
         _all = [];
         _shown = [];
+        _items = Enumerable.Empty<ClusterEvent>().AsQueryable();
     }
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;

@@ -43,6 +43,10 @@ public sealed class CordonAction(bool cordon) : ResourceAction
 public sealed class DrainAction : ResourceAction
 {
     public override string Id => "drain";
+
+    // cordons the node, then evicts its pods (in any namespace)
+    public override IReadOnlyList<Permission> Requires(ResourceType type, KubeObject item) =>
+        [new Permission("patch", "", "nodes", null, null, item.Name), new Permission("create", "", "pods", "eviction")];
     public override string Title => "Drain";
     public override bool IsDangerous => true;
     public override ActionInputs Inputs => ActionInputs.DrainOptions;
@@ -170,6 +174,9 @@ public sealed class DeleteAction : ResourceAction
     ];
 
     public override string Id => "delete";
+
+    public override IReadOnlyList<Permission> Requires(ResourceType type, KubeObject item) =>
+        [new Permission("delete", type.Group, type.Plural, null, type.Namespaced ? item.Namespace : null, item.Name)];
     public override string Title => "Delete";
     public override bool IsDangerous => true;
 

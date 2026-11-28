@@ -23,6 +23,7 @@ internal static class Program
         });
         builder.Services.AddKubePilotUI();
         builder.Services.AddSingleton<KubePilot.Services.IExternalBrowser, ExternalBrowser>();
+        builder.Services.AddSingleton<KubePilot.Services.ITerminalLauncher, ExternalTerminal>();
         builder.Services.AddSingleton<KubePilot.Settings.ISettingsService>(_ => new KubePilot.Settings.SettingsService(AppIdentity.DataFile("settings.json")));
 
         builder.RootComponents.Add<Routes>("#app");

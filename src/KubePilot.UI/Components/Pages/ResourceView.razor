@@ -43,6 +43,28 @@ else
         </Actions>
 
         <ChildContent>
+            @if (_checked.Count > 0)
+            {
+                @* the actions that suit every ticked object (no per-object input) *@
+                var selected = CheckedItems();
+                <div class="bulk-bar">
+                    <strong>@selected.Count selected</strong>
+                    @foreach (var action in KubePilot.Actions.BulkActions.For(_type, selected))
+                    {
+                        <FluentButton Appearance="Appearance.Outline" Class="@(action.IsDangerous ? "danger-outline" : "")"
+                                      OnClick="@(() => _bulkAction = action)">@action.Title</FluentButton>
+                    }
+                    <span class="bulk-spacer"></span>
+                    <button class="bulk-link" @onclick="SelectAllShown">Select all shown (@_items.Count())</button>
+                    <button class="bulk-link" @onclick="@(() => _checked.Clear())">Clear</button>
+                </div>
+            }
+
+            @if (_bulkAction is not null)
+            {
+                <BulkActionDialog Action="_bulkAction" Type="_type" Items="@CheckedItems()" ContextName="@(_context!)" OnClose="OnBulkClosed" />
+            }
+
             @if (watcher.Status == WatcherStatus.Reconnecting)
             {
                 <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-bottom: 8px">
@@ -66,6 +88,12 @@ else
                             <div>@(_problemsOnly && string.IsNullOrEmpty(_filter) ? "✓ No problems" : string.IsNullOrEmpty(_filter) ? Consts.NoDataToShow : "Nothing matches the filter")</div>
                         </EmptyContent>
                         <ChildContent>
+                            @* tick rows to act on several at once (the click doesn't open the row's details) *@
+                            <TemplateColumn TGridItem="KubeObject" Title="" Width="34px">
+                                <input type="checkbox" class="bulk-check" aria-label="@($"Select {context.Name}")"
+                                       checked="@_checked.Contains(context.Key)" @onchange="@(e => ToggleChecked(context, e.Value is true))"
+                                       @onclick:stopPropagation="true" />
+                            </TemplateColumn>
                             @if (_showHealth)
                             {
                                 @* icon + reason, so state is never colour alone; sorts problems first *@
@@ -178,6 +206,12 @@ else
     .health-icon.problem { color: var(--kp-bad); }
     .health-icon.warning { color: var(--kp-warn); }
 
+    .bulk-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 10px; margin-bottom: 8px; border-radius: 6px;
+        background: var(--neutral-layer-2); border: 1px solid var(--neutral-stroke-divider-rest); }
+    .bulk-spacer { flex: 1; }
+    .bulk-link { font: inherit; font-size: 13px; background: none; border: none; color: var(--accent-foreground-rest); cursor: pointer; text-decoration: underline; }
+    .bulk-check { cursor: pointer; width: 15px; height: 15px; accent-color: var(--accent-fill-rest); }
+
     .selected-row {
         background: var(--neutral-fill-secondary-rest);
     }
@@ -230,11 +264,53 @@ else
     // FluentDataGrid re-filter and re-sort every row (calling the column functions for each), so building one per
     // render made every click (select a row, close the panel) slow with many objects.
     private IQueryable<KubeObject> _items = Enumerable.Empty<KubeObject>().AsQueryable();
+
+    // ---------- several at once ----------
+
+    private readonly HashSet<string> _checked = [];
+    private KubePilot.Actions.ResourceAction? _bulkAction;
+
+    private void ToggleChecked(KubeObject item, bool on)
+    {
+        if (on)
+        {
+            _checked.Add(item.Key);
+        }
+        else
+        {
+            _checked.Remove(item.Key);
+        }
+    }
+
+    private void SelectAllShown()
+    {
+        foreach (var item in _items)
+        {
+            _checked.Add(item.Key);
+        }
+    }
+
+    // the ticked objects that still exist, in their latest state
+    private List<KubeObject> CheckedItems() => _snapshot.Where(o => _checked.Contains(o.Key)).ToList();
+
+    private void OnBulkClosed(bool changed)
+    {
+        _bulkAction = null;
+        if (changed)
+        {
+            _checked.Clear(); // done with them; the list shows the results live
+        }
+    }
     private int _problemCount;
     private DateTime _lastRebuild;
 
     private void UpdateItems()
     {
+        if (_checked.Count > 0) // ticked objects that have gone drop out
+        {
+            var present = _snapshot.Select(o => o.Key).ToHashSet();
+            _checked.RemoveWhere(key => !present.Contains(key));
+        }
         var items = string.IsNullOrWhiteSpace(_filter)
             ? _snapshot
             : _snapshot.Where(o => o.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -398,6 +474,8 @@ else
         _showHealth = ResourceHealth.Supports(type);
         _problemsOnly = false;
         _healthCache.Clear();
+        _checked.Clear();
+        _bulkAction = null;
         _namespace = type.Namespaced ? NullIfEmpty(KubernetesClientService.GetCurrentNamespace()) : null;
         Acquire();
 

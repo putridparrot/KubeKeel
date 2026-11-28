@@ -1,0 +1,144 @@
+@using KubePilot.Actions
+@inject IClusterManager ClusterManager
+@inject StatusBarState StatusBar
+
+@* Confirms and runs one action over several selected objects, reporting each one's outcome. *@
+<div class="action-backdrop" @onclick="CloseAsync">
+    <div class="action-dialog" role="dialog" aria-modal="true" aria-label="@Title" @onclick:stopPropagation="true"
+         @onkeydown="OnKeyDown" @onkeydown:stopPropagation="true" tabindex="-1">
+        <h3 class="@(Action.IsDangerous ? "danger" : "")">@Title</h3>
+
+        @if (_results is null)
+        {
+            <p>@Action.Describe(Type, Items[0], Action.DefaultInput(Items[0]))</p>
+            <p class="bulk-also">@(Items.Count > 1 ? $"…and the same for the other {Items.Count - 1}:" : "")</p>
+            <ul class="bulk-items">
+                @foreach (var item in Items.Take(MaxListed))
+                {
+                    <li class="mono">@(item.Namespace is null ? "" : $"{item.Namespace}/")@item.Name</li>
+                }
+                @if (Items.Count > MaxListed)
+                {
+                    <li class="bulk-note">and @(Items.Count - MaxListed) more</li>
+                }
+            </ul>
+
+            @if (Action.IsDangerous)
+            {
+                <div class="confirm">
+                    <span>Type <strong>@Items.Count</strong> to confirm @Action.Title.ToLowerInvariant() on all of them:</span>
+                    <FluentTextField @bind-Value="_confirmText" Immediate="true" Style="width: 100%" AutoComplete="off" />
+                </div>
+            }
+        }
+        else
+        {
+            <FluentMessageBar Intent="@(_results.All(r => r.Result.Success) ? MessageIntent.Success : MessageIntent.Warning)" AllowDismiss="false">
+                @BulkActions.Summary(Action, _results, _dryRun)
+            </FluentMessageBar>
+            <table class="mini bulk-results">
+                <tbody>
+                    @foreach (var r in _results)
+                    {
+                        <tr>
+                            <td class="@(r.Result.Success ? "ok" : "bad")">@(r.Result.Success ? "✓" : "✗")</td>
+                            <td class="mono">@r.Item.Name</td>
+                            <td>@r.Result.Message</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+
+        @if (_busy)
+        {
+            <div class="bulk-note">Working… @_done / @Items.Count</div>
+        }
+
+        <div class="buttons">
+            @if (_results is null || _dryRun)
+            {
+                <FluentButton OnClick="@(() => RunAsync(dryRun: true))" Disabled="@(!CanRun)" Title="Ask the server to validate each without changing anything">Dry run</FluentButton>
+                <FluentButton Appearance="Appearance.Accent" Class="@(Action.IsDangerous ? "danger-button" : "")" OnClick="@(() => RunAsync(dryRun: false))" Disabled="@(!CanRun)">
+                    @(_busy ? "Working…" : $"{Action.Title} {Items.Count}")
+                </FluentButton>
+            }
+            <FluentButton OnClick="CloseAsync" Disabled="@_busy">@(_ran ? "Close" : "Cancel")</FluentButton>
+        </div>
+    </div>
+</div>
+
+<style>
+    .action-dialog h3.danger { color: var(--kp-bad); }
+    .action-dialog .confirm { display: flex; flex-direction: column; gap: 4px; }
+    .danger-button::part(control) { background: var(--kp-bad); }
+    .bulk-items { margin: 0; padding-left: 18px; max-height: 180px; overflow: auto; font-size: 13px; }
+    .bulk-also, .bulk-note { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .bulk-results { max-height: 260px; display: block; overflow: auto; }
+    .bulk-results .ok { color: var(--kp-ok); }
+    .bulk-results .bad { color: var(--kp-bad); }
+</style>
+
+@code {
+    private const int MaxListed = 10;
+
+    [Parameter, EditorRequired] public ResourceAction Action { get; set; } = default!;
+    [Parameter, EditorRequired] public ResourceType Type { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<KubeObject> Items { get; set; } = [];
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    /// <summary>Raised when the dialog closes; true if anything was really changed.</summary>
+    [Parameter] public EventCallback<bool> OnClose { get; set; }
+
+    private bool _busy;
+    private bool _dryRun;
+    private bool _ran;
+    private int _done;
+    private string _confirmText = string.Empty;
+    private IReadOnlyList<BulkResult>? _results;
+
+    private string Title => $"{Action.Title} {Items.Count} {(Items.Count == 1 ? Type.Kind : Type.Title).ToLowerInvariant()}";
+    private bool CanRun => !_busy && (!Action.IsDangerous || _confirmText.Trim() == Items.Count.ToString());
+
+    private async Task RunAsync(bool dryRun)
+    {
+        _busy = true;
+        _dryRun = dryRun;
+        _done = 0;
+        try
+        {
+            var progress = new Progress<(int Done, int Total)>(p =>
+            {
+                _done = p.Done;
+                StateHasChanged();
+            });
+            _results = await BulkActions.RunAsync(Action, ClusterManager.GetConnection(ContextName).Api, Type, Items, dryRun, progress);
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        if (!dryRun)
+        {
+            _ran = true;
+            StatusBar.Post(BulkActions.Summary(Action, _results, dryRun), _results.All(r => r.Result.Success));
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        if (!_busy)
+        {
+            await OnClose.InvokeAsync(_ran);
+        }
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            await CloseAsync();
+        }
+    }
+}

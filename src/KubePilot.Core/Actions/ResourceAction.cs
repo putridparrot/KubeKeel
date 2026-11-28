@@ -60,6 +60,13 @@ public abstract class ResourceAction
 
     public abstract Task<ActionResult> ExecuteAsync(ActionContext context, ActionInput input, bool dryRun, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// The permissions the action needs, checked before offering it (kubectl auth can-i). Most actions patch the
+    /// object; others override this (delete, the scale subresource, creating a Job...).
+    /// </summary>
+    public virtual IReadOnlyList<Permission> Requires(ResourceType type, KubeObject item) =>
+        [new Permission("patch", type.Group, type.Plural, null, type.Namespaced ? item.Namespace : null, item.Name)];
+
     protected static string Ref(ResourceType type, KubeObject item) => $"{type.KubectlName}/{item.Name}";
 
     protected static string NamespaceFlag(ResourceType type, KubeObject item) =>

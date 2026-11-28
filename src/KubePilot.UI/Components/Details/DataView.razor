@@ -1,0 +1,155 @@
+@inject IClipboardService ClipboardService
+@inject StatusBarState StatusBar
+
+@* A ConfigMap's or Secret's data as readable fields. Secret values stay masked until revealed (per key); copying
+   doesn't reveal. Certificates show their names and expiry; pull secrets their registries. *@
+<section class="data-view">
+    <h4>Data <span class="data-count">@_entries.Count</span></h4>
+
+    @if (_entries.Count == 0)
+    {
+        <div class="data-note">No data.</div>
+    }
+
+    @if (_registries.Count > 0)
+    {
+        <div class="data-callout">Logs in to: @string.Join(", ", _registries)</div>
+    }
+
+    @foreach (var entry in _entries)
+    {
+        var revealed = !_isSecret || _revealed.Contains(entry.Key);
+        var cert = entry.Text is { } pem ? DataEntries.Certificate(pem) : null;
+        <div class="data-entry">
+            <div class="data-key">
+                <span class="mono">@entry.Key</span>
+                <span class="data-note">@Size(entry.Size)@(entry.IsBinary ? ", binary" : "")@(entry.FromBinaryData ? " (binaryData)" : "")</span>
+                <span class="data-buttons">
+                    @if (_isSecret && !entry.IsBinary)
+                    {
+                        <button class="data-btn" @onclick="@(() => Toggle(entry.Key))">@(revealed ? "Hide" : "Reveal")</button>
+                    }
+                    @if (!entry.IsBinary)
+                    {
+                        <button class="data-btn" @onclick="@(() => CopyAsync(entry))" title="Copy the value (without showing it)">Copy</button>
+                    }
+                </span>
+            </div>
+
+            @if (cert is not null)
+            {
+                var now = DateTimeOffset.UtcNow;
+                <dl class="data-cert">
+                    <dt>Subject</dt><dd class="mono">@cert.Subject</dd>
+                    @if (cert.DnsNames.Count > 0)
+                    {
+                        <dt>DNS names</dt><dd class="mono">@string.Join(", ", cert.DnsNames)</dd>
+                    }
+                    <dt>Issuer</dt><dd class="mono">@cert.Issuer</dd>
+                    <dt>Expires</dt>
+                    <dd class="@(cert.IsExpired(now) ? "bad" : cert.IsExpiringSoon(now) ? "warn" : "ok")">
+                        @(cert.IsExpired(now) ? "✗ expired " : cert.IsExpiringSoon(now) ? "⚠ " : "✓ ")@cert.NotAfter.ToLocalTime().ToString("d MMM yyyy HH:mm")
+                        <span class="data-note">(@Until(cert.NotAfter, now))</span>
+                    </dd>
+                </dl>
+            }
+
+            @if (entry.IsBinary)
+            {
+                <div class="data-note">Binary data isn't shown.</div>
+            }
+            else if (!revealed)
+            {
+                <div class="data-masked">••••••••</div>
+            }
+            else if (cert is null)
+            {
+                @if (entry.Text!.Contains('\n'))
+                {
+                    <pre class="data-text">@entry.Text</pre>
+                }
+                else
+                {
+                    <DetailValue Value="@entry.Text" />
+                }
+            }
+        </div>
+    }
+</section>
+
+<style>
+    .data-view h4 { margin: 0 0 6px; }
+    .data-count { font-size: 12px; font-weight: normal; padding: 0 6px; border-radius: 8px; background: var(--neutral-fill-secondary-rest); }
+    .data-entry { padding: 6px 0; border-top: 1px solid var(--neutral-stroke-divider-rest); }
+    .data-key { display: flex; align-items: baseline; gap: 8px; }
+    .data-buttons { margin-left: auto; display: inline-flex; gap: 4px; }
+    .data-btn { font: inherit; font-size: 12px; background: none; border: 1px solid var(--neutral-stroke-rest); border-radius: 4px; padding: 1px 8px; color: var(--neutral-foreground-rest); cursor: pointer; }
+    .data-btn:hover { border-color: var(--accent-fill-rest); }
+    .data-note { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .data-masked { font-family: Consolas, Menlo, monospace; letter-spacing: 2px; color: var(--neutral-foreground-hint); margin-top: 2px; }
+    .data-text {
+        margin: 4px 0 0; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px;
+        font-family: Consolas, "Cascadia Mono", Menlo, monospace; background: var(--neutral-layer-2); padding: 6px 8px; border-radius: 4px;
+    }
+    .data-callout { font-size: 13px; margin-bottom: 6px; }
+    .data-cert { display: grid; grid-template-columns: minmax(90px, max-content) 1fr; gap: 2px 12px; margin: 4px 0 0; font-size: 13px; }
+    .data-cert dt { color: var(--neutral-foreground-hint); }
+    .data-cert dd { margin: 0; overflow-wrap: anywhere; }
+    .data-cert .bad { color: var(--kp-bad); font-weight: 600; }
+    .data-cert .warn { color: var(--kp-warn); font-weight: 600; }
+    .data-cert .ok { color: var(--kp-ok); }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+
+    private IReadOnlyList<DataEntry> _entries = [];
+    private IReadOnlyList<string> _registries = [];
+    private bool _isSecret;
+    private readonly HashSet<string> _revealed = [];
+    private string? _key;
+    private string? _version;
+
+    protected override void OnParametersSet()
+    {
+        var key = $"{Item.Kind}|{Item.Key}";
+        if (key != _key)
+        {
+            _key = key;
+            _revealed.Clear(); // another object: everything masked again
+        }
+
+        if (Item.ResourceVersion == _version)
+        {
+            return;
+        }
+
+        _version = Item.ResourceVersion;
+        _isSecret = Item.Kind == "Secret";
+        _entries = _isSecret ? DataEntries.OfSecret(Item) : DataEntries.OfConfigMap(Item);
+        _registries = _entries.Where(e => e.Key is ".dockerconfigjson" or ".dockercfg").SelectMany(e => DataEntries.Registries(e.Text)).ToList();
+    }
+
+    private void Toggle(string key)
+    {
+        if (!_revealed.Remove(key))
+        {
+            _revealed.Add(key);
+        }
+    }
+
+    private async Task CopyAsync(DataEntry entry)
+    {
+        await ClipboardService.ToClipboardAsync(entry.Text ?? "");
+        StatusBar.Post($"Copied the value of {entry.Key}");
+    }
+
+    private static string Size(int bytes) => bytes < 1024 ? $"{bytes} B" : $"{bytes / 1024.0:0.#} KiB";
+
+    private static string Until(DateTimeOffset time, DateTimeOffset now)
+    {
+        var span = time - now;
+        var days = Math.Abs((int)span.TotalDays);
+        return span < TimeSpan.Zero ? $"{days} day{(days == 1 ? "" : "s")} ago" : $"in {days} day{(days == 1 ? "" : "s")}";
+    }
+}

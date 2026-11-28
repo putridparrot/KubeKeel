@@ -1,6 +1,9 @@
 @implements IDisposable
 @inject ISettingsService Settings
 @inject IKubernetesClientService KubernetesClientService
+@inject IClusterManager ClusterManager
+@inject ITerminalLauncher Terminals
+@inject StatusBarState StatusBar
 
 <header class="kp-header">
     <a class="kp-brand" href="/" title="Clusters">
@@ -51,6 +54,12 @@
         <kbd>Ctrl K</kbd>
     </a>
 
+    @if (!string.IsNullOrEmpty(_context))
+    {
+        <FluentButton Appearance="Appearance.Stealth" OnClick="OpenTerminal" Title="@TerminalTitle" aria-label="Open a terminal">
+            <FluentIcon Value="@(new Icons.Regular.Size20.WindowConsole())" />
+        </FluentButton>
+    }
     <FluentButton Appearance="Appearance.Stealth" OnClick="CycleTheme" Title="@ThemeTitle" aria-label="@ThemeTitle">
         <FluentIcon Value="@ThemeIcon" />
     </FluentButton>
@@ -94,6 +103,33 @@
         Read();
         StateHasChanged();
     });
+
+    private string TerminalTitle =>
+        $"Open a terminal on {_context}{(string.IsNullOrEmpty(KubernetesClientService.GetCurrentNamespace()) ? "" : $" / {KubernetesClientService.GetCurrentNamespace()}")}: kubectl and helm there use this context and namespace (your kubeconfig isn't changed)";
+
+    // the OS's terminal with KUBECONFIG pointing at this context and namespace (see TerminalKubeconfig)
+    private void OpenTerminal()
+    {
+        if (string.IsNullOrEmpty(_context) || ClusterManager.Contexts.FirstOrDefault(c => c.Name == _context) is not { } context)
+        {
+            return;
+        }
+
+        var ns = KubernetesClientService.GetCurrentNamespace();
+        try
+        {
+            var selector = TerminalKubeconfig.Write(AppIdentity.DataFile("terminal"), context, string.IsNullOrEmpty(ns) ? null : ns);
+            var where = $"{context.Name}{(string.IsNullOrEmpty(ns) ? "" : $" / {ns}")}";
+            Terminals.Open(TerminalKubeconfig.KubeconfigVariable(selector, ClusterManager.KubeConfigPaths),
+                $"{AppIdentity.DisplayName}: {where}", $"{AppIdentity.DisplayName}: kubectl and helm here use {where}",
+                Settings.Current.Terminal, Settings.Current.TerminalCommand);
+            StatusBar.Post($"Opened a terminal on {where}");
+        }
+        catch (Exception e)
+        {
+            StatusBar.Post(e.Message, success: false);
+        }
+    }
 
     private void CycleTheme() => Settings.Update(s => s with
     {

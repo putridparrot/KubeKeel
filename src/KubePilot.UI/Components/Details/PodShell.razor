@@ -1,6 +1,7 @@
 @implements IAsyncDisposable
 @inject IClusterManager ClusterManager
 @inject IJSRuntime JS
+@inject KubePilot.Actions.PermissionChecker Permissions
 
 <div class="shell">
     <div class="shell-toolbar">
@@ -157,6 +158,15 @@
         }
 
         await JS.InvokeVoidAsync("kubePilot.terminal.reset", _element);
+
+        // say plainly when RBAC doesn't allow a shell, rather than failing with a raw "forbidden"
+        var exec = new KubePilot.Actions.Permission("create", "", "pods", "exec", Item.Namespace ?? "default", Item.Name);
+        if (await Permissions.CanAsync(ContextName, ClusterManager.GetConnection(ContextName).Api, exec) == false)
+        {
+            Write($"{Red}You're not allowed to open a shell here ({exec.Label} in {exec.Namespace}).{Reset}\r\n{Dim}Check with: {exec.Kubectl}{Reset}\r\n");
+            return;
+        }
+
         Write($"{Dim}Connecting to {Item.Name}/{_container}…{Reset}\r\n");
 
         ExecSession session;

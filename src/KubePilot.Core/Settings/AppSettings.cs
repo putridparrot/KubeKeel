@@ -36,6 +36,15 @@ public sealed record AppSettings
     /// <summary>Labels beside the header's page buttons (Overview, Events...); off: icons only, named on hover.</summary>
     public bool ShowHeaderLabels { get; init; } = true;
 
+    /// <summary>Ask GitHub now and then whether there's a newer release (the only call the app makes besides your clusters).</summary>
+    public bool CheckForUpdates { get; init; } = true;
+
+    /// <summary>Which terminal the header's terminal button opens: "auto", "windows-terminal", "powershell", "cmd", "iterm", "custom".</summary>
+    public string Terminal { get; init; } = "auto";
+
+    /// <summary>With Terminal = "custom": the command line to run (KUBECONFIG is set for it; {kubeconfig} is replaced too).</summary>
+    public string? TerminalCommand { get; init; }
+
     /// <summary>The namespace last used with each kubeconfig context ("" = all namespaces), restored when it's used again.</summary>
     public IReadOnlyDictionary<string, string> Namespaces { get; init; } = new Dictionary<string, string>();
 
@@ -46,10 +55,13 @@ public sealed record AppSettings
         DrawerOnTypeChange == other.DrawerOnTypeChange &&
         RevealInNavigation == other.RevealInNavigation &&
         ShowHeaderLabels == other.ShowHeaderLabels &&
+        CheckForUpdates == other.CheckForUpdates &&
+        Terminal == other.Terminal &&
+        TerminalCommand == other.TerminalCommand &&
         Namespaces.Count == other.Namespaces.Count &&
         Namespaces.All(p => other.Namespaces.TryGetValue(p.Key, out var value) && value == p.Value);
 
-    public override int GetHashCode() => HashCode.Combine(Theme, DrawerOnTypeChange, RevealInNavigation, ShowHeaderLabels, Namespaces.Count);
+    public override int GetHashCode() => HashCode.Combine(Theme, DrawerOnTypeChange, RevealInNavigation, ShowHeaderLabels, CheckForUpdates, Terminal, Namespaces.Count);
 }
 
 public interface ISettingsService

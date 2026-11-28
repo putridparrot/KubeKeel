@@ -1,16 +1,15 @@
-/* KubePilot website: dark, techie, no frameworks. The blue is Kubernetes blue (#326CE5), as in the logo. */
+/* The website: near-black and neutral, one accent colour. The accent is set by data-accent on <html> (site.js:
+   SITE.accent, or ?accent=teal to preview); everything coloured uses --accent, --accent-hi or --accent-2. */
 
 :root {
-    --bg: #0b1020;
-    --bg-2: #10172b;
-    --panel: #131c33;
-    --panel-2: #18223d;
-    --line: #243054;
-    --text: #e6ebf5;
-    --muted: #93a0bd;
-    --blue: #326ce5;
-    --blue-2: #5b8cff;
-    --cyan: #3ad0e0;
+    --bg: #08090b;
+    --bg-2: #0d0f12;
+    --panel: #121418;
+    --panel-2: #181b20;
+    --line: #24282f;
+    --term: #050607;
+    --text: #e8e9ec;
+    --muted: #9a9fa9;
     --bad: #ff5d6c;
     --warn: #ffb547;
     --ok: #4cd68a;
@@ -56,9 +55,9 @@ kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4p
     position: sticky; top: 0; z-index: 10;
     display: flex; align-items: center; justify-content: space-between; gap: 16px;
     padding: 14px clamp(16px, 5vw, 64px);
-    background: rgba(11, 16, 32, 0.75);
+    background: color-mix(in srgb, var(--bg) 78%, transparent);
     backdrop-filter: blur(10px);
-    border-bottom: 1px solid rgba(36, 48, 84, 0.7);
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
 }
 
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text); font-weight: 700; font-size: 18px; letter-spacing: 0.2px; }
@@ -104,7 +103,7 @@ h1 .accent {
 .btn:hover { text-decoration: none; transform: translateY(-1px); }
 .btn.primary { background: var(--accent); color: var(--on-accent); box-shadow: 0 8px 28px color-mix(in srgb, var(--accent) 45%, transparent); }
 .btn.primary:hover { background: color-mix(in srgb, var(--accent) 85%, white); box-shadow: 0 10px 34px color-mix(in srgb, var(--accent) 60%, transparent); }
-.btn.ghost { color: var(--text); border: 1px solid var(--line); background: rgba(19, 28, 51, 0.6); }
+.btn.ghost { color: var(--text); border: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 60%, transparent); }
 .btn.ghost:hover { border-color: var(--accent-hi); }
 
 .fine { font-size: 13px; color: var(--muted); margin: 18px 0 0; }
@@ -277,3 +276,13 @@ h2 { font-size: clamp(26px, 3.4vw, 38px); line-height: 1.15; margin: 0 0 28px; l
     .term-body { font-size: 12px; }
     .site-footer { justify-content: flex-start; }
 }
+
+/* ---------- accents ---------- */
+/* --accent: buttons, the logo's needle; --accent-hi: links, numbers; --accent-2: code, the headline's gradient end */
+:root, [data-accent="amber"] { --accent: #f5a524; --accent-hi: #ffc35c; --accent-2: #ffd98f; --on-accent: #17120a; }
+[data-accent="teal"] { --accent: #14b8a6; --accent-hi: #2dd4bf; --accent-2: #99f6e4; --on-accent: #04201c; }
+[data-accent="violet"] { --accent: #8b5cf6; --accent-hi: #a78bfa; --accent-2: #d8b4fe; --on-accent: #fff; }
+[data-accent="blue"] { --accent: #326ce5; --accent-hi: #5b8cff; --accent-2: #3ad0e0; --on-accent: #fff; }
+
+.logo { color: var(--text); flex: none; }
+.lower { text-transform: lowercase; }

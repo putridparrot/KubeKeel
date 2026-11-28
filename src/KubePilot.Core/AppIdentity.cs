@@ -29,6 +29,25 @@ public static class AppIdentity
     /// </summary>
     public const string FieldManager = "kubepilot";
 
+    /// <summary>The GitHub repository (owner/name): releases, the update check, links.</summary>
+    public const string Repository = "putridparrot/KubePilot";
+
+    public const string RepositoryUrl = $"https://github.com/{Repository}";
+
+    /// <summary>The running app's version ("0.2.0"; a CI build's "0.1.0-ci.57" keeps its suffix), without the commit hash.</summary>
+    public static string Version
+    {
+        get
+        {
+            var assembly = System.Reflection.Assembly.GetEntryAssembly() ?? typeof(AppIdentity).Assembly;
+            var version = System.Reflection.CustomAttributeExtensions
+                              .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(assembly)?.InformationalVersion
+                          ?? assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+            var plus = version.IndexOf('+');
+            return plus < 0 ? version : version[..plus];
+        }
+    }
+
     /// <summary>The folder (in the user's home) for settings and window state.</summary>
     public const string DataFolderName = ".kubepilot";
 

@@ -1,10 +1,12 @@
-@using System.Reflection
 @implements IDisposable
 @inject ClusterHealthMonitor Health
 @inject StatusBarState State
 @inject PortForwardManager PortForwards
 @inject IKubernetesClientService KubernetesClientService
 @inject IApiDiscovery Discovery
+@inject UpdateService Updates
+@inject ISettingsService Settings
+@inject IExternalBrowser Browser
 
 <footer class="kp-status" role="status">
     @if (Health.Current is { Context: not null } health)
@@ -68,11 +70,31 @@
         </span>
     }
 
+    @if (Updates.Available is { } update && Settings.Current.CheckForUpdates)
+    {
+        <button class="kp-status-item kp-status-link kp-update" @onclick="@(() => OpenRelease(update.Url))"
+                title="@($"{AppIdentity.DisplayName} {update.Version} is out{(update.PublishedAt is { } at ? $" ({at.ToLocalTime():d MMM yyyy})" : "")}. Open the release page to download it.")">
+            ⬆ @update.Version available
+        </button>
+    }
+
     <span class="kp-status-item kp-status-dim">@AppIdentity.DisplayName @Version</span>
 </footer>
 
 @code {
-    private static readonly string Version = ReadVersion();
+    private static readonly string Version = AppIdentity.Version;
+
+    private void OpenRelease(string url)
+    {
+        try
+        {
+            Browser.Open(url);
+        }
+        catch (Exception)
+        {
+            State.Post("Couldn't open a browser", success: false);
+        }
+    }
 
     private int _forwards;
     private bool? _metrics;
@@ -85,6 +107,9 @@
         PortForwards.Changed += OnForwardsChanged;
         KubernetesClientService.ContextChanged += OnContextChanged;
         Discovery.Refreshed += OnDiscoveryRefreshed;
+        Updates.Changed += OnChanged;
+        Settings.Changed += OnChanged;
+        Updates.Start();
         _forwards = PortForwards.Forwards.Count;
         UseContext();
     }
@@ -157,17 +182,10 @@
             _ => "checking the API server…"
         }) + (h.CheckedAt is { } at ? $". Checked at {at.ToLocalTime():T}; rechecked every {(h.State == ClusterHealthState.Connected ? ClusterHealthMonitor.HealthyInterval : ClusterHealthMonitor.RetryInterval).TotalSeconds:0}s." : ".");
 
-    private static string ReadVersion()
-    {
-        var assembly = Assembly.GetEntryAssembly() ?? typeof(StatusBar).Assembly;
-        var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-                      ?? assembly.GetName().Version?.ToString(3) ?? "";
-        var plus = version.IndexOf('+'); // drop the commit hash the SDK appends
-        return plus < 0 ? version : version[..plus];
-    }
-
     public void Dispose()
     {
+        Updates.Changed -= OnChanged;
+        Settings.Changed -= OnChanged;
         Health.Changed -= OnChanged;
         State.Changed -= OnChanged;
         PortForwards.Changed -= OnForwardsChanged;
