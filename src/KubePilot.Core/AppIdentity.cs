@@ -37,7 +37,7 @@ public static class AppIdentity
     /// The GitHub repository (owner/name): releases, the update check, links. Still the app's first name: change it
     /// when the repository is renamed (GitHub redirects the old name meanwhile, API included).
     /// </summary>
-    public const string Repository = "putridparrot/KubePilot";
+    public const string Repository = "putridparrot/KubeKeel";
 
     public const string RepositoryUrl = $"https://github.com/{Repository}";
 

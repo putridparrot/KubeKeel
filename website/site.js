@@ -4,7 +4,7 @@
 // [data-repo] and the title/meta tags from here.
 const SITE = {
     name: "KubeKeel",
-    repo: "https://github.com/putridparrot/KubePilot",
+    repo: "https://github.com/putridparrot/KubeKeel",
 
     // the accent colour: "amber" (default), "teal", "violet" or "blue". Preview others with ?accent=teal in the URL.
     accent: "amber"
