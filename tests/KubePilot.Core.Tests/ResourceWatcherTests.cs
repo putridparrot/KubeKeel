@@ -160,6 +160,87 @@ public class ResourceWatcherTests
     }
 
     [Fact]
+    public async Task Forbidden_ReportsDeniedAndDoesNotRetry_UntilResync()
+    {
+        var allowed = false;
+        var gets = 0;
+        var api = new FakeKubeApi
+        {
+            OnGet = _ =>
+            {
+                Interlocked.Increment(ref gets);
+                return allowed ? List("100", null, Pod("a")) : throw new KubeApiException(HttpStatusCode.Forbidden, "nodes is forbidden");
+            }
+        };
+        await using var watcher = Create(api, Nodes); // backoff zero: a retry loop would show up as many gets
+
+        watcher.Start();
+        await Eventually.TrueAsync(() => watcher.Status == WatcherStatus.Denied);
+        await Task.Delay(200);
+
+        Assert.Equal(1, gets);
+        Assert.Equal("nodes is forbidden", watcher.LastError);
+
+        // a refresh tries again (permissions may have been granted meanwhile)
+        allowed = true;
+        watcher.Resync();
+        await api.NextWatchAsync();
+
+        Assert.Equal(WatcherStatus.Synced, watcher.Status);
+        Assert.Equal(2, gets);
+    }
+
+    [Fact]
+    public async Task MetricsServiceUnavailable_ReportsUnavailableAndWaitsBeforeCheckingAgain()
+    {
+        var podMetrics = new ResourceType
+        {
+            Group = "metrics.k8s.io", Version = "v1beta1", Kind = "PodMetrics", Plural = "pods", Namespaced = true, Verbs = ["list"]
+        };
+        var available = false;
+        var gets = 0;
+        var api = new FakeKubeApi
+        {
+            OnGet = _ =>
+            {
+                Interlocked.Increment(ref gets);
+                return available ? List("100", null) : throw new KubeApiException(HttpStatusCode.ServiceUnavailable, "the server is currently unable to handle the request");
+            }
+        };
+        // backoff zero: the normal retry would hammer it; the long unavailable wait must win
+        await using var watcher = new ResourceWatcher(() => api, podMetrics, backoff: _ => TimeSpan.Zero, unavailableRetry: TimeSpan.FromHours(1));
+
+        watcher.Start();
+        await Eventually.TrueAsync(() => watcher.Status == WatcherStatus.Unavailable);
+        await Task.Delay(200);
+        Assert.Equal(1, gets);
+
+        available = true;
+        watcher.Resync(); // checks now
+        await Eventually.TrueAsync(() => watcher.Status == WatcherStatus.Synced);
+        Assert.Equal(2, gets);
+    }
+
+    [Fact]
+    public async Task ServiceUnavailable_ForACoreType_IsRetriedNormally()
+    {
+        var gets = 0;
+        var api = new FakeKubeApi
+        {
+            OnGet = _ => Interlocked.Increment(ref gets) < 3
+                ? throw new KubeApiException(HttpStatusCode.ServiceUnavailable, "busy")
+                : List("100", null, Pod("a"))
+        };
+        await using var watcher = Create(api);
+
+        watcher.Start();
+        await api.NextWatchAsync();
+
+        Assert.Equal(WatcherStatus.Synced, watcher.Status);
+        Assert.Equal(3, gets);
+    }
+
+    [Fact]
     public async Task DroppedWatch_ReListsAfterBackoff_KeepingLastKnownItemsMeanwhile()
     {
         var api = new FakeKubeApi { OnGet = _ => List("100", null, Pod("a")) };

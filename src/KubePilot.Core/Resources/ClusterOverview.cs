@@ -209,16 +209,17 @@ public static class ClusterOverview
             .ToList();
 
     /// <summary>
-    /// Requests and limits of pods that hold resources on a node (scheduled, not finished) against the nodes'
-    /// allocatable; usage from node metrics when there are any.
+    /// Requests and limits of <paramref name="pods"/> that hold resources on a node (scheduled, not finished) against
+    /// the nodes' allocatable; usage summed from <paramref name="metrics"/> when there are any. Pass every pod and
+    /// node metrics for the whole cluster, or one namespace's pods and pod metrics for that namespace's share.
     /// </summary>
-    public static CapacitySummary Capacity(IEnumerable<KubeObject> nodes, IEnumerable<KubeObject> allPods, IEnumerable<KubeObject>? nodeMetrics)
+    public static CapacitySummary Capacity(IEnumerable<KubeObject> nodes, IEnumerable<KubeObject> pods, IEnumerable<KubeObject>? metrics)
     {
         var allocatable = nodes.Aggregate(new Usage(), (sum, n) => sum + ResourceMetrics.Allocatable(n));
 
         var requests = new Usage(0, 0);
         var limits = new Usage(0, 0);
-        foreach (var pod in allPods)
+        foreach (var pod in pods)
         {
             if (pod.GetString("spec", "nodeName") is null || pod.GetString("status", "phase") is "Succeeded" or "Failed")
             {
@@ -233,8 +234,8 @@ public static class ClusterOverview
             }
         }
 
-        var metrics = nodeMetrics?.ToList();
-        Usage? used = metrics is { Count: > 0 } ? metrics.Aggregate(new Usage(), (sum, m) => sum + ResourceMetrics.UsageOf(m)) : null;
+        var usage = metrics?.ToList();
+        Usage? used = usage is { Count: > 0 } ? usage.Aggregate(new Usage(), (sum, m) => sum + ResourceMetrics.UsageOf(m)) : null;
         return new CapacitySummary(allocatable, requests, limits, used);
     }
 

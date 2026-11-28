@@ -5,7 +5,7 @@
 
 <ListComponent Title="API Resources" IsLoading="@_loading" KubectlHint="kubectl api-resources" Selected="@null" OnRefresh="() => LoadAsync(refresh: true)">
     <Actions>
-        <FluentSearch @bind-Value="_filter" @oninput="OnFilterInput" Placeholder="Filter..." />
+        <FilterBox OnChanged="OnFilterChanged" Placeholder="Filter..." />
     </Actions>
 
     <ChildContent>
@@ -22,7 +22,7 @@
         }
 
         <div class="api-grid">
-            <FluentDataGrid TGridItem="ResourceType" Items="@FilteredItems" GenerateHeader="GenerateHeaderOption.Sticky"
+            <FluentDataGrid TGridItem="ResourceType" Items="@_items" GenerateHeader="GenerateHeaderOption.Sticky"
                             ResizableColumns="true" OnRowClick="Open" RowClass="@(t => t.CanList ? "clickable-row" : null)">
                 <EmptyContent><div>@Consts.NoDataToShow</div></EmptyContent>
                 <ChildContent>
@@ -55,8 +55,11 @@
     private string? _error;
     private string _filter = string.Empty;
 
-    private IQueryable<ResourceType> FilteredItems =>
-        (_result?.Types ?? []).Where(t => ResourceCatalog.MatchesSearch(t, _filter)).AsQueryable();
+    // a field, rebuilt only when the types or the (debounced) filter change: a new IQueryable makes the grid re-sort
+    private IQueryable<ResourceType> _items = Enumerable.Empty<ResourceType>().AsQueryable();
+
+    private void UpdateItems() =>
+        _items = (_result?.Types ?? []).Where(t => ResourceCatalog.MatchesSearch(t, _filter)).ToList().AsQueryable();
 
     protected override Task OnInitializedAsync() => LoadAsync(refresh: false);
 
@@ -82,10 +85,15 @@
         finally
         {
             _loading = false;
+            UpdateItems();
         }
     }
 
-    private void OnFilterInput(ChangeEventArgs args) => _filter = args.Value as string ?? string.Empty;
+    private void OnFilterChanged(string text)
+    {
+        _filter = text;
+        UpdateItems();
+    }
 
     // clicking a listable type opens its live view
     private void Open(FluentDataGridRow<ResourceType> row)

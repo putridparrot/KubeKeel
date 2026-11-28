@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using KubePilot.Api;
 
@@ -14,7 +15,19 @@ public enum WatcherStatus
     /// <summary>Lost the connection or hit an error; retrying with backoff. The last known items are kept.</summary>
     Reconnecting,
 
-    Stopped
+    Stopped,
+
+    /// <summary>
+    /// The API refused (403 Forbidden or 401 Unauthorized): not retried, since it would only be refused again.
+    /// <see cref="ResourceWatcher.Resync"/> (a user's refresh) tries once more.
+    /// </summary>
+    Denied,
+
+    /// <summary>
+    /// The optional API behind the type isn't answering (metrics-server not running or not ready: 503/404). Checked
+    /// again only every few minutes, since that rarely changes quickly; <see cref="ResourceWatcher.Resync"/> checks now.
+    /// </summary>
+    Unavailable
 }
 
 /// <summary>
@@ -42,8 +55,10 @@ public sealed class ResourceWatcher : IAsyncDisposable
     /// <param name="backoff">Delay before retry N (1-based) after consecutive failures; defaults to 1s doubling to 30s.</param>
     /// <param name="watchTimeoutSeconds">How long the server holds each watch open before we re-watch.</param>
     /// <param name="pollInterval">For types that can be listed but not watched (e.g. metrics), how often to re-list.</param>
+    /// <param name="unavailableRetry">How long to wait before checking an unavailable metrics API again (default 5 minutes).</param>
     public ResourceWatcher(Func<IKubeApi> api, ResourceType type, string? ns = null,
-        Func<int, TimeSpan>? backoff = null, int watchTimeoutSeconds = 290, TimeSpan? pollInterval = null)
+        Func<int, TimeSpan>? backoff = null, int watchTimeoutSeconds = 290, TimeSpan? pollInterval = null,
+        TimeSpan? unavailableRetry = null)
     {
         _api = api;
         Type = type;
@@ -51,9 +66,17 @@ public sealed class ResourceWatcher : IAsyncDisposable
         _backoff = backoff ?? DefaultBackoff;
         _watchTimeoutSeconds = watchTimeoutSeconds;
         _pollInterval = pollInterval ?? TimeSpan.FromSeconds(10);
+        _unavailableRetry = unavailableRetry ?? TimeSpan.FromMinutes(5);
     }
 
     private readonly TimeSpan _pollInterval;
+    private readonly TimeSpan _unavailableRetry;
+
+    // Metrics come from an add-on (metrics-server) behind the API server: when it isn't running or isn't ready, its
+    // types answer 503 (or 404), and that's not a dropped connection to hurry back from. Only metrics: a 503 from a
+    // core type is more likely a momentary overload, which the normal backoff handles.
+    private bool IsUnavailable(KubeApiException e) =>
+        Type.Group == Metrics.ResourceMetrics.Group && e.StatusCode is HttpStatusCode.ServiceUnavailable or HttpStatusCode.NotFound;
 
     /// <summary>True when the type can't be watched, so the collection is re-listed periodically instead.</summary>
     public bool IsPolling => !Type.CanWatch;
@@ -63,7 +86,7 @@ public sealed class ResourceWatcher : IAsyncDisposable
 
     public WatcherStatus Status { get; private set; } = WatcherStatus.Starting;
 
-    /// <summary>The most recent error, while <see cref="Status"/> is <see cref="WatcherStatus.Reconnecting"/>.</summary>
+    /// <summary>The most recent error, while <see cref="Status"/> is <see cref="WatcherStatus.Reconnecting"/>, <see cref="WatcherStatus.Denied"/> or <see cref="WatcherStatus.Unavailable"/>.</summary>
     public string? LastError { get; private set; }
 
     /// <summary>The resourceVersion the next watch will start from.</summary>
@@ -171,6 +194,42 @@ public sealed class ResourceWatcher : IAsyncDisposable
             catch (KubeApiException e) when (e.IsGone)
             {
                 needList = true;
+            }
+            catch (KubeApiException e) when (e.IsDenied)
+            {
+                // no permission: asking again won't change that, so wait for an explicit Resync (or stop) instead of
+                // retrying in a loop
+                needList = true;
+                SetStatus(WatcherStatus.Denied, e.Message);
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, iteration.Token);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (OperationCanceledException)
+                {
+                    // Resync(): try again
+                }
+            }
+            catch (KubeApiException e) when (IsUnavailable(e))
+            {
+                needList = true;
+                SetStatus(WatcherStatus.Unavailable, e.Message);
+                try
+                {
+                    await Task.Delay(_unavailableRetry, iteration.Token);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (OperationCanceledException)
+                {
+                    // Resync(): check now
+                }
             }
             catch (Exception e)
             {

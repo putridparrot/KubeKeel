@@ -4,6 +4,9 @@
 @inject ThemeState Theme
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
+@inject StartupPreloader Preloader
+@inject IKubernetesClientService KubernetesClientService
+@inject IClusterManager ClusterManager
 
 <FluentDesignTheme Mode="@ThemeMode" OnLuminanceChanged="OnLuminanceChangedAsync" />
 
@@ -14,7 +17,9 @@
     <FluentLayout>
         <FluentStack Class="main" Orientation="Orientation.Horizontal" Width="100%">
             <NavMenu/>
-            <FluentBodyContent Style="height: calc(100vh - var(--kp-header) - var(--kp-status))">
+            @* min-width: 0 lets the page area shrink to the space beside the nav: otherwise wide content (grids with
+               minimum column widths) stretches it past the window, and FluentUI's overflow-x: hidden cuts it off *@
+            <FluentBodyContent Style="height: calc(100vh - var(--kp-header) - var(--kp-status)); min-width: 0">
                 <ErrorBoundary @ref="errorBoundary">
                     <ChildContent>
                         <div class="content">
@@ -62,6 +67,15 @@
     protected override void OnInitialized()
     {
         Settings.Changed += OnSettingsChanged;
+
+        // the app opens on the active cluster's overview (behind the splash); Clusters only when there's no usable
+        // cluster to show. The layout lives as long as the app, so this is once: the Clusters link still works.
+        var context = KubernetesClientService.GetCurrentContext();
+        if (new Uri(Navigation.Uri).AbsolutePath.TrimEnd('/') == string.Empty
+            && !string.IsNullOrEmpty(context) && ClusterManager.Contexts.Any(c => c.Name == context))
+        {
+            Navigation.NavigateTo("/overview", replace: true);
+        }
     }
 
     // Body changes on every navigation; clear any error so one failing page doesn't break all the others
@@ -80,6 +94,23 @@
         {
             _self = DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("kubePilot.shortcuts.attach", _self);
+            _ = HideSplashAsync();
+        }
+    }
+
+    // The splash covers the app until the active cluster's nav and namespaces are loaded (or StartupPreloader gives
+    // up waiting), so it fades out onto a filled-in screen rather than onto spinners.
+    private async Task HideSplashAsync()
+    {
+        await Preloader.WaitAsync();
+        await Task.Delay(100); // let the nav and page render what the preload just completed
+        try
+        {
+            await JS.InvokeVoidAsync("kubePilot.splash.hide");
+        }
+        catch (JSDisconnectedException)
+        {
+            // closing
         }
     }
 

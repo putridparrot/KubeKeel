@@ -7,7 +7,7 @@
 <div class="logs-page">
     <div class="logs-head">
         <h3>Logs</h3>
-        <FluentSearch Value="@_typed" @oninput="OnInput" Placeholder="Pod name contains… (e.g. myapi)" AutoComplete="off" Style="width: 280px" />
+        <FilterBox OnChanged="OnTypedChanged" Delay="TypingPause" Placeholder="Pod name contains… (e.g. myapi)" Style="width: 280px" />
         <FluentSwitch Value="@_regex" ValueChanged="@(v => { _regex = v; Apply(); })" Label="Regex" />
         <span class="logs-scope">
             @(_namespace is null ? "in all namespaces" : $"in namespace {_namespace}") · pods that start later join in automatically
@@ -41,6 +41,8 @@
 <style>
     .logs-page { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - var(--kp-header) - var(--kp-status)); min-height: 0; }
     .logs-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    /* the title sits in a row with the controls, so the row takes the top margin the other pages' titles have */
+    .logs-head { padding-top: 1.17em; }
     .logs-head h3 { margin: 0 8px 0 0; }
     .logs-scope, .logs-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
     .logs-error { font-size: 12px; color: var(--kp-bad); }
@@ -55,7 +57,6 @@
     private Func<KubeObject, bool>? _match;
     private string? _context;
     private string? _namespace;
-    private CancellationTokenSource? _debounce;
 
     protected override void OnInitialized()
     {
@@ -76,17 +77,13 @@
         StateHasChanged(); // the viewer restarts for the new namespace (it's part of what it follows)
     });
 
-    // wait for a pause in typing, so the streams don't restart on every keystroke
-    private void OnInput(ChangeEventArgs args)
+    // FilterBox waits for a pause in typing (longer here: each change restarts the log streams)
+    private static readonly TimeSpan TypingPause = TimeSpan.FromMilliseconds(500);
+
+    private void OnTypedChanged(string text)
     {
-        _typed = args.Value as string ?? string.Empty;
-        _debounce?.Cancel();
-        var debounce = _debounce = new CancellationTokenSource();
-        _ = Task.Delay(500, debounce.Token).ContinueWith(_ => InvokeAsync(() =>
-        {
-            Apply();
-            StateHasChanged();
-        }), debounce.Token, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+        _typed = text;
+        Apply();
     }
 
     private void Apply()
@@ -143,6 +140,5 @@
         StatusBar.SetPage(this, null);
         KubernetesClientService.ContextChanged -= OnScopeChanged;
         KubernetesClientService.NamespaceChanged -= OnScopeChanged;
-        _debounce?.Cancel();
     }
 }

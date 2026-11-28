@@ -22,7 +22,8 @@
         <FluentSwitch @bind-Value="_timestamps" Label="Timestamps" />
         <FluentSwitch @bind-Value="_wrap" Label="Wrap" />
 
-        <FluentSearch @bind-Value="_search" @oninput="OnSearchInput" Placeholder="Search logs..." Style="min-width: 160px; flex: 1" />
+        @* no Value: the box keeps its own text, so a debounced re-render can't write an older value back mid-typing *@
+        <FilterBox OnChanged="OnSearchChanged" Placeholder="Search logs..." Style="min-width: 160px; flex: 1" />
         <FluentSwitch @bind-Value="_regex" @bind-Value:after="ApplyFilter" Label="Regex" />
         <FluentSwitch @bind-Value="_onlyMatching" @bind-Value:after="ApplyFilter" Label="Only matching" />
 
@@ -144,7 +145,7 @@
     private bool _previous;
     private bool _timestamps;
     private bool _wrap;
-    private string _search = string.Empty;
+    private string _search = string.Empty; // what filtering and highlighting use (FilterBox reports it once typing pauses)
     private bool _regex;
     private bool _onlyMatching;
     private Regex? _pattern;
@@ -411,9 +412,10 @@
         }
     }
 
-    private void OnSearchInput(ChangeEventArgs args)
+    // FilterBox reports once typing pauses: filtering and re-highlighting every buffered line per keystroke made typing lag
+    private void OnSearchChanged(string text)
     {
-        _search = args.Value as string ?? string.Empty;
+        _search = text;
         ApplyFilter();
     }
 

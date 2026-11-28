@@ -45,6 +45,9 @@ public static class ServiceCollectionExtensions
         // helm, for changing releases (rollback, uninstall); it sees the same kubeconfig files as the app
         services.AddSingleton(sp => new KubePilot.Helm.HelmCli(sp.GetRequiredService<IClusterManager>().KubeConfigPaths));
 
+        // loads the first screen's data while the splash shows; the host calls Start() as early as it can
+        services.AddSingleton<StartupPreloader>();
+
         // the status bar: the active cluster's health, what the page reports, recent action results
         services.AddSingleton<StatusBarState>();
         services.AddSingleton(sp =>

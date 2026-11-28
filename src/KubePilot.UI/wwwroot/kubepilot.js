@@ -1,5 +1,17 @@
 window.kubePilot = window.kubePilot || {};
 
+// The startup splash (an overlay in the host page): fade it out over the loaded app, then remove it.
+window.kubePilot.splash = {
+    hide: function () {
+        const splash = document.getElementById("kp-splash");
+        if (!splash || splash.classList.contains("kp-splash-out")) {
+            return;
+        }
+        splash.classList.add("kp-splash-out");
+        setTimeout(function () { splash.remove(); }, 300);
+    }
+};
+
 // A draggable divider that resizes a panel (to its right by default, or to its left with panelOnLeft); the width
 // is remembered per storage key.
 window.kubePilot.splitter = {

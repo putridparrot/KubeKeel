@@ -15,13 +15,16 @@
     }
     else
     {
+        @* @key on every option: without it, when the list loads Blazor rewrites the existing <option> elements in place,
+           so the selected one (the restored namespace) gets renamed to the first namespace in the list, and since
+           _namespace didn't change the select's value is never re-applied. Keyed, the selected element is kept. *@
         <select class="kp-select" value="@(_namespace ?? AllValue)" @onchange="OnSelected" aria-label="Namespace">
-            <option value="@AllValue">All namespaces</option>
+            <option @key="AllValue" value="@AllValue">All namespaces</option>
             @foreach (var ns in _names)
             {
-                <option value="@ns">@ns</option>
+                <option @key="ns" value="@ns">@ns</option>
             }
-            <option value="@TypeValue">Type a namespace…</option>
+            <option @key="TypeValue" value="@TypeValue">Type a namespace…</option>
         </select>
     }
 </div>
@@ -120,7 +123,7 @@
             return false;
         }
 
-        _listError = watcher.Status == WatcherStatus.Reconnecting && watcher.Snapshot().Count == 0 ? watcher.LastError : null;
+        _listError = watcher.Status is WatcherStatus.Reconnecting or WatcherStatus.Denied && watcher.Snapshot().Count == 0 ? watcher.LastError : null;
         if (watcher.Version == _version)
         {
             return _listError is not null;

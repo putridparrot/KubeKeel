@@ -8,8 +8,8 @@
 <h3>Search</h3>
 
 <div class="search-toolbar">
-    <FluentSearch @ref="_box" Value="@_query" @oninput="OnInput" Placeholder="Name, or kind and name: deploy web, svc api..."
-                  Style="flex: 1; max-width: 520px" AutoComplete="off" />
+    <FilterBox @ref="_box" OnChanged="OnQueryChanged" Placeholder="Name, or kind and name: deploy web, svc api..."
+               Style="flex: 1; max-width: 520px" />
     <FluentButton OnClick="ReloadAsync" Disabled="@_loading" Title="Load the names again">
         <FluentIcon Value="@(new Icons.Regular.Size16.ArrowClockwise())" />
     </FluentButton>
@@ -91,7 +91,7 @@ else if (_context is not null)
 @code {
     private const int MaxShown = 500;
 
-    private FluentSearch? _box;
+    private FilterBox? _box;
     private string _query = string.Empty;
     private string? _context;
     private string? _namespace;
@@ -115,7 +115,7 @@ else if (_context is not null)
     {
         if (firstRender)
         {
-            _box?.FocusAsync();
+            _box?.Focus();
         }
 
         ReportStatus();
@@ -188,9 +188,10 @@ else if (_context is not null)
         StateHasChanged();
     }
 
-    private void OnInput(ChangeEventArgs args)
+    // matching and ranking every loaded name is the slow part: FilterBox reports once typing pauses
+    private void OnQueryChanged(string query)
     {
-        _query = args.Value as string ?? string.Empty;
+        _query = query;
         Filter();
     }
 

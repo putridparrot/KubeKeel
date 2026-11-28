@@ -29,6 +29,9 @@ internal static class Program
 
         var app = builder.Build();
 
+        // load the active cluster's nav and namespaces while the window opens and Blazor boots behind the splash
+        app.Services.GetRequiredService<KubePilot.Services.StartupPreloader>().Start();
+
         var settings = WindowSettings.Load();
         var window = app.MainWindow
             .SetTitle(AppIdentity.DisplayName)

@@ -84,6 +84,9 @@ public sealed class KubeApiException(HttpStatusCode statusCode, string message, 
 
     public bool IsGone => StatusCode == HttpStatusCode.Gone;
 
+    /// <summary>Not allowed (403), or not authenticated (401): retrying won't help until something changes.</summary>
+    public bool IsDenied => StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized;
+
     /// <summary>Builds an exception from a Kubernetes Status object (as returned in error bodies and watch ERROR events).</summary>
     public static KubeApiException FromStatus(JsonElement status, HttpStatusCode? fallbackCode = null)
     {

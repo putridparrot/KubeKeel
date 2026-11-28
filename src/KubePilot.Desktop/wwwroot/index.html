@@ -19,21 +19,27 @@
 </head>
 
 <body>
-    <!-- the splash: Blazor replaces #app's content once it starts. The bar only appears if that takes a moment. -->
-    <div id="app">
-        <div class="kp-splash" role="status" aria-label="Loading KubePilot">
-            <img src="_content/KubePilot.UI/img/kubepilot.svg" alt="" width="112" height="112" />
-            <div class="kp-splash-name">KubePilot</div>
-            <div class="kp-splash-bar"><div></div></div>
-        </div>
+    <div id="app"></div>
+
+    <!-- the splash: an overlay, not #app's content, so the app renders (and loads the active cluster's nav and
+         namespaces) underneath it. MainLayout fades it out once that's ready (kubePilot.splash.hide); the timeout
+         below is a fallback in case Blazor never gets that far. The bar only appears if it takes a moment. -->
+    <div id="kp-splash" class="kp-splash" role="status" aria-label="Loading KubePilot">
+        <img src="_content/KubePilot.UI/img/kubepilot.svg" alt="" width="112" height="112" />
+        <div class="kp-splash-name">KubePilot</div>
+        <div class="kp-splash-bar"><div></div></div>
     </div>
+    <script>setTimeout(function () { window.kubePilot && window.kubePilot.splash && window.kubePilot.splash.hide(); }, 20000);</script>
 
     <style>
         /* before Blazor (and FluentUI's theme) load: plain colours following the OS light/dark setting */
         .kp-splash {
-            position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+            position: fixed; inset: 0; z-index: 10000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
             background: #fafafa; color: #242424; font-family: "Segoe UI", system-ui, sans-serif;
+            transition: opacity 250ms ease-out;
         }
+        .kp-splash.kp-splash-out { opacity: 0; pointer-events: none; }
+        #blazor-error-ui { z-index: 10001; } /* a startup failure shows above the splash */
         .kp-splash img { animation: kp-splash-in 400ms ease-out both; }
         .kp-splash-name { font-size: 22px; font-weight: 600; letter-spacing: 0.5px; animation: kp-splash-in 400ms 80ms ease-out both; }
         .kp-splash-bar {

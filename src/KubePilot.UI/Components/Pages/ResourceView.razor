@@ -33,7 +33,7 @@ else
                 <span class="ns-scope" title="Change the namespace in the header">@(_namespace is null ? "All namespaces" : $"Namespace: {_namespace}")</span>
             }
 
-            <FluentSearch @bind-Value="_filter" @oninput="OnFilterInput" Placeholder="Filter by name..." />
+            <FilterBox OnChanged="OnFilterChanged" Placeholder="Filter by name..." />
             @if (_showHealth)
             {
                 <FluentSwitch @bind-Value="_problemsOnly" @bind-Value:after="UpdateItems" Label="@($"Problems only{(ProblemCount > 0 ? $" ({ProblemCount})" : "")}")"
@@ -47,6 +47,13 @@ else
             {
                 <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-bottom: 8px">
                     Lost connection, showing the last known state: @watcher.LastError
+                </FluentMessageBar>
+            }
+            else if (watcher.Status == WatcherStatus.Denied)
+            {
+                @* not retried automatically; the refresh button tries again *@
+                <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-bottom: 8px">
+                    No permission to list @_type.Title.ToLowerInvariant()@(_type.Namespaced && _namespace is not null ? $" in {_namespace}" : ""). Refresh to try again. (@watcher.LastError)
                 </FluentMessageBar>
             }
 
@@ -421,6 +428,10 @@ else
                 "Live: changes in the cluster appear as they happen (a Kubernetes watch)."),
             WatcherStatus.Reconnecting => new PageStatus("Reconnecting…", PageStatusKind.Warning,
                 $"The connection dropped; retrying. The list shows the last known state. {watcher.LastError}"),
+            WatcherStatus.Denied => new PageStatus("No permission", PageStatusKind.Warning,
+                $"This account can't list {_type.KubectlName}; not retried until you refresh. {watcher.LastError}"),
+            WatcherStatus.Unavailable => new PageStatus("Not answering", PageStatusKind.Warning,
+                $"The API behind {_type.KubectlName} (metrics-server) isn't answering; checked again every few minutes, or refresh to check now. {watcher.LastError}"),
             _ => new PageStatus($"Loading {_type.Title.ToLowerInvariant()}…", PageStatusKind.Loading)
         });
     }
@@ -601,9 +612,10 @@ else
         StateHasChanged();
     });
 
-    private void OnFilterInput(ChangeEventArgs args)
+    // FilterBox reports once typing pauses, so the grid is filtered and re-rendered once, not per keystroke
+    private void OnFilterChanged(string text)
     {
-        _filter = args.Value as string ?? string.Empty;
+        _filter = text;
         UpdateItems();
     }
 

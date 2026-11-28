@@ -128,4 +128,21 @@ public class ClusterOverviewTests
         Assert.Equal(1m, capacity.Used!.Value.Cpu);
         Assert.Null(ClusterOverview.Capacity([node], pods, null).Used);
     }
+
+    [Fact]
+    public void Capacity_ForANamespace_UsesItsPodsAndPodMetrics()
+    {
+        var node = new KubeObject(Json("""{"metadata":{"name":"n1"},"status":{"allocatable":{"cpu":"4","memory":"8Gi"}}}"""), "Node", "v1");
+        var pods = new[] { Pod("a", "Running", resources: """{"requests":{"cpu":"500m","memory":"1Gi"}}""") };
+        var podMetrics = new[]
+        {
+            new KubeObject(Json("""{"metadata":{"name":"a","namespace":"ns"},"containers":[{"name":"c1","usage":{"cpu":"100m","memory":"64Mi"}},{"name":"c2","usage":{"cpu":"50m","memory":"64Mi"}}]}"""), "PodMetrics", "metrics.k8s.io/v1beta1")
+        };
+
+        var capacity = ClusterOverview.Capacity([node], pods, podMetrics);
+
+        Assert.Equal(4m, capacity.Allocatable.Cpu);  // still the whole cluster's nodes
+        Assert.Equal(0.5m, capacity.Requests.Cpu);   // only the namespace's pods
+        Assert.Equal((0.15m, 128m * 1024 * 1024), (capacity.Used!.Value.Cpu, capacity.Used.Value.Memory));
+    }
 }

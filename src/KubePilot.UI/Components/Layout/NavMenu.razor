@@ -13,8 +13,8 @@
         @if (!string.IsNullOrEmpty(_context))
         {
             <div class="nav-filter">
-                <FluentSearch @bind-Value="_search" @oninput="OnSearchInput" Placeholder="Filter resource types..."
-                              title="Narrows the list of resource types below (to find objects by name, use Search: Ctrl+K)" />
+                <FilterBox @ref="_searchBox" OnChanged="OnSearchChanged" Placeholder="Filter resource types..."
+                           title="Narrows the list of resource types below (to find objects by name, use Search: Ctrl+K)" />
             </div>
         }
 
@@ -211,6 +211,7 @@
             if (!string.IsNullOrWhiteSpace(_search) && !ResourceCatalog.MatchesSearch(type, _search))
             {
                 _search = string.Empty;
+                _searchBox?.Clear();
             }
 
             _expanded.Add(category.Name);
@@ -363,7 +364,10 @@
         }
     }
 
-    private void OnSearchInput(ChangeEventArgs args) => _search = args.Value as string ?? string.Empty;
+    // the menu filters as it renders; FilterBox reports once typing pauses, so it's rebuilt once, not per keystroke
+    private FilterBox? _searchBox;
+
+    private void OnSearchChanged(string text) => _search = text;
 
     private void OnExpandedChanged(string category, bool expanded)
     {

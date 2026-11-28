@@ -7,6 +7,8 @@
 @inject StatusBarState StatusBar
 @inject IJSRuntime JS
 
+@* a full-height column, like the resource lists, so the grid and details panel reach the status bar *@
+<div class="helm-page">
 <div class="helm-header">
     <h3>Helm Releases</h3>
     <FluentButton OnClick="LoadAsync" Disabled="@_loading" Title="Reload">
@@ -178,16 +180,19 @@ else
         }
     </div>
 }
+</div>
 
 <style>
     .helm-header { display: flex; align-items: center; gap: 8px; }
     .helm-header h3 { margin-right: 8px; }
     .helm-kind { font-size: 12px; color: var(--neutral-foreground-hint); }
     .helm-empty { color: var(--neutral-foreground-hint); margin-top: 8px; }
-    .helm-split { display: flex; gap: 2px; height: calc(100vh - var(--kp-header) - var(--kp-status) - 120px); min-height: 0; }
+    .helm-page { height: calc(100vh - var(--kp-header) - var(--kp-status)); display: flex; flex-direction: column; min-height: 0; }
+    .helm-split { display: flex; flex: 1; min-height: 0; }
     .helm-list { flex: 1; min-width: 0; overflow: auto; }
-    .helm-details { flex: none; width: 50%; min-width: 380px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
-    .helm-splitter { width: 6px; flex: none; cursor: col-resize; background: var(--neutral-stroke-divider-rest); border-radius: 3px; }
+    /* padded off the splitter, like the resource details drawer */
+    .helm-details { flex: none; width: 50%; min-width: 380px; display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 0 4px 0 12px; box-sizing: border-box; }
+    .helm-splitter { width: 6px; flex: none; cursor: col-resize; background: var(--neutral-stroke-divider-rest); border-radius: 3px; margin: 0 2px; }
     .helm-splitter:hover { background: var(--accent-fill-rest); }
     .helm-details-header { display: flex; align-items: center; }
     .helm-title { flex: 1; min-width: 0; }
