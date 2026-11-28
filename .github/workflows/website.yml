@@ -1,0 +1,41 @@
+name: Website
+
+# Publishes website/ (static HTML/CSS) to GitHub Pages when it changes on main. One-time setup: in the repository's
+# Settings → Pages, set Source to "GitHub Actions". website/CNAME holds the custom domain.
+
+on:
+  push:
+    branches: [ "main" ]
+    paths: [ "website/**", ".github/workflows/website.yml" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Configure Pages
+      uses: actions/configure-pages@v5
+
+    - name: Upload the site
+      uses: actions/upload-pages-artifact@v3
+      with:
+        path: website
+
+    - name: Deploy
+      id: deployment
+      uses: actions/deploy-pages@v4

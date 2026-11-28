@@ -12,6 +12,7 @@ namespace KubePilot;
 ///   <item>src/KubePilot.Desktop/KubePilot.Desktop.csproj: AssemblyName (the executable) and ApplicationTitle</item>
 ///   <item>.github/workflows/dotnet-desktop.yml: package names, the macOS bundle name and CFBundleIdentifier</item>
 ///   <item>README.md, and the logo's aria-label in src/KubePilot.UI/wwwroot/img/kubepilot.svg</item>
+///   <item>website/ (index.html: title, meta tags, brand, footer; CNAME: the domain)</item>
 /// </list>
 /// Code namespaces and project names (KubePilot.*) don't need to change.
 /// </remarks>

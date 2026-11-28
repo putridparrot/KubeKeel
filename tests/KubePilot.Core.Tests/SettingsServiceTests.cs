@@ -15,6 +15,17 @@ public class SettingsServiceTests
     }
 
     [Fact]
+    public void HeaderLabels_OnByDefault_AndSaved()
+    {
+        var path = TempFile();
+        Assert.True(new SettingsService(path).Current.ShowHeaderLabels);
+
+        new SettingsService(path).Update(s => s with { ShowHeaderLabels = false });
+
+        Assert.False(new SettingsService(path).Current.ShowHeaderLabels);
+    }
+
+    [Fact]
     public void Update_SavesAndReloads_WithEnumsAsNames()
     {
         var path = TempFile();

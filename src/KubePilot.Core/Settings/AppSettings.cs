@@ -33,6 +33,9 @@ public sealed record AppSettings
     /// </summary>
     public bool RevealInNavigation { get; init; } = true;
 
+    /// <summary>Labels beside the header's page buttons (Overview, Events...); off: icons only, named on hover.</summary>
+    public bool ShowHeaderLabels { get; init; } = true;
+
     /// <summary>The namespace last used with each kubeconfig context ("" = all namespaces), restored when it's used again.</summary>
     public IReadOnlyDictionary<string, string> Namespaces { get; init; } = new Dictionary<string, string>();
 
@@ -42,10 +45,11 @@ public sealed record AppSettings
         Theme == other.Theme &&
         DrawerOnTypeChange == other.DrawerOnTypeChange &&
         RevealInNavigation == other.RevealInNavigation &&
+        ShowHeaderLabels == other.ShowHeaderLabels &&
         Namespaces.Count == other.Namespaces.Count &&
         Namespaces.All(p => other.Namespaces.TryGetValue(p.Key, out var value) && value == p.Value);
 
-    public override int GetHashCode() => HashCode.Combine(Theme, DrawerOnTypeChange, RevealInNavigation, Namespaces.Count);
+    public override int GetHashCode() => HashCode.Combine(Theme, DrawerOnTypeChange, RevealInNavigation, ShowHeaderLabels, Namespaces.Count);
 }
 
 public interface ISettingsService

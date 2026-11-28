@@ -253,3 +253,45 @@ window.kubePilot.nav = {
         });
     }
 };
+
+// No link-preview bubble. Like a browser, the web view shows a hovered link's address in a bubble at the bottom
+// ("localhost/r/core/v1/..."); WebView2 can turn that off but Photino doesn't expose the setting. Chromium only shows
+// it for <a href>, so while the pointer is over one of the app's own links its href is set aside, and a click
+// navigates through Blazor instead (the same navigation the link would have done).
+(function () {
+    function isAppLink(href) {
+        return href && !/^[a-z][a-z0-9+.-]*:/i.test(href) && !href.startsWith("//"); // relative: one of our routes
+    }
+
+    document.addEventListener("mouseover", function (e) {
+        const link = e.target instanceof Element ? e.target.closest("a[href]") : null;
+        if (!link || link.dataset.kpHref !== undefined || !isAppLink(link.getAttribute("href"))) {
+            return;
+        }
+
+        link.dataset.kpHref = link.getAttribute("href");
+        link.removeAttribute("href");
+
+        link.addEventListener("mouseleave", function restore() {
+            link.removeEventListener("mouseleave", restore);
+            if (link.dataset.kpHref !== undefined) {
+                if (!link.hasAttribute("href")) {
+                    link.setAttribute("href", link.dataset.kpHref);
+                }
+                delete link.dataset.kpHref;
+            }
+        });
+    }, true);
+
+    document.addEventListener("click", function (e) {
+        const link = e.target instanceof Element ? e.target.closest("a[data-kp-href]") : null;
+        if (!link || e.defaultPrevented || e.button !== 0) {
+            return;
+        }
+
+        e.preventDefault();
+        if (window.Blazor && typeof window.Blazor.navigateTo === "function") {
+            window.Blazor.navigateTo(link.dataset.kpHref);
+        }
+    }, true);
+})();

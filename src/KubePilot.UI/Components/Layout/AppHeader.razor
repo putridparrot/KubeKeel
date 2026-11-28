@@ -21,7 +21,7 @@
     @* cluster-wide pages (they need a context); NavLink marks the current one active *@
     @if (!string.IsNullOrEmpty(_context))
     {
-        <nav class="kp-header-links" aria-label="Cluster pages">
+        <nav class="kp-header-links @(Settings.Current.ShowHeaderLabels ? "" : "icons-only")" aria-label="Cluster pages">
             <NavLink class="kp-header-link" href="/overview" title="Cluster overview: what's healthy and what needs attention">
                 <FluentIcon Value="@(new Icons.Regular.Size16.Board())" Color="Color.Custom" CustomColor="currentColor" />
                 <span>Overview</span>

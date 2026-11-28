@@ -16,6 +16,12 @@
         </section>
 
         <section class="setting">
+            <FluentSwitch Value="@Current.ShowHeaderLabels" ValueChanged="@(v => Settings.Update(s => s with { ShowHeaderLabels = v }))"
+                          Label="Show labels on the header buttons" />
+            <div class="setting-hint">Overview, Events, Logs, Helm Releases and Apply YAML. Off: icons only (hover to see which is which).</div>
+        </section>
+
+        <section class="setting">
             <FluentSwitch Value="@Current.RevealInNavigation" ValueChanged="@(v => Settings.Update(s => s with { RevealInNavigation = v }))"
                           Label="Reveal the current page in the navigation" />
             <div class="setting-hint">Opening a resource list (from Search, a link or an event) expands its group in the navigation and scrolls to it.</div>
