@@ -28,6 +28,17 @@ public class ClusterEventsTests
         Assert.True(e.IsWarning);
     }
 
+    [Theory]
+    [InlineData("Warning", "BackOff", true)]
+    [InlineData("Warning", "FailedScheduling", true)]
+    [InlineData("Warning", "Unhealthy", true)]
+    [InlineData("Warning", "DNSConfigForming", false)] // a warning, not a failure
+    [InlineData("Normal", "Pulled", false)]
+    public void IsFailure_ForWarningsThatMeanSomethingBroke(string type, string reason, bool failure)
+    {
+        Assert.Equal(failure, Event(type, reason, "m", "2025-01-01T10:00:00Z").IsFailure);
+    }
+
     [Fact]
     public void Filter_WarningsOnly_NewestFirst()
     {

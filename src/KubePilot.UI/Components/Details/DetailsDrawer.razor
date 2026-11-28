@@ -76,7 +76,13 @@
 
     @* tab content is rendered here (not inside FluentTab) so only the active tab exists: hidden tabs don't stream *@
     <div class="drawer-body">
-        @switch (_tab)
+        @if (!_contentReady)
+        {
+            @* shown at once on picking an object; the content (which can take a moment for a busy pod) renders next *@
+            <FluentProgress />
+        }
+        else
+        switch (_tab)
         {
             case "yaml":
                 @* keyed by object, so an edit in progress never carries over to a different object *@
@@ -107,7 +113,7 @@
     .drawer-name { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .drawer-body { flex: 1; min-height: 0; overflow: hidden; }
     .drawer-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-    .danger-outline::part(control) { color: var(--error, #d13438); }
+    .danger-outline::part(control) { color: var(--kp-bad); }
 </style>
 
 @code {
@@ -154,6 +160,21 @@
         }
     }
 
+    // Rendering an object's content (pod spec, related pods, resources...) can take a moment; rendering it in a second
+    // step lets the panel and a progress bar appear at once when an object is picked, instead of the click seeming
+    // to do nothing.
+    private bool _contentReady;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_contentReady)
+        {
+            await Task.Delay(1); // let the web view paint the header and progress bar first
+            _contentReady = true;
+            StateHasChanged();
+        }
+    }
+
     protected override void OnParametersSet()
     {
         var itemKey = $"{Type.RoutePath}|{Item.Key}";
@@ -163,6 +184,7 @@
             _openAction = null;
             _actionMessage = null;
             _portForwarding = false;
+            _contentReady = false; // header and a progress bar first, then the content (see OnAfterRenderAsync)
 
             // unlike logs, don't start a shell in every pod the user steps through
             if (_tab == "shell")

@@ -47,24 +47,36 @@
         }
     </dl>
 
-    @if (Service is not null)
+    @if (Diagnosis.Fixes.Count > 0)
     {
-        <div class="dialog-command">
-            <CommandButton Command="@($"kubectl get pods -n {Service.Namespace} --show-labels")" Label="compare labels" />
-        </div>
+        <div class="svc-diag-fix-title">How to fix</div>
+        <ol class="svc-diag-fixes">
+            @foreach (var fix in Diagnosis.Fixes)
+            {
+                <li>
+                    <span>@fix.Description</span>
+                    @if (fix.Command is not null)
+                    {
+                        <div class="dialog-command"><CommandButton Command="@fix.Command" /></div>
+                    }
+                </li>
+            }
+        </ol>
     }
 </div>
 
 <style>
     .svc-diag { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
     .svc-diag-summary { font-weight: 600; }
-    .svc-diag-summary.bad { color: var(--error, #d13438); }
-    .svc-diag-summary.warn { color: var(--warning, #d83b01); }
+    .svc-diag-summary.bad { color: var(--kp-bad); }
+    .svc-diag-summary.warn { color: var(--kp-warn); }
     .svc-diag-facts { display: grid; grid-template-columns: minmax(100px, max-content) 1fr; gap: 4px 12px; margin: 0; }
     .svc-diag-facts dt { color: var(--neutral-foreground-hint); }
     .svc-diag-facts dd { margin: 0; overflow-wrap: anywhere; }
     .svc-diag-note { font-size: 12px; color: var(--neutral-foreground-hint); }
     .svc-diag-miss + .svc-diag-miss { margin-top: 4px; }
+    .svc-diag-fix-title { font-weight: 600; margin-top: 4px; }
+    .svc-diag-fixes { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
 </style>
 
 @code {

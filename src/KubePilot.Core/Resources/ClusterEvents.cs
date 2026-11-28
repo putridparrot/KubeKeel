@@ -16,6 +16,14 @@ public sealed record ClusterEvent(
 {
     public bool IsWarning => Type == "Warning";
 
+    /// <summary>
+    /// A warning that means something failed (shown red, not orange): a failed pull/mount/schedule, a crash loop, a
+    /// failing probe, an OOM kill, an eviction. Other warnings (e.g. a transient DNS or scaling note) stay amber.
+    /// </summary>
+    public bool IsFailure => IsWarning && Reason is { } r &&
+        (r.StartsWith("Failed", StringComparison.Ordinal) || r.StartsWith("Err", StringComparison.Ordinal) ||
+         r is "BackOff" or "CrashLoopBackOff" or "Unhealthy" or "Evicted" or "OOMKilling" or "Killing" or "NodeNotReady" or "FreeDiskSpaceFailed");
+
     /// <summary>"kind/name" as kubectl get events prints the object.</summary>
     public string ObjectLabel => ObjectKind is null ? ObjectName ?? "" : $"{ObjectKind.ToLowerInvariant()}/{ObjectName}";
 }

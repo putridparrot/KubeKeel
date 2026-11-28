@@ -71,6 +71,34 @@ public class ServiceDiagnosisTests
     }
 
     [Fact]
+    public void Fixes_ScaledToZero_ScaleUpOrDeleteTheService()
+    {
+        var d = ServiceDiagnoser.Diagnose(Service("""{"app":"web"}"""), [], [Deployment("worker", """{"app":"web"}""", 0, 0)])!;
+
+        Assert.Equal(["kubectl scale deployment/worker --replicas=1 -n shop", "kubectl delete service/web -n shop"], d.Fixes.Select(f => f.Command));
+    }
+
+    [Fact]
+    public void Fixes_Typo_PatchesTheSelectorToThePodsLabels()
+    {
+        var pods = new[] { Pod("web-7", """{"app":"web","tier":"frontend"}""") };
+
+        var d = ServiceDiagnoser.Diagnose(Service("""{"app":"web","tier":"api","zone":"eu"}"""), pods, [])!;
+
+        Assert.Equal("""kubectl patch service/web -n shop --type merge -p '{"spec":{"selector":{"app":"web","tier":"frontend","zone":null}}}'""",
+            d.Fixes[0].Command);
+        Assert.Null(d.Fixes[1].Command); // fixing the pod template is described, not scripted
+    }
+
+    [Fact]
+    public void Fixes_NotReady_DescribeAndLogsThePod()
+    {
+        var d = ServiceDiagnoser.Diagnose(Service("""{"app":"web"}"""), [Pod("web-1", """{"app":"web"}""", ready: false)], [])!;
+
+        Assert.Equal(["kubectl describe pod/web-1 -n shop", "kubectl logs pod/web-1 -n shop"], d.Fixes.Select(f => f.Command));
+    }
+
+    [Fact]
     public void PodsNotReady_AreCounted()
     {
         var d = ServiceDiagnoser.Diagnose(Service("""{"app":"web"}"""), [Pod("web-1", """{"app":"web"}""", ready: false)], [])!;

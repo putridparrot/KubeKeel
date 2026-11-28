@@ -35,7 +35,7 @@ else
             <thead><tr><th>Last Seen</th><th>Type</th><th>Reason</th><th>Object</th><th>Namespace</th><th>Count</th><th>Message</th><th>Source</th></tr></thead>
             <tbody>
                 <Virtualize Items="_shown" Context="e" ItemSize="30" SpacerElement="tr">
-                    <tr class="@(e.IsWarning ? "warning-row" : "")">
+                    <tr class="@(e.IsFailure ? "failure-row" : e.IsWarning ? "warning-row" : "")">
                         <td title="@e.LastSeen?.ToLocalTime().ToString("G")">@(e.LastSeen is { } t ? ((DateTime?)t.UtcDateTime).ToAge() : "")</td>
                         <td>@e.Type</td>
                         <td>@e.Reason</td>
@@ -68,8 +68,9 @@ else
     .events-scroll { height: calc(100vh - var(--kp-header) - var(--kp-status) - 170px); overflow: auto; }
     .events-table { width: 100%; }
     .events-table .events-message { white-space: normal; min-width: 280px; }
-    .events-table .warning-row td { color: var(--warning, #d83b01); }
-    .events-table .warning-row td a { color: inherit; text-decoration: underline; }
+    .events-table .warning-row td { color: var(--kp-warn); }
+    .events-table .failure-row td { color: var(--kp-bad); }
+    .events-table .warning-row td a, .events-table .failure-row td a { color: inherit; text-decoration: underline; }
 </style>
 
 @code {

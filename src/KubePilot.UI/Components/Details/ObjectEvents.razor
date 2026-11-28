@@ -19,7 +19,7 @@ else
                 @foreach (var e in _events)
                 {
                     var type = e.GetString("type");
-                    <tr class="@(type == "Warning" ? "warning-row" : "")">
+                    <tr class="@(ClusterEvents.Read(e).IsFailure ? "failure-row" : type == "Warning" ? "warning-row" : "")">
                         <td>@type</td>
                         <td>@e.GetString("reason")</td>
                         <td>@(ResourceColumns.EventTime(e) is { } t ? ((DateTime?)t.UtcDateTime).ToAge() : "")</td>
@@ -34,7 +34,8 @@ else
 
 <style>
     .events { overflow: auto; height: 100%; }
-    .warning-row td { color: var(--warning, #d83b01); }
+    .warning-row td { color: var(--kp-warn); }
+    .failure-row td { color: var(--kp-bad); }
 </style>
 
 @code {

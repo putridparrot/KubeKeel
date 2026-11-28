@@ -24,6 +24,13 @@
     }
     else
     {
+        @if (_podsError is not null)
+        {
+            <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">
+                Couldn't list pods, so pod counts and the Services check are left out: @_podsError
+            </FluentMessageBar>
+        }
+
         @* ---------- at a glance ---------- *@
         <div class="ov-tiles">
             <a class="ov-tile" href="@ListLink(_nodesType)">
@@ -100,6 +107,10 @@
             @if (_capacity.Used is null)
             {
                 <div class="ov-scope">Actual usage needs metrics-server, which this cluster doesn't run.</div>
+            }
+            @if (_capacityError is not null)
+            {
+                <div class="ov-scope warn" title="@_capacityError">Requests and limits need permission to list pods in every namespace, which this account doesn't have.</div>
             }
         </section>
 
@@ -191,12 +202,16 @@
                                 <td><a href="@other.Link">@other.Label</a></td>
                                 <td>@other.Namespace</td>
                                 <td class="@(other.Severe ? "bad" : "warn")">
-                                    @(other.Severe ? "✗" : "⚠") @other.Why
+                                    @(other.Severe ? "✗" : "⚠")
                                     @if (other.Diagnosis is not null)
                                     {
-                                        <button class="ov-why" @onclick="@(() => Toggle(key))" aria-expanded="@_expanded.Contains(key)">
-                                            @(_expanded.Contains(key) ? "Hide" : "Why?")
-                                        </button>
+                                        @* the problem itself is the link: it opens the explanation and how to fix it *@
+                                        <button class="ov-why" @onclick="@(() => Toggle(key))" aria-expanded="@_expanded.Contains(key)"
+                                                title="@(_expanded.Contains(key) ? "Hide the details" : "Why, and how to fix it")">@other.Why</button>
+                                    }
+                                    else
+                                    {
+                                        @other.Why
                                     }
                                 </td>
                             </tr>
@@ -231,7 +246,7 @@
                         {
                             <tr>
                                 <td>@(e.LastSeen is { } t ? ((DateTime?)t.UtcDateTime).ToAge() : "")</td>
-                                <td class="warn">⚠ @e.Reason</td>
+                                <td class="@(e.IsFailure ? "bad" : "warn")">@(e.IsFailure ? "✗" : "⚠") @e.Reason</td>
                                 <td>
                                     @if (_discovery is not null && ClusterEvents.ObjectLink(_discovery, e) is { } link)
                                     {
@@ -284,11 +299,12 @@
     .ov-track { height: 8px; border-radius: 4px; background: var(--neutral-fill-secondary-rest); overflow: hidden; }
     .ov-fill { height: 100%; border-radius: 4px; background: var(--accent-fill-rest); }
     .ov-fill.used { background: var(--accent-foreground-rest); }
-    .ov-why { margin-left: 8px; font: inherit; font-size: 12px; color: var(--accent-foreground-rest); background: none; border: none; padding: 0; cursor: pointer; text-decoration: underline; }
+    .ov-why { font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer; text-align: left; text-decoration: underline; text-underline-offset: 2px; }
+    .ov-why:hover { text-decoration-thickness: 2px; }
     .ov-why-row td { background: var(--neutral-layer-2); padding: 10px 12px !important; }
-    .ov .ok { color: var(--success, #107c10); }
-    .ov .warn { color: var(--warning, #d83b01); }
-    .ov .bad { color: var(--error, #d13438); }
+    .ov .ok { color: var(--kp-ok); }
+    .ov .warn { color: var(--kp-warn); }
+    .ov .bad { color: var(--kp-bad); }
 </style>
 
 @code {
@@ -301,7 +317,8 @@
     private DiscoveryResult? _discovery;
 
     private ResourceType? _nodesType, _podsType, _deploymentsType, _statefulSetsType, _daemonSetsType, _eventsType, _nodeMetricsType, _servicesType, _claimsType;
-    private WatcherLease? _nodesLease, _podsLease, _deploymentsLease, _statefulSetsLease, _daemonSetsLease, _eventsLease, _nodeMetricsLease, _servicesLease, _claimsLease;
+    private WatcherLease? _nodesLease, _podsLease, _allPodsLease, _deploymentsLease, _statefulSetsLease, _daemonSetsLease, _eventsLease, _nodeMetricsLease, _servicesLease, _claimsLease;
+    private string? _podsError, _capacityError;
 
     /// <summary>A row of "Other problems".</summary>
     private sealed record OtherProblem(string Label, string? Namespace, string Why, string Link, bool Severe,
@@ -382,7 +399,8 @@
 
         // nodes, all pods (for capacity) and node metrics are cluster-wide; the rest follow the namespace
         _nodesLease = Acquire(_nodesType, null);
-        _podsLease = Acquire(_podsType, null);
+        _podsLease = Acquire(_podsType, _namespace);
+        _allPodsLease = _namespace is null ? null : Acquire(_podsType, null); // capacity needs every pod on the nodes
         _deploymentsLease = Acquire(_deploymentsType, _namespace);
         _statefulSetsLease = Acquire(_statefulSetsType, _namespace);
         _daemonSetsLease = Acquire(_daemonSetsType, _namespace);
@@ -434,7 +452,7 @@
         type is { CanList: true } ? WatcherPool.Acquire(_context!, type, type.Namespaced ? ns : null) : null;
 
     private IEnumerable<WatcherLease> Leases =>
-        new[] { _nodesLease, _podsLease, _deploymentsLease, _statefulSetsLease, _daemonSetsLease, _eventsLease, _nodeMetricsLease, _servicesLease, _claimsLease }.OfType<WatcherLease>();
+        new[] { _nodesLease, _podsLease, _allPodsLease, _deploymentsLease, _statefulSetsLease, _daemonSetsLease, _eventsLease, _nodeMetricsLease, _servicesLease, _claimsLease }.OfType<WatcherLease>();
 
     private long Version => Leases.Sum(l => l.Watcher.Version + (long)l.Watcher.Status);
 
@@ -464,11 +482,19 @@
     private void Refresh()
     {
         _renderedVersion = Version;
-        var allPods = _podsLease?.Watcher.Snapshot() ?? [];
+
+        // the namespace's pods (the same watch the Pods list uses, so namespace-only permissions are enough) for the
+        // pod tiles, problems and Services; every pod (if allowed) only for capacity
+        var podsSynced = _podsLease?.Watcher.Status == WatcherStatus.Synced;
+        var scopedPods = _podsLease?.Watcher.Snapshot() ?? [];
+        var capacityLease = _allPodsLease ?? _podsLease;
+        var allPods = capacityLease?.Watcher.Snapshot() ?? [];
+        _podsError = _podsLease?.Watcher is { Status: WatcherStatus.Reconnecting } w && scopedPods.Count == 0 ? w.LastError : null;
+        _capacityError = capacityLease?.Watcher is { Status: WatcherStatus.Reconnecting } c && allPods.Count == 0 ? c.LastError : null;
         var nodes = _nodesLease?.Watcher.Snapshot() ?? [];
 
         _nodes = ClusterOverview.Nodes(nodes);
-        _pods = ClusterOverview.Pods(_namespace is null ? allPods : allPods.Where(p => p.Namespace == _namespace), DateTimeOffset.UtcNow);
+        _pods = ClusterOverview.Pods(scopedPods, DateTimeOffset.UtcNow);
 
         var workloads = new[] { _deploymentsLease, _statefulSetsLease, _daemonSetsLease }
             .OfType<WatcherLease>().SelectMany(l => l.Watcher.Snapshot()).ToList();
@@ -478,11 +504,16 @@
         _capacity = ClusterOverview.Capacity(nodes, allPods, _nodeMetricsLease?.Watcher.Snapshot());
         _warnings = ClusterEvents.Filter((_eventsLease?.Watcher.Snapshot() ?? []).Select(ClusterEvents.Read), warningsOnly: true, null);
 
-        var scopedPods = _namespace is null ? allPods : allPods.Where(p => p.Namespace == _namespace).ToList();
         var others = new List<OtherProblem>();
-        others.AddRange(ClusterOverview.Services(_servicesLease?.Watcher.Snapshot() ?? [], scopedPods, workloads)
-            .Select(s => new OtherProblem($"svc/{s.Service.Name}", s.Service.Namespace, s.Diagnosis.Summary, ObjectLink(_servicesType, s.Service),
-                s.Diagnosis.Severe, s.Diagnosis, s.Service)));
+
+        // only judge Services once their pods have actually been listed: an empty (failed or still loading) pod list
+        // would make every Service look like it has no pods
+        if (podsSynced)
+        {
+            others.AddRange(ClusterOverview.Services(_servicesLease?.Watcher.Snapshot() ?? [], scopedPods, workloads)
+                .Select(s => new OtherProblem($"svc/{s.Service.Name}", s.Service.Namespace, s.Diagnosis.Summary, ObjectLink(_servicesType, s.Service),
+                    s.Diagnosis.Severe, s.Diagnosis, s.Service)));
+        }
         others.AddRange(ClusterOverview.NodePressure(nodes)
             .Select(p => new OtherProblem($"node/{p.Node.Name}", null, p.Condition, ObjectLink(_nodesType, p.Node), Severe: true)));
         others.AddRange((_claimsLease?.Watcher.Snapshot() ?? [])
@@ -548,7 +579,7 @@
             lease.Dispose();
         }
 
-        _nodesLease = _podsLease = _deploymentsLease = _statefulSetsLease = _daemonSetsLease = _eventsLease = _nodeMetricsLease = _servicesLease = _claimsLease = null;
+        _nodesLease = _podsLease = _allPodsLease = _deploymentsLease = _statefulSetsLease = _daemonSetsLease = _eventsLease = _nodeMetricsLease = _servicesLease = _claimsLease = null;
         _helmLoop?.Cancel();
         _renderedVersion = -1;
     }

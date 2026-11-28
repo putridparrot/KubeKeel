@@ -214,12 +214,12 @@ body {
 .kp-status-link { color: inherit; text-decoration: none; padding: 0 4px; border-radius: 3px; }
 .kp-status-link:hover { background: var(--neutral-fill-stealth-hover); }
 .kp-status-message { overflow: hidden; text-overflow: ellipsis; max-width: 45vw; }
-.kp-status-message.ok { color: var(--success, #107c10); }
-.kp-status-message.fail { color: var(--error, #d13438); }
+.kp-status-message.ok { color: var(--kp-ok); }
+.kp-status-message.fail { color: var(--kp-bad); }
 .kp-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--neutral-foreground-hint); }
-.kp-dot.ok { background: var(--success, #107c10); }
-.kp-dot.warn { background: var(--warning, #d83b01); }
-.kp-dot.fail { background: var(--error, #d13438); }
+.kp-dot.ok { background: var(--kp-ok); }
+.kp-dot.warn { background: var(--kp-warn); }
+.kp-dot.fail { background: var(--kp-bad); }
 
 .dialog-command { display: flex; justify-content: flex-start; margin-left: -8px; } /* the command button, aligned with the text */
 
@@ -234,3 +234,25 @@ input.kp-select { cursor: text; }
 .kp-select:hover { border-color: var(--neutral-stroke-hover, var(--neutral-stroke-rest)); }
 .kp-select:focus-visible { border-color: var(--accent-fill-rest); box-shadow: 0 0 0 1px var(--accent-fill-rest); }
 .cluster-ns { min-width: 180px; }
+
+/* every list looks like the Clusters grid. Sticky headers (kept while scrolling) get the page's colour rather than
+   FluentUI's filled bar */
+.kp-root .fluent-data-grid tr[row-type='sticky-header'] > th { background-color: var(--neutral-fill-layer-rest); }
+
+/* small tables (details panel, Overview, Events, Helm, Port Forwards), styled like the grid; defined once here
+   (they were defined inside two components, so other pages' tables were only styled while those were on screen) */
+table.mini { border-collapse: collapse; width: 100%; font-size: 13px; }
+table.mini th { text-align: left; font-weight: 600; padding: 6px 8px 6px 0; border-bottom: 1px solid var(--neutral-stroke-divider-rest); }
+table.mini td { padding: 5px 8px 5px 0; vertical-align: top; border-top: 1px solid var(--neutral-stroke-divider-rest); }
+table.mini tbody tr:first-child td { border-top: none; }
+
+/* status colours, one set for the whole app (FluentUI's --error reads pinkish on the light theme). light-dark()
+   picks by the color-scheme set on .kp-root from the app's theme. Status always comes with an icon (✗ ⚠ ✓) too. */
+:root, .kp-root { --kp-bad: #c50f1f; --kp-warn: #c25400; --kp-ok: #0e700e; } /* engines without light-dark() */
+@supports (color: light-dark(red, red)) {
+    :root, .kp-root {
+        --kp-bad: light-dark(#c50f1f, #ff6b6b);
+        --kp-warn: light-dark(#c25400, #ffaa44);
+        --kp-ok: light-dark(#0e700e, #6ccb5f);
+    }
+}

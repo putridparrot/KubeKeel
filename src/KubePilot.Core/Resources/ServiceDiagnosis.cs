@@ -17,7 +17,11 @@ public sealed record ServiceDiagnosis(
     IReadOnlyList<ServiceBackend> Backends,
     IReadOnlyList<NearMiss> NearMisses,
     string Summary,
-    bool Severe);
+    bool Severe,
+    IReadOnlyList<ServiceFix> Fixes);
+
+/// <summary>A suggested fix: what to do, and the kubectl command for it when there is one.</summary>
+public sealed record ServiceFix(string Description, string? Command = null);
 
 /// <summary>
 /// Explains a Service that nothing can reach: are there pods with its selector's labels, which workload should make
@@ -75,7 +79,8 @@ public static class ServiceDiagnoser
 
         var selectorText = string.Join(", ", wanted.Select(w => $"{w.Key}={w.Value}"));
         var (summary, severe) = Summarise(matching.Count, backends, nearMisses);
-        return new ServiceDiagnosis(selectorText, matching.Count, ready, backends, nearMisses, summary, severe);
+        var fixes = Fixes(service, wanted, matching, backends, nearMisses);
+        return new ServiceDiagnosis(selectorText, matching.Count, ready, backends, nearMisses, summary, severe, fixes);
     }
 
     private static (string Summary, bool Severe) Summarise(int matching, List<ServiceBackend> backends, List<NearMiss> nearMisses)
@@ -102,6 +107,69 @@ public static class ServiceDiagnoser
         return nearMisses.Count > 0
             ? ($"no pods have all its selector's labels; closest: {nearMisses[0].Pod.Name} ({nearMisses[0].Differences[0]})", true)
             : ("nothing in its namespace creates pods with its selector's labels", true);
+    }
+
+    /// <summary>What to do about it, most likely first, each with a kubectl command where one fits.</summary>
+    private static IReadOnlyList<ServiceFix> Fixes(KubeObject service, Dictionary<string, string> wanted, List<KubeObject> matching,
+        List<ServiceBackend> backends, List<NearMiss> nearMisses)
+    {
+        var ns = service.Namespace ?? "default";
+        var svc = $"service/{service.Name}";
+        static string Name(KubeObject w) => $"{w.Kind?.ToLowerInvariant()}/{w.Name}";
+
+        // scaled to 0 on purpose: scale it back up if the Service should work, or drop the Service if it's obsolete
+        if (backends.Count > 0 && backends.All(b => b.Desired == 0))
+        {
+            var workload = backends[0].Workload;
+            return
+            [
+                new ServiceFix($"If the Service should serve traffic, scale {Name(workload)} up", $"kubectl scale {Name(workload)} --replicas=1 -n {ns}"),
+                new ServiceFix("If the app is gone for good, delete the Service so it stops being listed", $"kubectl delete {svc} -n {ns}")
+            ];
+        }
+
+        // pods exist (or should) but aren't ready: find out why they don't start or don't pass readiness
+        if (matching.Count > 0)
+        {
+            var pod = matching[0];
+            return
+            [
+                new ServiceFix($"See why {pod.Name} isn't ready: its events, and whether a readiness probe is failing", $"kubectl describe pod/{pod.Name} -n {ns}"),
+                new ServiceFix("Check its logs for errors", $"kubectl logs pod/{pod.Name} -n {ns}")
+            ];
+        }
+
+        if (backends.FirstOrDefault(b => b.Desired > 0) is { } wanting)
+        {
+            return
+            [
+                new ServiceFix($"See why {Name(wanting.Workload)} has no running pods: its events show image pulls, crashes or scheduling problems",
+                    $"kubectl describe {Name(wanting.Workload)} -n {ns}"),
+                new ServiceFix("Recent warnings in the namespace", $"kubectl get events -n {ns} --field-selector type=Warning")
+            ];
+        }
+
+        // the usual typo: some pods nearly match. Point the selector at the labels they actually have (or change the
+        // workload's pod template labels to the selector's, if the selector is the one that's right)
+        if (nearMisses.Count > 0)
+        {
+            var pod = nearMisses[0].Pod;
+            var selector = wanted
+                .Select(w => pod.Labels.TryGetValue(w.Key, out var actual) ? $"\"{w.Key}\":\"{actual}\"" : $"\"{w.Key}\":null")
+                .ToList();
+            var patch = $"{{\"spec\":{{\"selector\":{{{string.Join(",", selector)}}}}}}}";
+            return
+            [
+                new ServiceFix($"If {pod.Name} is the pod it should reach, change the Service's selector to its labels", $"kubectl patch {svc} -n {ns} --type merge -p '{patch}'"),
+                new ServiceFix("Or, if the selector is right, fix the labels in the workload's pod template (the pods are re-created with them)")
+            ];
+        }
+
+        return
+        [
+            new ServiceFix("Compare the selector with the pods' labels: perhaps it names an app that's been renamed", $"kubectl get pods -n {ns} --show-labels"),
+            new ServiceFix("If the app is gone, delete the Service", $"kubectl delete {svc} -n {ns}")
+        ];
     }
 
     private static IReadOnlyDictionary<string, string> TemplateLabels(KubeObject workload) =>

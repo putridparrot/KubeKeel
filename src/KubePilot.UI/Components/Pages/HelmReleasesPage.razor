@@ -5,6 +5,7 @@
 @inject IClusterManager ClusterManager
 @inject IClipboardService ClipboardService
 @inject StatusBarState StatusBar
+@inject IJSRuntime JS
 
 <div class="helm-header">
     <h3>Helm Releases</h3>
@@ -30,30 +31,29 @@ else
 {
     <div class="helm-split">
         <div class="helm-list">
-            <table class="mini helm-table">
-                <thead><tr><th>Name</th><th>Namespace</th><th>Revision</th><th>Status</th><th>Chart</th><th>App Version</th><th>Updated</th></tr></thead>
-                <tbody>
-                    @foreach (var history in _releases)
-                    {
-                        var r = history.Latest;
-                        <tr class="@(_selected?.Latest.Key == r.Key ? "selected-row" : "")" @onclick="@(() => Select(history))">
-                            <td>@r.Name</td>
-                            <td>@r.Namespace</td>
-                            <td>@r.Revision</td>
-                            <td class="@StatusClass(r)">@r.Status</td>
-                            <td>@r.ChartLabel</td>
-                            <td>@r.AppVersion</td>
-                            <td title="@r.LastDeployed?.ToLocalTime().ToString("G")">@Ago(r.LastDeployed)</td>
-                        </tr>
-                    }
-                </tbody>
-            </table>
+            @* the same grid as Clusters and the resource lists, so every list looks alike *@
+            <FluentDataGrid TGridItem="HelmReleaseHistory" Items="@_releaseItems" ItemKey="@(h => h.Latest.Key)"
+                            OnRowClick="@(row => { if (row.Item is { } h) Select(h); })" RowClass="@ReleaseRowClass">
+                <PropertyColumn Title="Name" Property="@(h => h.Latest.Name)" Sortable="true" IsDefaultSortColumn="true" />
+                <PropertyColumn Title="Namespace" Property="@(h => h.Latest.Namespace)" Sortable="true" />
+                <PropertyColumn Title="Revision" Property="@(h => h.Latest.Revision)" Sortable="true" />
+                <TemplateColumn Title="Status" Sortable="true" SortBy="@(GridSort<HelmReleaseHistory>.ByAscending(h => h.Latest.Status))">
+                    <span class="@StatusClass(context.Latest)">@(context.Latest.IsFailed ? "✗ " : context.Latest.IsPending ? "⚠ " : "")@context.Latest.Status</span>
+                </TemplateColumn>
+                <PropertyColumn Title="Chart" Property="@(h => h.Latest.ChartLabel)" Sortable="true" />
+                <PropertyColumn Title="App Version" Property="@(h => h.Latest.AppVersion)" Sortable="true" />
+                <TemplateColumn Title="Updated" Sortable="true" SortBy="@(GridSort<HelmReleaseHistory>.ByDescending(h => h.Latest.LastDeployed ?? DateTimeOffset.MinValue))">
+                    <span title="@context.Latest.LastDeployed?.ToLocalTime().ToString("G")">@Ago(context.Latest.LastDeployed)</span>
+                </TemplateColumn>
+            </FluentDataGrid>
         </div>
 
         @if (_selected is { } selected)
         {
             var release = _revision ?? selected.Latest;
-            <div class="helm-details">
+            @* drag to resize the panel (remembered), like the resource lists' details panel *@
+            <div class="helm-splitter" @ref="_splitter" title="Drag to resize"></div>
+            <div class="helm-details" @ref="_panel">
                 <div class="helm-details-header">
                     <div class="helm-title">
                         <div class="helm-kind">Helm release · @release.Namespace</div>
@@ -184,11 +184,11 @@ else
     .helm-header h3 { margin-right: 8px; }
     .helm-kind { font-size: 12px; color: var(--neutral-foreground-hint); }
     .helm-empty { color: var(--neutral-foreground-hint); margin-top: 8px; }
-    .helm-split { display: flex; gap: 12px; height: calc(100vh - var(--kp-header) - var(--kp-status) - 120px); min-height: 0; }
+    .helm-split { display: flex; gap: 2px; height: calc(100vh - var(--kp-header) - var(--kp-status) - 120px); min-height: 0; }
     .helm-list { flex: 1; min-width: 0; overflow: auto; }
-    .helm-table { width: 100%; }
-    .helm-table tbody tr { cursor: pointer; }
     .helm-details { flex: none; width: 50%; min-width: 380px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+    .helm-splitter { width: 6px; flex: none; cursor: col-resize; background: var(--neutral-stroke-divider-rest); border-radius: 3px; }
+    .helm-splitter:hover { background: var(--accent-fill-rest); }
     .helm-details-header { display: flex; align-items: center; }
     .helm-title { flex: 1; min-width: 0; }
     .helm-name { font-size: 16px; font-weight: 600; }
@@ -199,12 +199,12 @@ else
     .helm-facts th { text-align: left; white-space: nowrap; padding-right: 16px; }
     .helm-notes { white-space: pre-wrap; font-size: 12px; background: var(--neutral-layer-2); padding: 8px; border-radius: 4px; }
     .helm-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-    .danger-outline::part(control) { color: var(--error, #d13438); }
+    .danger-outline::part(control) { color: var(--kp-bad); }
     .helm-changes-toolbar { display: flex; align-items: center; gap: 16px; font-size: 13px; margin-bottom: 6px; }
     .helm-changes { height: calc(100% - 40px); min-height: 300px; }
-    .status-failed { color: var(--error, #d13438); }
-    .status-pending { color: var(--warning, #d83b01); }
-    .status-deployed { color: var(--success, #107c10); }
+    .status-failed { color: var(--kp-bad); }
+    .status-pending { color: var(--kp-warn); }
+    .status-deployed { color: var(--kp-ok); }
     .selected-row { background: var(--neutral-fill-secondary-rest); }
 </style>
 
@@ -212,6 +212,11 @@ else
     private string? _context;
     private string? _namespace;
     private IReadOnlyList<HelmReleaseHistory> _releases = [];
+
+    // the grid's rows: a new IQueryable only when the releases change (a new one makes the grid re-sort)
+    private IQueryable<HelmReleaseHistory> _releaseItems = Enumerable.Empty<HelmReleaseHistory>().AsQueryable();
+
+    private string? ReleaseRowClass(HelmReleaseHistory h) => _selected?.Latest.Key == h.Latest.Key ? "selected-row" : null;
     private HelmReleaseHistory? _selected;
     private HelmRelease? _revision; // an older revision picked from History; null = latest
     private string _tab = "overview";
@@ -260,6 +265,7 @@ else
         {
             _error = "No cluster context is selected. Pick one on the Clusters page.";
             _releases = [];
+            _releaseItems = _releases.AsQueryable();
             return;
         }
 
@@ -268,6 +274,7 @@ else
         try
         {
             _releases = await HelmReleases.ListAsync(ClusterManager.GetConnection(_context).Api, _namespace, load.Token);
+            _releaseItems = _releases.AsQueryable();
 
             // keep the open release (and revision) across a reload, on its fresh data
             _selected = _selected is null ? null : _releases.FirstOrDefault(r => r.Latest.Key == _selected.Latest.Key);
@@ -281,6 +288,7 @@ else
         {
             _error = $"Couldn't read Helm releases: {e.Message}";
             _releases = [];
+            _releaseItems = _releases.AsQueryable();
         }
 
         _loading = false;
@@ -307,6 +315,24 @@ else
         r.IsFailed ? "status-failed" : r.IsPending ? "status-pending" : r.Status == "deployed" ? "status-deployed" : "";
 
     private static string Ago(DateTimeOffset? time) => time is { } t ? ((DateTime?)t.UtcDateTime).ToAge() : "";
+
+    private ElementReference _splitter;
+    private ElementReference _panel;
+    private bool _splitterAttached;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // the panel (and its splitter) come and go with the selection: attach each time it appears
+        if (_selected is null)
+        {
+            _splitterAttached = false;
+        }
+        else if (!_splitterAttached)
+        {
+            _splitterAttached = true;
+            await JS.InvokeVoidAsync("kubePilot.splitter.attach", _splitter, _panel, "kubepilot.helmDetailsWidth", 380);
+        }
+    }
 
     protected override void OnAfterRender(bool firstRender) =>
         StatusBar.SetPage(this, _loading

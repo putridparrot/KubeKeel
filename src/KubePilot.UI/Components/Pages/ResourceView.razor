@@ -36,7 +36,7 @@ else
             <FluentSearch @bind-Value="_filter" @oninput="OnFilterInput" Placeholder="Filter by name..." />
             @if (_showHealth)
             {
-                <FluentSwitch @bind-Value="_problemsOnly" Label="@($"Problems only{(ProblemCount > 0 ? $" ({ProblemCount})" : "")}")"
+                <FluentSwitch @bind-Value="_problemsOnly" @bind-Value:after="UpdateItems" Label="@($"Problems only{(ProblemCount > 0 ? $" ({ProblemCount})" : "")}")"
                               title="Only objects that are failing, not ready, stuck or restarting a lot" />
             }
             @* the live/polling status and object count are in the status bar (see ReportStatus) *@
@@ -52,7 +52,7 @@ else
 
             <div class="resource-split" tabindex="-1" @onkeydown="OnKeyDown">
                 <div class="resource-grid">
-                    <FluentDataGrid @key="@GridKey" TGridItem="KubeObject" Items="@FilteredItems" ItemKey="@(o => o.Key)"
+                    <FluentDataGrid @key="@GridKey" TGridItem="KubeObject" Items="@_items" ItemKey="@(o => o.Key)"
                                     Virtualize="true" ItemSize="34" GenerateHeader="GenerateHeaderOption.Sticky"
                                     ResizableColumns="true" OnRowClick="OnRowClick" RowClass="@RowClass">
                         <EmptyContent>
@@ -163,11 +163,13 @@ else
     }
 
     /* problems stand out: a tint on the row (the icon column says why) */
-    .problem-row { background: color-mix(in srgb, var(--error, #d13438) 9%, transparent); }
-    .warning-row { background: color-mix(in srgb, var(--warning, #d83b01) 7%, transparent); }
+    .problem-row { background: color-mix(in srgb, var(--kp-bad) 5%, transparent); }
+    .problem-row > td:first-child { box-shadow: inset 3px 0 var(--kp-bad); } /* a clear red edge, not just a pink wash */
+    .warning-row { background: color-mix(in srgb, var(--kp-warn) 5%, transparent); }
+    .warning-row > td:first-child { box-shadow: inset 3px 0 var(--kp-warn); }
     .health-icon { font-weight: 700; cursor: default; }
-    .health-icon.problem { color: var(--error, #d13438); }
-    .health-icon.warning { color: var(--warning, #d83b01); }
+    .health-icon.problem { color: var(--kp-bad); }
+    .health-icon.warning { color: var(--kp-warn); }
 
     .selected-row {
         background: var(--neutral-fill-secondary-rest);
@@ -217,12 +219,27 @@ else
         ? string.Empty
         : $"kubectl get {_type.KubectlName}{(_type.Namespaced ? " " + _namespace.NamespaceParameter() : "")}";
 
-    private IQueryable<KubeObject> FilteredItems =>
-        (string.IsNullOrWhiteSpace(_filter)
+    // The grid's rows, rebuilt only when the data, the name filter or "Problems only" changes. A new IQueryable makes
+    // FluentDataGrid re-filter and re-sort every row (calling the column functions for each), so building one per
+    // render made every click (select a row, close the panel) slow with many objects.
+    private IQueryable<KubeObject> _items = Enumerable.Empty<KubeObject>().AsQueryable();
+    private int _problemCount;
+    private DateTime _lastRebuild;
+
+    private void UpdateItems()
+    {
+        var items = string.IsNullOrWhiteSpace(_filter)
             ? _snapshot
-            : _snapshot.Where(o => o.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase)))
-        .Where(o => !_problemsOnly || HealthOf(o).Level != HealthLevel.Ok)
-        .AsQueryable();
+            : _snapshot.Where(o => o.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        _problemCount = _showHealth ? _snapshot.Count(o => HealthOf(o).Level != HealthLevel.Ok) : 0;
+        if (_problemsOnly)
+        {
+            items = items.Where(o => HealthOf(o).Level != HealthLevel.Ok).ToList();
+        }
+
+        _items = items.AsQueryable();
+    }
 
     // ---------- health (pods, workloads, nodes, jobs, claims, events) ----------
 
@@ -249,7 +266,7 @@ else
         return health;
     }
 
-    private int ProblemCount => _showHealth ? _snapshot.Count(o => HealthOf(o).Level != HealthLevel.Ok) : 0;
+    private int ProblemCount => _problemCount;
 
     private static string HealthClass(HealthLevel level) => level == HealthLevel.Problem ? "problem" : "warning";
 
@@ -440,6 +457,7 @@ else
         _metricsLease = _metricsType is null ? null : WatcherPool.Acquire(_context!, _metricsType, _namespace); // polled
         _renderedMetricsVersion = _metricsLease?.Watcher.Version ?? -1;
         _snapshot = _lease.Watcher.Snapshot();
+        UpdateItems();
         _renderedVersion = _lease.Watcher.Version;
         if (_pinned is null)
         {
@@ -468,6 +486,7 @@ else
         _metricsLease?.Dispose();
         _metricsLease = null;
         _snapshot = [];
+        UpdateItems();
     }
 
     /// <summary>The drawer's object from a type the list has since moved away from, kept live by its own lease.</summary>
@@ -519,10 +538,14 @@ else
                         return;
                     }
 
-                    if (watcher.Version != _renderedVersion)
+                    // big, busy lists change constantly: rebuild (and re-sort) them at most once a second
+                    var throttled = _snapshot.Count > 1000 && DateTime.UtcNow - _lastRebuild < TimeSpan.FromSeconds(1);
+                    if (watcher.Version != _renderedVersion && !throttled)
                     {
                         _renderedVersion = watcher.Version;
                         _snapshot = watcher.Snapshot();
+                        _lastRebuild = DateTime.UtcNow;
+                        UpdateItems();
                         if (_healthCache.Count > _snapshot.Count * 2 + 100)
                         {
                             _healthCache.Clear(); // drop entries for objects that have gone
@@ -581,6 +604,7 @@ else
     private void OnFilterInput(ChangeEventArgs args)
     {
         _filter = args.Value as string ?? string.Empty;
+        UpdateItems();
     }
 
     private void OnRowClick(FluentDataGridRow<KubeObject> row)
