@@ -1,0 +1,162 @@
+@using KubeKeel.Actions
+@inject IClusterManager ClusterManager
+@inject IClipboardService ClipboardService
+@inject NavigationManager Navigation
+@inject StatusBarState StatusBar
+
+<div class="action-backdrop" @onclick="CloseAsync">
+    <div class="action-dialog" role="dialog" aria-modal="true" aria-label="@Action.Title" @onclick:stopPropagation="true"
+         @onkeydown="OnKeyDown" @onkeydown:stopPropagation="true" tabindex="-1">
+        <h3 class="@(Action.IsDangerous ? "danger" : "")">@Action.Title @Type.Kind.ToLowerInvariant() @Item.Name</h3>
+
+        <p>@Action.Describe(Type, Item, _input)</p>
+
+        @if (Action.Inputs.HasFlag(ActionInputs.Replicas))
+        {
+            <FluentNumberField TValue="int" @bind-Value="Replicas" Min="0" Label="Replicas" Immediate="true" Style="width: 140px" />
+        }
+
+        @if (Action.Inputs.HasFlag(ActionInputs.DrainOptions))
+        {
+            <div class="options">
+                <FluentCheckbox @bind-Value="DeleteEmptyDirData" Label="Delete emptyDir data (evict pods that keep local scratch data)" />
+                <FluentCheckbox @bind-Value="Force" Label="Force (also evict pods no controller will recreate)" />
+            </div>
+        }
+
+        @if (_typedConfirmation)
+        {
+            <div class="confirm">
+                <span>Type <strong>@Item.Name</strong> to confirm:</span>
+                <FluentTextField @bind-Value="_confirmText" Immediate="true" Style="width: 100%" AutoComplete="off" />
+            </div>
+        }
+
+        <div class="dialog-command"><CommandButton Command="@Action.Kubectl(Type, Item, _input)" /></div>
+
+        @if (_result is not null)
+        {
+            <FluentMessageBar Intent="@(_result.Success ? MessageIntent.Success : MessageIntent.Error)" AllowDismiss="false">@_result.Message</FluentMessageBar>
+            @if (_result.Details is { Count: > 0 } details)
+            {
+                <ul class="details">
+                    @foreach (var detail in details)
+                    {
+                        <li>@detail</li>
+                    }
+                </ul>
+            }
+        }
+
+        <div class="buttons">
+            @if (_result?.Navigate is { } target)
+            {
+                <FluentButton OnClick="@(() => Navigation.NavigateTo(target))">Open</FluentButton>
+            }
+            <FluentButton OnClick="@(() => RunAsync(dryRun: true))" Disabled="@(!CanRun)" Title="Ask the server to validate this without changing anything">Dry run</FluentButton>
+            <FluentButton Appearance="Appearance.Accent" Class="@(Action.IsDangerous ? "danger-button" : "")" OnClick="@(() => RunAsync(dryRun: false))" Disabled="@(!CanRun)">
+                @(_busy ? "Working…" : Action.Title)
+            </FluentButton>
+            <FluentButton OnClick="CloseAsync" Disabled="@_busy">@(_ran ? "Close" : "Cancel")</FluentButton>
+        </div>
+    </div>
+</div>
+
+<style>
+    /* the dialog frame (.action-backdrop, .action-dialog, .kubectl, .buttons) is shared, in app.css */
+    .action-dialog h3.danger { color: var(--kp-bad); }
+    .action-dialog .options { display: flex; flex-direction: column; gap: 6px; }
+    .action-dialog .confirm { display: flex; flex-direction: column; gap: 4px; }
+    .action-dialog .details { margin: 0; padding-left: 18px; max-height: 220px; overflow: auto; font-size: 12px; }
+    .danger-button::part(control) { background: var(--kp-bad); }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public ResourceAction Action { get; set; } = default!;
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+    [Parameter, EditorRequired] public ResourceType Type { get; set; } = default!;
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    /// <summary>Raised when the dialog closes; carries the last result (if the action ran for real).</summary>
+    [Parameter] public EventCallback<ActionResult?> OnClose { get; set; }
+
+    private ActionInput _input = new();
+    private bool _typedConfirmation;
+    private string _confirmText = string.Empty;
+    private bool _busy;
+    private bool _ran;
+    private ActionResult? _result;
+    private ActionResult? _lastRealResult;
+    private string? _actionId;
+
+    private bool CanRun => !_busy && (!_typedConfirmation || _confirmText == Item.Name);
+
+    private int Replicas { get => _input.Replicas; set => _input = _input with { Replicas = value }; }
+    private bool DeleteEmptyDirData { get => _input.DeleteEmptyDirData; set => _input = _input with { DeleteEmptyDirData = value }; }
+    private bool Force { get => _input.Force; set => _input = _input with { Force = value }; }
+
+    protected override void OnParametersSet()
+    {
+        // initialise once per action (Item keeps updating live while the dialog is open)
+        if (_actionId == Action.Id)
+        {
+            return;
+        }
+
+        _actionId = Action.Id;
+        _input = Action.DefaultInput(Item);
+        _typedConfirmation = Action.RequiresTypedConfirmation(Type, Item);
+    }
+
+    private async Task RunAsync(bool dryRun)
+    {
+        _busy = true;
+        try
+        {
+            var context = new ActionContext(ClusterManager.GetConnection(ContextName).Api, Type, Item);
+            _result = await ResourceActions.RunAsync(Action, context, _input, dryRun);
+        }
+        catch (Exception e)
+        {
+            _result = new ActionResult(false, e.Message);
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        if (dryRun)
+        {
+            return;
+        }
+
+        _ran = true;
+        _lastRealResult = _result;
+        if (_result is not null)
+        {
+            StatusBar.Post(_result.Message, _result.Success); // also in the status bar, which outlives the drawer
+        }
+
+        // a plain success needs no further reading: close and let the drawer report it
+        if (_result is { Success: true, Details: null or { Count: 0 }, Navigate: null })
+        {
+            await CloseAsync();
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        if (!_busy)
+        {
+            await OnClose.InvokeAsync(_lastRealResult);
+        }
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            await CloseAsync();
+        }
+    }
+}

@@ -1,0 +1,98 @@
+@* A read-only side-by-side Monaco diff of two YAML texts. *@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject ThemeState Theme
+
+<StandaloneDiffEditor @ref="_editor" Id="@_id" CssClass="yaml-diff" ConstructionOptions="Options" OnDidInit="OnInitAsync" />
+
+<style>
+    .yaml-diff {
+        height: 100%;
+        min-height: 200px;
+        border: 1px solid var(--neutral-stroke-rest);
+        border-radius: 4px;
+    }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public string Original { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string Modified { get; set; } = string.Empty;
+
+    private readonly string _id = $"diff-{Guid.NewGuid():N}";
+    private StandaloneDiffEditor? _editor;
+    private (string, string)? _shown;
+    private bool _ready;
+
+    private StandaloneDiffEditorConstructionOptions Options(StandaloneDiffEditor editor) => new()
+    {
+        ReadOnly = true,
+        Theme = Theme.MonacoTheme,
+        OriginalEditable = false,
+        AutomaticLayout = true,
+        RenderSideBySide = true,
+        Minimap = new EditorMinimapOptions { Enabled = false },
+        ScrollBeyondLastLine = false,
+        FontSize = 12
+    };
+
+    private async Task OnInitAsync()
+    {
+        _ready = true;
+        await ShowAsync();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_ready)
+        {
+            await ShowAsync();
+        }
+    }
+
+    private async Task ShowAsync()
+    {
+        if (_editor is null || _shown == (Original, Modified))
+        {
+            return;
+        }
+
+        _shown = (Original, Modified);
+        var original = await Global.CreateModel(JS, Original, "yaml");
+        var modified = await Global.CreateModel(JS, Modified, "yaml");
+        await _editor.SetModel(new DiffEditorModel { Original = original, Modified = modified });
+
+        await DisposeModelsAsync(); // the previous pair, now replaced
+        _models = [original, modified];
+    }
+
+    private TextModel[] _models = [];
+
+    private async Task DisposeModelsAsync()
+    {
+        foreach (var model in _models)
+        {
+            await model.DisposeModel();
+        }
+
+        _models = [];
+    }
+
+    // models created with Global.CreateModel live in Monaco's registry until disposed; so does the editor
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (_editor is not null)
+            {
+                await _editor.DisposeEditor();
+            }
+
+            await DisposeModelsAsync();
+            await JS.InvokeVoidAsync("KubeKeel.monaco.forget", _id);
+        }
+        catch (Exception e) when (e is JSDisconnectedException or JSException or ObjectDisposedException or InvalidOperationException)
+        {
+            // the page is going away
+        }
+    }
+}

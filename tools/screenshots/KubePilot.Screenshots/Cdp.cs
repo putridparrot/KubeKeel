@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace KubePilot.Screenshots;
+namespace KubeKeel.Screenshots;
 
 /// <summary>Just enough of the Chrome DevTools Protocol to drive one page of a headless Edge/Chrome.</summary>
 internal sealed class Cdp : IAsyncDisposable

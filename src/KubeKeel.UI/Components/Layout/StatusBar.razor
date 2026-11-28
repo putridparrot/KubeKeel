@@ -1,0 +1,195 @@
+@implements IDisposable
+@inject ClusterHealthMonitor Health
+@inject StatusBarState State
+@inject PortForwardManager PortForwards
+@inject IKubernetesClientService KubernetesClientService
+@inject IApiDiscovery Discovery
+@inject UpdateService Updates
+@inject ISettingsService Settings
+@inject IExternalBrowser Browser
+
+<footer class="kp-status" role="status">
+    @if (Health.Current is { Context: not null } health)
+    {
+        <span class="kp-status-item" title="@HealthTooltip(health)">
+            <span class="kp-dot @HealthClass(health.State)"></span>
+            @(health.State switch
+            {
+                ClusterHealthState.Connected => "Connected",
+                ClusterHealthState.Unreachable => "Unreachable",
+                _ => "Connecting…"
+            })
+            @if (health.Version is not null)
+            {
+                <span class="kp-status-dim">@health.Version</span>
+            }
+            @if (health is { State: ClusterHealthState.Connected, Latency: { } latency })
+            {
+                <span class="kp-status-dim">@($"{latency.TotalMilliseconds:0} ms")</span>
+            }
+        </span>
+    }
+    else
+    {
+        <span class="kp-status-item kp-status-dim">No cluster selected</span>
+    }
+
+    @if (State.Page is { } pageStatus)
+    {
+        <span class="kp-status-sep"></span>
+        <span class="kp-status-item" title="@pageStatus.Tooltip">
+            @if (pageStatus.Kind is PageStatusKind.Live or PageStatusKind.Warning)
+            {
+                <span class="kp-dot @(pageStatus.Kind == PageStatusKind.Live ? "ok" : "warn")"></span>
+            }
+            @pageStatus.Text
+        </span>
+    }
+
+    <span class="kp-spacer"></span>
+
+    @if (State.Message is { } message)
+    {
+        <span class="kp-status-item kp-status-message @(message.Success ? "ok" : "fail")" title="@message.Text">
+            @(message.Success ? "✓" : "✗") @message.Text
+        </span>
+    }
+
+    @if (_forwards > 0)
+    {
+        <a class="kp-status-item kp-status-link" href="/port-forwards" title="Running port forwards">
+            ⇄ @_forwards @(_forwards == 1 ? "forward" : "forwards")
+        </a>
+    }
+
+    @if (_metrics is { } metrics)
+    {
+        <span class="kp-status-item kp-status-dim"
+              title="@(metrics ? "metrics-server is installed: pods and nodes show CPU/memory" : "metrics-server isn't installed, so there are no CPU/memory figures")">
+            metrics: @(metrics ? "on" : "off")
+        </span>
+    }
+
+    @if (Updates.Available is { } update && Settings.Current.CheckForUpdates)
+    {
+        <button class="kp-status-item kp-status-link kp-update" @onclick="@(() => OpenRelease(update.Url))"
+                title="@($"{AppIdentity.DisplayName} {update.Version} is out{(update.PublishedAt is { } at ? $" ({at.ToLocalTime():d MMM yyyy})" : "")}. Open the release page to download it.")">
+            ⬆ @update.Version available
+        </button>
+    }
+
+    <span class="kp-status-item kp-status-dim">@AppIdentity.DisplayName @Version</span>
+</footer>
+
+@code {
+    private static readonly string Version = AppIdentity.Version;
+
+    private void OpenRelease(string url)
+    {
+        try
+        {
+            Browser.Open(url);
+        }
+        catch (Exception)
+        {
+            State.Post("Couldn't open a browser", success: false);
+        }
+    }
+
+    private int _forwards;
+    private bool? _metrics;
+    private string? _context;
+
+    protected override void OnInitialized()
+    {
+        Health.Changed += OnChanged;
+        State.Changed += OnChanged;
+        PortForwards.Changed += OnForwardsChanged;
+        KubernetesClientService.ContextChanged += OnContextChanged;
+        Discovery.Refreshed += OnDiscoveryRefreshed;
+        Updates.Changed += OnChanged;
+        Settings.Changed += OnChanged;
+        Updates.Start();
+        _forwards = PortForwards.Forwards.Count;
+        UseContext();
+    }
+
+    private void OnChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
+
+    private void OnForwardsChanged(object? sender, EventArgs e) => InvokeAsync(() =>
+    {
+        var count = PortForwards.Forwards.Count;
+        if (count != _forwards)
+        {
+            _forwards = count;
+            StateHasChanged();
+        }
+    });
+
+    private void OnContextChanged(object? sender, EventArgs e) => InvokeAsync(UseContext);
+
+    private void OnDiscoveryRefreshed(object? sender, string context) => InvokeAsync(async () =>
+    {
+        if (context == _context)
+        {
+            await LoadMetricsFlagAsync(context);
+        }
+    });
+
+    private void UseContext()
+    {
+        var context = KubernetesClientService.GetCurrentContext();
+        _context = string.IsNullOrEmpty(context) ? null : context;
+        Health.Watch(_context);
+        _metrics = null;
+        if (_context is not null)
+        {
+            _ = LoadMetricsFlagAsync(_context);
+        }
+
+        StateHasChanged();
+    }
+
+    private async Task LoadMetricsFlagAsync(string context)
+    {
+        try
+        {
+            var discovery = await Discovery.GetAsync(context);
+            if (context == _context)
+            {
+                _metrics = discovery.Types.Any(t => t.Group == KubeKeel.Metrics.ResourceMetrics.Group);
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (Exception)
+        {
+            // the health item already says the cluster can't be reached
+        }
+    }
+
+    private static string HealthClass(ClusterHealthState state) => state switch
+    {
+        ClusterHealthState.Connected => "ok",
+        ClusterHealthState.Unreachable => "fail",
+        _ => ""
+    };
+
+    private static string HealthTooltip(ClusterHealth h) =>
+        $"{h.Context}: " + (h.State switch
+        {
+            ClusterHealthState.Connected => $"the API server answered{(h.Latency is { } l ? $" in {l.TotalMilliseconds:0} ms" : "")}",
+            ClusterHealthState.Unreachable => $"can't reach the API server ({h.Error})",
+            _ => "checking the API server…"
+        }) + (h.CheckedAt is { } at ? $". Checked at {at.ToLocalTime():T}; rechecked every {(h.State == ClusterHealthState.Connected ? ClusterHealthMonitor.HealthyInterval : ClusterHealthMonitor.RetryInterval).TotalSeconds:0}s." : ".");
+
+    public void Dispose()
+    {
+        Updates.Changed -= OnChanged;
+        Settings.Changed -= OnChanged;
+        Health.Changed -= OnChanged;
+        State.Changed -= OnChanged;
+        PortForwards.Changed -= OnForwardsChanged;
+        KubernetesClientService.ContextChanged -= OnContextChanged;
+        Discovery.Refreshed -= OnDiscoveryRefreshed;
+    }
+}

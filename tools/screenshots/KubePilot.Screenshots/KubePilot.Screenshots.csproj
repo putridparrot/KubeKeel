@@ -6,12 +6,12 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <RootNamespace>KubePilot.Screenshots</RootNamespace>
-    <AssemblyName>KubePilot.Screenshots</AssemblyName>
+    <RootNamespace>KubeKeel.Screenshots</RootNamespace>
+    <AssemblyName>KubeKeel.Screenshots</AssemblyName>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\..\src\KubePilot.UI\KubePilot.UI.csproj" />
+    <ProjectReference Include="..\..\..\src\KubeKeel.UI\KubeKeel.UI.csproj" />
   </ItemGroup>
 
 </Project>

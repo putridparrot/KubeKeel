@@ -1,0 +1,379 @@
+@page "/helm"
+@using KubeKeel.Helm
+@implements IDisposable
+@inject IKubernetesClientService KubernetesClientService
+@inject IClusterManager ClusterManager
+@inject IClipboardService ClipboardService
+@inject StatusBarState StatusBar
+@inject IJSRuntime JS
+
+@* a full-height column, like the resource lists, so the grid and details panel reach the status bar *@
+<div class="helm-page">
+<div class="helm-header">
+    <PageHeading>Helm Releases</PageHeading>
+    <FluentButton OnClick="LoadAsync" Disabled="@_loading" Title="Reload">
+        <FluentIcon Value="@(new Icons.Regular.Size16.ArrowClockwise())" />
+    </FluentButton>
+    @* the release count is in the status bar *@
+</div>
+
+@if (_error is not null)
+{
+    <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
+}
+else if (_loading && _releases.Count == 0)
+{
+    <FluentProgress />
+}
+else if (_releases.Count == 0)
+{
+    <div class="helm-empty">No Helm releases here. (Read from Helm's own storage: Secrets or ConfigMaps labelled owner=helm.)</div>
+}
+else
+{
+    <div class="helm-split">
+        <div class="helm-list">
+            @* the same grid as Clusters and the resource lists, so every list looks alike *@
+            @* sized like the resource lists (see GridWidths): with the details panel open it scrolls sideways rather than
+               cutting the columns short; no Namespace column when one namespace is shown (keyed, so the grid is
+               rebuilt when that changes) *@
+            <FluentDataGrid @key="@(_namespace ?? "*")" TGridItem="HelmReleaseHistory" Items="@_releaseItems" ItemKey="@(h => h.Latest.Key)"
+                            GridTemplateColumns="@_gridTemplate" ResizableColumns="true"
+                            OnRowClick="@(row => { if (row.Item is { } h) Select(h); })" RowClass="@ReleaseRowClass">
+                <PropertyColumn Title="Name" Property="@(h => h.Latest.Name)" Sortable="true" IsDefaultSortColumn="true" />
+                @if (_namespace is null)
+                {
+                    <PropertyColumn Title="Namespace" Property="@(h => h.Latest.Namespace)" Sortable="true" />
+                }
+                <PropertyColumn Title="Revision" Property="@(h => h.Latest.Revision)" Sortable="true" />
+                <TemplateColumn Title="Status" Sortable="true" SortBy="@(GridSort<HelmReleaseHistory>.ByAscending(h => h.Latest.Status))">
+                    <span class="@StatusClass(context.Latest)">@(context.Latest.IsFailed ? "✗ " : context.Latest.IsPending ? "⚠ " : "")@context.Latest.Status</span>
+                </TemplateColumn>
+                <PropertyColumn Title="Chart" Property="@(h => h.Latest.ChartLabel)" Sortable="true" />
+                <PropertyColumn Title="App Version" Property="@(h => h.Latest.AppVersion)" Sortable="true" />
+                <TemplateColumn Title="Updated" Sortable="true" SortBy="@(GridSort<HelmReleaseHistory>.ByDescending(h => h.Latest.LastDeployed ?? DateTimeOffset.MinValue))">
+                    <span title="@context.Latest.LastDeployed?.ToLocalTime().ToString("G")">@Ago(context.Latest.LastDeployed)</span>
+                </TemplateColumn>
+            </FluentDataGrid>
+        </div>
+
+        @if (_selected is { } selected)
+        {
+            var release = _revision ?? selected.Latest;
+            @* drag to resize the panel (remembered), like the resource lists' details panel *@
+            <div class="helm-splitter" @ref="_splitter" title="Drag to resize"></div>
+            <div class="helm-details" @ref="_panel">
+                <div class="helm-details-header">
+                    <div class="helm-title">
+                        <div class="helm-kind">Helm release · @release.Namespace</div>
+                        <div class="helm-name">@release.Name <span class="helm-rev">revision @release.Revision@(release == selected.Latest ? "" : " (older)")</span></div>
+                    </div>
+                    <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => { _selected = null; _revision = null; })" Title="Close">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" />
+                    </FluentButton>
+                </div>
+
+                @* changes go through the helm CLI (a dialog confirms, with a dry run); rolling back targets the revision
+                   being viewed, or the one before when viewing the latest *@
+                <div class="helm-actions">
+                    @if ((release == selected.Latest ? Previous(selected, release) : release) is { } target)
+                    {
+                        <FluentButton Appearance="Appearance.Outline" OnClick="@(() => _action = (target.Revision, target))"
+                                      Title="@($"helm rollback {release.Name} {target.Revision}")">Roll back to revision @target.Revision</FluentButton>
+                    }
+                    <FluentButton Appearance="Appearance.Outline" Class="danger-outline" OnClick="@(() => _action = (null, null))"
+                                  Title="@($"helm uninstall {release.Name}")">Uninstall</FluentButton>
+                </div>
+
+                @if (_action is { } action)
+                {
+                    <HelmActionDialog Release="selected.Latest" ContextName="@(_context!)" Revision="action.Revision" Target="action.Target"
+                                      OnClose="OnActionClosedAsync" />
+                }
+
+                <FluentTabs @bind-ActiveTabId="_tab" Size="TabSize.Medium">
+                    <FluentTab Id="overview" Label="Overview" />
+                    <FluentTab Id="resources" Label="Resources" />
+                    <FluentTab Id="values" Label="Values" />
+                    <FluentTab Id="manifest" Label="Manifest" />
+                    <FluentTab Id="changes" Label="Changes" />
+                    <FluentTab Id="history" Label="@($"History ({selected.Revisions.Count})")" />
+                </FluentTabs>
+
+                <div class="dialog-command"><CommandButton Command="@Command(release)" /></div>
+
+                <div class="helm-body">
+                    @switch (_tab)
+                    {
+                        case "values":
+                            @if (release.Values.Length == 0)
+                            {
+                                <div class="helm-empty">No user-supplied values: this revision uses the chart's defaults.</div>
+                            }
+                            else
+                            {
+                                <YamlEditor @key="@($"values|{release.StorageName}")" Value="@release.Values" ReadOnly="true" />
+                            }
+                            break;
+                        case "manifest":
+                            <YamlEditor @key="@($"manifest|{release.StorageName}")" Value="@release.Manifest" ReadOnly="true" />
+                            break;
+                        case "resources":
+                            <HelmResources Release="release" ContextName="@(_context!)" />
+                            break;
+                        case "changes":
+                            @if (Previous(selected, release) is not { } previous)
+                            {
+                                <div class="helm-empty">Revision @release.Revision is the first Helm still keeps, so there's nothing to compare it with.</div>
+                            }
+                            else
+                            {
+                                <div class="helm-changes-toolbar">
+                                    <span>Revision @previous.Revision → @release.Revision</span>
+                                    <FluentSwitch @bind-Value="_compareManifest" Label="Manifest (off: values)" />
+                                </div>
+                                <div class="helm-changes">
+                                    @if (_compareManifest)
+                                    {
+                                        <YamlDiff @key="@($"m|{previous.StorageName}|{release.StorageName}")" Original="@previous.Manifest" Modified="@release.Manifest" />
+                                    }
+                                    else
+                                    {
+                                        <YamlDiff @key="@($"v|{previous.StorageName}|{release.StorageName}")" Original="@previous.Values" Modified="@release.Values" />
+                                    }
+                                </div>
+                            }
+                            break;
+                        case "history":
+                            <table class="mini">
+                                <thead><tr><th>Revision</th><th>Updated</th><th>Status</th><th>Chart</th><th>App Version</th><th>Description</th></tr></thead>
+                                <tbody>
+                                    @foreach (var r in selected.Revisions)
+                                    {
+                                        <tr class="@(r == release ? "selected-row" : "")" @onclick="@(() => { _revision = r == selected.Latest ? null : r; _tab = "overview"; })"
+                                            title="Show this revision">
+                                            <td>@r.Revision</td>
+                                            <td title="@r.LastDeployed?.ToLocalTime().ToString("G")">@Ago(r.LastDeployed)</td>
+                                            <td class="@StatusClass(r)">@r.Status</td>
+                                            <td>@r.ChartLabel</td>
+                                            <td>@r.AppVersion</td>
+                                            <td>@r.Description</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                            break;
+                        default:
+                            <table class="mini helm-facts">
+                                <tbody>
+                                    <tr><th>Status</th><td class="@StatusClass(release)">@release.Status</td></tr>
+                                    <tr><th>Chart</th><td>@release.ChartLabel</td></tr>
+                                    <tr><th>App version</th><td>@release.AppVersion</td></tr>
+                                    <tr><th>First deployed</th><td>@release.FirstDeployed?.ToLocalTime().ToString("G")</td></tr>
+                                    <tr><th>Last deployed</th><td>@release.LastDeployed?.ToLocalTime().ToString("G")</td></tr>
+                                    <tr><th>Description</th><td>@release.Description</td></tr>
+                                    <tr><th>Stored in</th><td>@release.Storage @release.StorageName</td></tr>
+                                </tbody>
+                            </table>
+                            @if (!string.IsNullOrWhiteSpace(release.Notes))
+                            {
+                                <h4>Notes</h4>
+                                <pre class="helm-notes">@release.Notes</pre>
+                            }
+                            break;
+                    }
+                </div>
+            </div>
+        }
+    </div>
+}
+</div>
+
+<style>
+    .helm-header { display: flex; align-items: center; gap: 8px; }
+    .helm-header .kp-page-heading { margin-right: 8px; }
+    .helm-kind { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .helm-empty { color: var(--neutral-foreground-hint); margin-top: 8px; }
+    .helm-page { height: calc(100vh - var(--kp-header) - var(--kp-status)); display: flex; flex-direction: column; min-height: 0; }
+    .helm-split { display: flex; flex: 1; min-height: 0; }
+    .helm-list { flex: 1; min-width: 0; overflow: auto; }
+    /* padded off the splitter, like the resource details drawer */
+    .helm-details { flex: none; width: 50%; min-width: 380px; display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 0 4px 0 12px; box-sizing: border-box; }
+    .helm-splitter { width: 6px; flex: none; cursor: col-resize; background: var(--neutral-stroke-divider-rest); border-radius: 3px; margin: 0 2px; }
+    .helm-splitter:hover { background: var(--accent-fill-rest); }
+    .helm-details-header { display: flex; align-items: center; }
+    .helm-title { flex: 1; min-width: 0; }
+    .helm-name { font-size: 16px; font-weight: 600; }
+    .helm-rev { font-size: 12px; font-weight: normal; color: var(--neutral-foreground-hint); }
+    .helm-body { flex: 1; min-height: 0; overflow: auto; }
+    .helm-command { display: flex; align-items: center; gap: 6px; background: var(--neutral-layer-2); border-radius: 4px; padding: 4px 4px 4px 10px; }
+    .helm-command code { flex: 1; font-size: 12px; overflow-wrap: anywhere; }
+    .helm-facts th { text-align: left; white-space: nowrap; padding-right: 16px; }
+    .helm-notes { white-space: pre-wrap; font-size: 12px; background: var(--neutral-layer-2); padding: 8px; border-radius: 4px; }
+    .helm-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .danger-outline::part(control) { color: var(--kp-bad); }
+    .helm-changes-toolbar { display: flex; align-items: center; gap: 16px; font-size: 13px; margin-bottom: 6px; }
+    .helm-changes { height: calc(100% - 40px); min-height: 300px; }
+    .status-failed { color: var(--kp-bad); }
+    .status-pending { color: var(--kp-warn); }
+    .status-deployed { color: var(--kp-ok); }
+    .selected-row { background: var(--neutral-fill-secondary-rest); }
+</style>
+
+@code {
+    private string? _context;
+    private string? _namespace;
+    private IReadOnlyList<HelmReleaseHistory> _releases = [];
+
+    // the grid's rows: a new IQueryable only when the releases change (a new one makes the grid re-sort)
+    private IQueryable<HelmReleaseHistory> _releaseItems = Enumerable.Empty<HelmReleaseHistory>().AsQueryable();
+
+    // the grid's column sizes (see GridWidths), from the releases shown
+    private string? _gridTemplate;
+
+    private void ShowReleases()
+    {
+        _releaseItems = _releases.AsQueryable();
+        var latest = _releases.Select(h => h.Latest).ToList();
+        _gridTemplate = GridWidths.Template(
+            GridWidths.Track("Name", latest.Select(r => r.Name), wide: true),
+            _namespace is null ? GridWidths.Track("Namespace", latest.Select(r => r.Namespace)) : null,
+            GridWidths.Track("Revision", latest.Select(r => r.Revision.ToString())),
+            GridWidths.Track("Status", latest.Select(r => (r.IsFailed || r.IsPending ? "✗ " : "") + r.Status)),
+            GridWidths.Track("Chart", latest.Select(r => r.ChartLabel)),
+            GridWidths.Track("App Version", latest.Select(r => r.AppVersion)),
+            GridWidths.Track("Updated", latest.Select(r => Ago(r.LastDeployed))));
+    }
+
+    private string? ReleaseRowClass(HelmReleaseHistory h) => _selected?.Latest.Key == h.Latest.Key ? "selected-row" : null;
+    private HelmReleaseHistory? _selected;
+    private HelmRelease? _revision; // an older revision picked from History; null = latest
+    private string _tab = "overview";
+    private bool _compareManifest;
+
+    // the open rollback (Revision set) or uninstall (null) dialog
+    private (int? Revision, HelmRelease? Target)? _action;
+
+    private async Task OnActionClosedAsync(bool changed)
+    {
+        _action = null;
+        if (changed)
+        {
+            _revision = null; // show the new latest revision
+            _tab = "overview";
+            await LoadAsync();
+        }
+    }
+
+    // the revision before this one (revisions are newest first), if Helm still keeps it
+    private static HelmRelease? Previous(HelmReleaseHistory history, HelmRelease release) =>
+        history.Revisions.Where(r => r.Revision < release.Revision).MaxBy(r => r.Revision);
+    private bool _loading;
+    private string? _error;
+    private CancellationTokenSource? _load;
+
+    protected override async Task OnInitializedAsync()
+    {
+        KubernetesClientService.NamespaceChanged += OnScopeChanged;
+        KubernetesClientService.ContextChanged += OnScopeChanged;
+        await LoadAsync();
+    }
+
+    private void OnScopeChanged(object? sender, EventArgs e) => InvokeAsync(LoadAsync);
+
+    // releases embed the whole chart, so they're loaded on demand rather than watched
+    private async Task LoadAsync()
+    {
+        _load?.Cancel();
+        var load = _load = new CancellationTokenSource();
+        _context = string.IsNullOrEmpty(KubernetesClientService.GetCurrentContext()) ? null : KubernetesClientService.GetCurrentContext();
+        _namespace = string.IsNullOrEmpty(KubernetesClientService.GetCurrentNamespace()) ? null : KubernetesClientService.GetCurrentNamespace();
+        _error = null;
+
+        if (_context is null)
+        {
+            _error = "No cluster context is selected. Pick one on the Clusters page.";
+            _releases = [];
+            ShowReleases();
+            return;
+        }
+
+        _loading = true;
+        StateHasChanged();
+        try
+        {
+            _releases = await HelmReleases.ListAsync(ClusterManager.GetConnection(_context).Api, _namespace, load.Token);
+            ShowReleases();
+
+            // keep the open release (and revision) across a reload, on its fresh data
+            _selected = _selected is null ? null : _releases.FirstOrDefault(r => r.Latest.Key == _selected.Latest.Key);
+            _revision = _revision is null || _selected is null ? null : _selected.Revisions.FirstOrDefault(r => r.Revision == _revision.Revision);
+        }
+        catch (OperationCanceledException) when (load.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception e)
+        {
+            _error = $"Couldn't read Helm releases: {e.Message}";
+            _releases = [];
+            ShowReleases();
+        }
+
+        _loading = false;
+        StateHasChanged();
+    }
+
+    private void Select(HelmReleaseHistory history)
+    {
+        _selected = _selected?.Latest.Key == history.Latest.Key ? null : history;
+        _revision = null;
+    }
+
+    private string Command(HelmRelease r) => _tab switch
+    {
+        "values" => HelmReleases.HelmCommand("get values", r, $"--revision {r.Revision}"),
+        "manifest" => HelmReleases.HelmCommand("get manifest", r, $"--revision {r.Revision}"),
+        "history" => HelmReleases.HelmCommand("history", r),
+        "changes" => HelmReleases.HelmCommand("get values", r, $"--revision {r.Revision}"),
+        "resources" => HelmReleases.HelmCommand("get manifest", r, $"--revision {r.Revision}"),
+        _ => HelmReleases.HelmCommand("status", r, $"--revision {r.Revision}")
+    };
+
+    private static string StatusClass(HelmRelease r) =>
+        r.IsFailed ? "status-failed" : r.IsPending ? "status-pending" : r.Status == "deployed" ? "status-deployed" : "";
+
+    private static string Ago(DateTimeOffset? time) => time is { } t ? ((DateTime?)t.UtcDateTime).ToAge() : "";
+
+    private ElementReference _splitter;
+    private ElementReference _panel;
+    private bool _splitterAttached;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // the panel (and its splitter) come and go with the selection: attach each time it appears
+        if (_selected is null)
+        {
+            _splitterAttached = false;
+        }
+        else if (!_splitterAttached)
+        {
+            _splitterAttached = true;
+            await JS.InvokeVoidAsync("KubeKeel.splitter.attach", _splitter, _panel, "KubeKeel.helmDetailsWidth", 380);
+        }
+    }
+
+    protected override void OnAfterRender(bool firstRender) =>
+        StatusBar.SetPage(this, _loading
+            ? new PageStatus("Loading Helm releases…", PageStatusKind.Loading)
+            : new PageStatus($"{_releases.Count} Helm release{(_releases.Count == 1 ? "" : "s")}", PageStatusKind.Neutral,
+                "Read when the page opens (releases embed whole charts, so they aren't watched); use reload to refresh."));
+
+    public void Dispose()
+    {
+        StatusBar.SetPage(this, null);
+        KubernetesClientService.NamespaceChanged -= OnScopeChanged;
+        KubernetesClientService.ContextChanged -= OnScopeChanged;
+        _load?.Cancel();
+    }
+}

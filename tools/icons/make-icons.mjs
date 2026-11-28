@@ -8,9 +8,9 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..");
-const desktop = join(root, "src", "KubePilot.Desktop");
+const desktop = join(root, "src", "KubeKeel.Desktop");
 const appIcon = join(desktop, "appicon.svg");
-const mark = join(root, "src", "KubePilot.UI", "wwwroot", "img", "kubepilot.svg");
+const mark = join(root, "src", "KubeKeel.UI", "wwwroot", "img", "KubeKeel.svg");
 
 const render = (file, size) => new Resvg(readFileSync(file), { fitTo: { mode: "width", value: size } }).render().asPng();
 

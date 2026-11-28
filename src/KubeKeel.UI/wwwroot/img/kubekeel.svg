@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 256 256" role="img" aria-label="KubeKeel">
+  <!-- KubeKeel mark: an eight-spoke ship's wheel whose hub is a compass. For light or dark backgrounds. -->
+  <defs>
+    <g id="spoke">
+      <line x1="128" y1="128" x2="128" y2="26" stroke-width="12" stroke-linecap="round"/>
+      <circle cx="128" cy="20" r="13"/>
+    </g>
+  </defs>
+
+  <g fill="#326CE5" stroke="#326CE5">
+    <use xlink:href="#spoke"/>
+    <use xlink:href="#spoke" transform="rotate(45 128 128)"/>
+    <use xlink:href="#spoke" transform="rotate(90 128 128)"/>
+    <use xlink:href="#spoke" transform="rotate(135 128 128)"/>
+    <use xlink:href="#spoke" transform="rotate(180 128 128)"/>
+    <use xlink:href="#spoke" transform="rotate(225 128 128)"/>
+    <use xlink:href="#spoke" transform="rotate(270 128 128)"/>
+    <use xlink:href="#spoke" transform="rotate(315 128 128)"/>
+  </g>
+
+  <!-- rim, and the compass face inside it -->
+  <circle cx="128" cy="128" r="72" fill="#FFFFFF" stroke="#326CE5" stroke-width="18"/>
+
+  <!-- cardinal ticks -->
+  <g stroke="#326CE5" stroke-width="6" stroke-linecap="round">
+    <line x1="128" y1="70" x2="128" y2="80"/>
+    <line x1="186" y1="128" x2="176" y2="128"/>
+    <line x1="128" y1="186" x2="128" y2="176"/>
+    <line x1="70" y1="128" x2="80" y2="128"/>
+  </g>
+
+  <!-- the needle, heading north-west -->
+  <g transform="rotate(-30 128 128)">
+    <polygon points="128,72 144,128 112,128" fill="#F2683C"/>
+    <polygon points="128,184 144,128 112,128" fill="#1F3F8F"/>
+  </g>
+  <circle cx="128" cy="128" r="8" fill="#FFFFFF" stroke="#1F3F8F" stroke-width="4"/>
+</svg>

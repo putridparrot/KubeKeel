@@ -7,7 +7,7 @@
        Helm release (two revisions, so history and rollback have something to show).
     2. Writes a kubeconfig holding only that cluster's context, set to the demo namespace, so nothing else of yours
        (other clusters, contexts or namespaces) can appear in the pictures.
-    3. Runs KubePilot.Screenshots: the app's UI hosted locally, captured with headless Edge or Chrome. Light theme
+    3. Runs KubeKeel.Screenshots: the app's UI hosted locally, captured with headless Edge or Chrome. Light theme
        (it stands out on the dark website), plus a dark-theme Overview for the site's Light/Dark switch.
 
     Give the demo a few minutes after the first apply: the crash-looping worker needs a few restarts and the events
@@ -59,7 +59,7 @@ kubectl config set-context $Context --namespace $namespace | Out-Null
 Remove-Item Env:KUBECONFIG
 
 $out = Join-Path $root "website/img/screens"
-$project = "$PSScriptRoot/KubePilot.Screenshots"
+$project = "$PSScriptRoot/KubeKeel.Screenshots"
 $onlyArgs = if ($Only.Count) { @("--only", ($Only -join ",")) } else { @() }
 
 dotnet run --project $project -c Release -- --kubeconfig $kubeconfig --out $out @onlyArgs
