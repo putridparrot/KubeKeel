@@ -1,0 +1,160 @@
+@page "/port-forwards"
+@implements IDisposable
+@inject PortForwardManager Forwards
+@inject IClipboardService ClipboardService
+@inject IExternalBrowser Browser
+
+<h3>Port Forwards</h3>
+
+<p class="pf-intro">
+    Forwards run until stopped or KubePilot exits. Start one from the drawer of a Pod, Service or workload (Port forward).
+</p>
+
+@if (_error is not null)
+{
+    <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="true" OnDismissed="@(() => _error = null)">@_error</FluentMessageBar>
+}
+
+@if (_forwards.Count == 0)
+{
+    <div class="pf-empty">No port forwards are running.</div>
+}
+else
+{
+    <div class="pf-toolbar">
+        <FluentButton OnClick="StopAllAsync">Stop all</FluentButton>
+    </div>
+
+    <table class="mini pf-table">
+        <thead>
+            <tr><th>Local</th><th>Target</th><th>Context / namespace</th><th>Pod</th><th>Connections</th><th>Sent</th><th>Received</th><th>Started</th><th></th></tr>
+        </thead>
+        <tbody>
+            @foreach (var forward in _forwards)
+            {
+                <tr>
+                    <td class="mono">@forward.Url</td>
+                    <td>@forward.Request.Target:@forward.Request.RemotePort</td>
+                    <td>@forward.Request.ContextName / @forward.Request.Namespace</td>
+                    <td>@(forward.LastPod ?? "—")</td>
+                    <td>@forward.ActiveConnections active · @forward.TotalConnections total</td>
+                    <td>@Bytes(forward.BytesToPod)</td>
+                    <td>@Bytes(forward.BytesFromPod)</td>
+                    <td title="@forward.Started.ToLocalTime().ToString("G")">@Ago(forward.Started) ago</td>
+                    <td class="pf-buttons">
+                        <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => Open(forward.Url))" Title="Open in browser">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Open())" />
+                        </FluentButton>
+                        <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(forward.Url))" Title="Copy URL">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
+                        </FluentButton>
+                        <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(Kubectl(forward)))" Title="Copy the kubectl command">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Code())" />
+                        </FluentButton>
+                        <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => Forwards.StopAsync(forward.Id))" Title="Stop">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Stop())" />
+                        </FluentButton>
+                    </td>
+                </tr>
+                @if (forward.LastError is not null)
+                {
+                    <tr class="pf-error"><td></td><td colspan="8">Last connection failed: @forward.LastError</td></tr>
+                }
+            }
+        </tbody>
+    </table>
+}
+
+<style>
+    .pf-intro, .pf-empty { color: var(--neutral-foreground-hint); }
+    .pf-toolbar { margin-bottom: 8px; }
+    .pf-table .mono { font-family: Consolas, "Cascadia Mono", Menlo, monospace; }
+    .pf-table .pf-buttons { white-space: nowrap; }
+    .pf-table .pf-error td { color: var(--warning, #d83b01); font-size: 12px; }
+</style>
+
+@code {
+    private IReadOnlyList<PortForward> _forwards = [];
+    private string? _error;
+    private readonly CancellationTokenSource _disposed = new();
+
+    protected override void OnInitialized()
+    {
+        Refresh();
+        Forwards.Changed += OnChanged;
+        _ = TickAsync(_disposed.Token); // byte counters change without a Changed event
+    }
+
+    private void OnChanged(object? sender, EventArgs e) => InvokeAsync(() =>
+    {
+        Refresh();
+        StateHasChanged();
+    });
+
+    private void Refresh() => _forwards = Forwards.Forwards.OrderBy(f => f.LocalPort).ToList();
+
+    private async Task TickAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                if (_forwards.Count > 0)
+                {
+                    await InvokeAsync(StateHasChanged);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // disposed
+        }
+    }
+
+    private async Task StopAllAsync()
+    {
+        foreach (var forward in _forwards)
+        {
+            await Forwards.StopAsync(forward.Id);
+        }
+    }
+
+    private void Open(string url)
+    {
+        try
+        {
+            Browser.Open(url);
+        }
+        catch (Exception e)
+        {
+            _error = $"Couldn't open a browser: {e.Message}";
+        }
+    }
+
+    private static string Kubectl(PortForward f) =>
+        PortForwardTargets.Kubectl(f.Request.ContextName, f.Request.Namespace, f.Request.Target, f.LocalPort, f.Request.RemotePort);
+
+    private static string Bytes(long bytes) => bytes switch
+    {
+        < 1024 => $"{bytes} B",
+        < 1024 * 1024 => $"{bytes / 1024.0:0.#} KiB",
+        < 1024L * 1024 * 1024 => $"{bytes / (1024.0 * 1024):0.#} MiB",
+        _ => $"{bytes / (1024.0 * 1024 * 1024):0.##} GiB"
+    };
+
+    private static string Ago(DateTimeOffset started)
+    {
+        var age = DateTimeOffset.UtcNow - started;
+        return age.TotalMinutes < 1 ? $"{(int)age.TotalSeconds}s"
+            : age.TotalHours < 1 ? $"{(int)age.TotalMinutes}m"
+            : $"{(int)age.TotalHours}h{age.Minutes}m";
+    }
+
+    public void Dispose()
+    {
+        Forwards.Changed -= OnChanged;
+        _disposed.Cancel();
+        _disposed.Dispose();
+    }
+}

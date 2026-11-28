@@ -17,6 +17,10 @@ public interface IKubernetesClientService
     /// <summary>Raised after <see cref="UseContext"/> changes the active context or namespace.</summary>
     event EventHandler? ContextChanged;
 
+    /// <summary>Raised when the active namespace changes (by <see cref="SetNamespace"/> or <see cref="UseContext"/>).</summary>
+    event EventHandler? NamespaceChanged;
+
+    /// <summary>Sets the namespace every view filters to; null or "" means all namespaces.</summary>
     void SetNamespace(string? ns = null);
     string GetCurrentNamespace();
 

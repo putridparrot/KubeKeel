@@ -94,6 +94,30 @@ public class KubernetesClientServiceTests
     }
 
     [Fact]
+    public void NamespaceChanged_IsRaisedOnlyWhenTheNamespaceChanges()
+    {
+        using var temp = new TempKubeConfig();
+        var a = temp.Write("a", TempKubeConfig.SingleContext("a", "ca", "ua"));
+        var b = temp.Write("b", TempKubeConfig.SingleContext("b", "cb", "ub"));
+        using var manager = new ClusterManager([a, b]);
+        var service = new KubernetesClientService(manager);
+        var namespaces = new List<string>();
+        var contextChanges = 0;
+        service.NamespaceChanged += (_, _) => namespaces.Add(service.GetCurrentNamespace());
+        service.ContextChanged += (_, _) => contextChanges++;
+
+        service.SetNamespace("shop");
+        service.SetNamespace("shop"); // same: no event
+        service.SetNamespace("");     // all namespaces
+        service.SetNamespace(null);   // still all: no event
+        service.UseContext("b");      // context changes, namespace stays "all": no namespace event
+        service.UseContext("b", "x");
+
+        Assert.Equal(["shop", "", "x"], namespaces);
+        Assert.Equal(2, contextChanges); // SetNamespace never raises ContextChanged
+    }
+
+    [Fact]
     public async Task Requests_ToUnreachableCluster_FailInsteadOfThrowing()
     {
         using var temp = new TempKubeConfig();

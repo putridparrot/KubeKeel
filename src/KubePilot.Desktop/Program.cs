@@ -22,6 +22,7 @@ internal static class Program
 #endif
         });
         builder.Services.AddKubePilotUI();
+        builder.Services.AddSingleton<KubePilot.Services.IExternalBrowser, ExternalBrowser>();
 
         builder.RootComponents.Add<Routes>("#app");
 

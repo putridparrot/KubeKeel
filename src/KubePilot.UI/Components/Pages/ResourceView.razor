@@ -22,10 +22,10 @@ else
     <ListComponent Title="@_type.Title" IsLoading="@(watcher.Status == WatcherStatus.Starting)" KubectlHint="@KubectlHint"
                    Selected="@_selected" ShowYaml="false" OnRefresh="Refresh">
         <Actions>
+            @* the namespace is picked in the nav and applies to every view *@
             @if (_type.Namespaced)
             {
-                <FluentCombobox Autocomplete="ComboboxAutocomplete.Both" Placeholder="All namespaces" Height="200px" TOption="string"
-                                Items="@_namespaces" Value="@(_namespace ?? string.Empty)" SelectedOptionChanged="OnNamespaceChanged" />
+                <span class="ns-scope" title="Change the namespace in the navigation panel">@(_namespace is null ? "All namespaces" : $"Namespace: {_namespace}")</span>
             }
 
             <FluentSearch @bind-Value="_filter" @oninput="OnFilterInput" Placeholder="Filter by name..." />
@@ -125,6 +125,12 @@ else
         overflow: hidden;
     }
 
+    .ns-scope {
+        font-size: 12px;
+        color: var(--neutral-foreground-hint);
+        white-space: nowrap;
+    }
+
     .watch-status {
         display: inline-flex;
         align-items: center;
@@ -169,12 +175,14 @@ else
     private WatcherLease? _lease;
     private IReadOnlyList<KubeObject> _snapshot = [];
     private long _renderedVersion = -1;
+    private ResourceType? _metricsType;
+    private WatcherLease? _metricsLease;
+    private long _renderedMetricsVersion = -1;
     private KubeObject? _selected;
     private bool _selectedDeleted;
     private string? _pendingSelect;
     private string? _lastSelectParameter;
     private string? _namespace;
-    private string[] _namespaces = [];
     private string _filter = string.Empty;
     private string? _error;
     private ElementReference _splitter;
@@ -199,6 +207,7 @@ else
 
     protected override void OnInitialized()
     {
+        KubernetesClientService.NamespaceChanged += OnNamespaceChanged;
         _ = RenderLoopAsync(_disposed.Token);
     }
 
@@ -254,15 +263,20 @@ else
         }
 
         _columns = await ColumnResolver.GetColumnsAsync(context, type, _disposed.Token);
+
+        // pods and nodes get CPU/Memory columns when the cluster runs metrics-server (kubectl top)
+        _metricsType = type is { IsCore: true, Kind: "Pod" or "Node" }
+            ? _discovery.Types.FirstOrDefault(t => t.Group == ResourceMetrics.Group && t.Plural == type.Plural && t.CanList)
+            : null;
+        if (_metricsType is not null)
+        {
+            _columns = ResourceMetrics.InsertColumns(_columns, ResourceMetrics.Columns(type, MetricsFor));
+        }
+
         _defaultSortColumn = _columns.FirstOrDefault(c => c.DefaultSort) ?? _columns.FirstOrDefault(c => c.Title == "Name");
         _type = type;
         _namespace = type.Namespaced ? NullIfEmpty(KubernetesClientService.GetCurrentNamespace()) : null;
         Acquire();
-
-        if (type.Namespaced)
-        {
-            _namespaces = await KubernetesClientService.GetNamespaceNamesAsync();
-        }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -282,14 +296,18 @@ else
     {
         ReleaseLease();
 
-        // an owner link may point into a namespace the list is currently filtered away from
+        // an owner link may point into another namespace: switch the app to it (set ours first, so the
+        // NamespaceChanged this raises is a no-op here)
         if (_pendingSelect is { } pending && _type!.Namespaced && _namespace is not null &&
             pending.Contains('/') && pending[..pending.IndexOf('/')] != _namespace)
         {
-            _namespace = null;
+            _namespace = pending[..pending.IndexOf('/')];
+            KubernetesClientService.SetNamespace(_namespace);
         }
 
         _lease = WatcherPool.Acquire(_context!, _type!, _namespace);
+        _metricsLease = _metricsType is null ? null : WatcherPool.Acquire(_context!, _metricsType, _namespace); // polled
+        _renderedMetricsVersion = _metricsLease?.Watcher.Version ?? -1;
         _snapshot = _lease.Watcher.Snapshot();
         _renderedVersion = _lease.Watcher.Version;
         _selected = null;
@@ -311,8 +329,13 @@ else
     {
         _lease?.Dispose();
         _lease = null;
+        _metricsLease?.Dispose();
+        _metricsLease = null;
         _snapshot = [];
     }
+
+    private KubeObject? MetricsFor(string key) =>
+        _metricsLease?.Watcher.TryGet(key, out var metrics) == true ? metrics : null;
 
     // Watch events can arrive many times a second; re-render at most every 250ms, and only if something changed.
     private async Task RenderLoopAsync(CancellationToken cancellationToken)
@@ -325,12 +348,26 @@ else
                 await InvokeAsync(() =>
                 {
                     var watcher = _lease?.Watcher;
-                    if (watcher is null || watcher.Version == _renderedVersion)
+                    if (watcher is null)
                     {
                         return;
                     }
 
+                    // fresh metrics only need a re-render (the columns read them on render)
+                    var metricsVersion = _metricsLease?.Watcher.Version ?? -1;
+                    if (watcher.Version == _renderedVersion)
+                    {
+                        if (metricsVersion != _renderedMetricsVersion)
+                        {
+                            _renderedMetricsVersion = metricsVersion;
+                            StateHasChanged();
+                        }
+
+                        return;
+                    }
+
                     _renderedVersion = watcher.Version;
+                    _renderedMetricsVersion = metricsVersion;
                     _snapshot = watcher.Snapshot();
                     TrySelectPending();
 
@@ -358,18 +395,19 @@ else
         }
     }
 
-    private void OnNamespaceChanged(string? ns)
+    // the nav's namespace picker changed the app-wide namespace
+    private void OnNamespaceChanged(object? sender, EventArgs e) => InvokeAsync(() =>
     {
-        var value = NullIfEmpty(ns);
-        if (value == _namespace)
+        var value = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
+        if (_type is not { Namespaced: true } || _context is null || value == _namespace)
         {
             return;
         }
 
         _namespace = value;
-        KubernetesClientService.SetNamespace(value); // carry the choice over to other views
         Acquire();
-    }
+        StateHasChanged();
+    });
 
     private void OnFilterInput(ChangeEventArgs args)
     {
@@ -407,6 +445,7 @@ else
 
     public async ValueTask DisposeAsync()
     {
+        KubernetesClientService.NamespaceChanged -= OnNamespaceChanged;
         await _disposed.CancelAsync();
         ReleaseLease();
         _disposed.Dispose();

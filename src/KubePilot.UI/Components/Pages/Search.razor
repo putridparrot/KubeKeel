@@ -1,0 +1,204 @@
+@page "/search"
+@implements IDisposable
+@inject IKubernetesClientService KubernetesClientService
+@inject IClusterManager ClusterManager
+@inject IApiDiscovery Discovery
+
+<h3>Search</h3>
+
+<div class="search-toolbar">
+    <FluentSearch @ref="_box" Value="@_query" @oninput="OnInput" Placeholder="Name, or kind and name: deploy web, svc api..."
+                  Style="flex: 1; max-width: 520px" AutoComplete="off" />
+    <FluentButton OnClick="ReloadAsync" Disabled="@_loading" Title="Load the names again">
+        <FluentIcon Value="@(new Icons.Regular.Size16.ArrowClockwise())" />
+    </FluentButton>
+    <span class="search-status">
+        @if (_loading)
+        {
+            <span>Loading names… @_loadedTypes / @_totalTypes types</span>
+        }
+        else if (_context is not null)
+        {
+            <span title="Names are loaded once; reload to pick up changes">
+                @_items.Count.ToString("N0") objects in @_loadedTypes types · @(_namespace is null ? "all namespaces" : $"namespace {_namespace} (plus cluster-scoped)")
+            </span>
+        }
+    </span>
+</div>
+
+@if (_error is not null)
+{
+    <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
+}
+
+@if (_problems.Count > 0)
+{
+    <details class="search-problems">
+        <summary>@_problems.Count type@(_problems.Count == 1 ? "" : "s") couldn't be searched fully</summary>
+        <ul>
+            @foreach (var (type, problem) in _problems)
+            {
+                <li><strong>@type.KubectlName</strong>: @problem</li>
+            }
+        </ul>
+    </details>
+}
+
+@if (!string.IsNullOrWhiteSpace(_query))
+{
+    @if (_results.Count == 0)
+    {
+        <div class="search-empty">@(_loading ? "Nothing yet…" : "Nothing matches.")</div>
+    }
+    else
+    {
+        <table class="mini search-results">
+            <thead><tr><th>Kind</th><th>Name</th><th>Namespace</th><th>Age</th></tr></thead>
+            <tbody>
+                @foreach (var hit in _results.Take(MaxShown))
+                {
+                    <tr>
+                        <td title="@hit.Type.GroupVersion">@hit.Type.Kind</td>
+                        <td><a href="@($"{hit.Type.RoutePath}?select={Uri.EscapeDataString(hit.Key)}")">@hit.Name</a></td>
+                        <td>@hit.Namespace</td>
+                        <td>@(hit.Created is { } created ? ((DateTime?)created.UtcDateTime).ToAge() : "")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        @if (_results.Count > MaxShown)
+        {
+            <div class="search-empty">Showing @MaxShown of @_results.Count.ToString("N0") matches; type more to narrow it down.</div>
+        }
+    }
+}
+else if (_context is not null)
+{
+    <div class="search-empty">
+        Type part of a name. Add a kind to narrow it: <code>deploy web</code>, <code>svc api</code>, <code>cm config</code>.
+    </div>
+}
+
+<style>
+    .search-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+    .search-status { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .search-empty { color: var(--neutral-foreground-hint); margin-top: 8px; }
+    .search-problems { font-size: 12px; color: var(--warning, #d83b01); margin-bottom: 8px; }
+    .search-results { width: 100%; }
+</style>
+
+@code {
+    private const int MaxShown = 500;
+
+    private FluentSearch? _box;
+    private string _query = string.Empty;
+    private string? _context;
+    private string? _namespace;
+    private readonly List<SearchHit> _items = [];
+    private List<SearchHit> _results = [];
+    private List<(ResourceType Type, string Problem)> _problems = [];
+    private bool _loading;
+    private int _loadedTypes;
+    private int _totalTypes;
+    private string? _error;
+    private CancellationTokenSource? _load;
+
+    protected override async Task OnInitializedAsync()
+    {
+        KubernetesClientService.NamespaceChanged += OnScopeChanged;
+        KubernetesClientService.ContextChanged += OnScopeChanged;
+        await ReloadAsync();
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _box?.FocusAsync();
+        }
+    }
+
+    private void OnScopeChanged(object? sender, EventArgs e) => InvokeAsync(ReloadAsync);
+
+    private async Task ReloadAsync()
+    {
+        _load?.Cancel();
+        var load = _load = new CancellationTokenSource();
+
+        _context = NullIfEmpty(KubernetesClientService.GetCurrentContext());
+        _namespace = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
+        _items.Clear();
+        _results = [];
+        _problems = [];
+        _error = null;
+        _loadedTypes = 0;
+
+        if (_context is null)
+        {
+            _error = "No cluster context is selected. Pick one on the Clusters page.";
+            return;
+        }
+
+        _loading = true;
+        StateHasChanged();
+        try
+        {
+            var types = ObjectSearch.SearchableTypes(await Discovery.GetAsync(_context, cancellationToken: load.Token));
+            _totalTypes = types.Count;
+            var api = ClusterManager.GetConnection(_context).Api;
+
+            var lastRender = DateTime.UtcNow;
+            await foreach (var part in ObjectSearch.LoadAsync(api, types, _namespace, cancellationToken: load.Token))
+            {
+                _items.AddRange(part.Items);
+                _loadedTypes++;
+                if (part.Error is not null)
+                {
+                    _problems.Add((part.Type, part.Error));
+                }
+                else if (part.Truncated)
+                {
+                    _problems.Add((part.Type, $"only the first {ObjectSearch.MaxPerType:N0} are searched"));
+                }
+
+                // show matches as they arrive, without re-rendering for every type
+                if (DateTime.UtcNow - lastRender > TimeSpan.FromMilliseconds(200))
+                {
+                    lastRender = DateTime.UtcNow;
+                    Filter();
+                    StateHasChanged();
+                }
+            }
+        }
+        catch (OperationCanceledException) when (load.IsCancellationRequested)
+        {
+            return; // superseded by a newer load
+        }
+        catch (Exception e)
+        {
+            _error = $"Couldn't load the names: {e.Message}";
+        }
+
+        _problems = _problems.OrderBy(p => p.Type.KubectlName).ToList();
+        _loading = false;
+        Filter();
+        StateHasChanged();
+    }
+
+    private void OnInput(ChangeEventArgs args)
+    {
+        _query = args.Value as string ?? string.Empty;
+        Filter();
+    }
+
+    private void Filter() => _results = ObjectSearch.Rank(ObjectSearch.Match(_items, _query), _query).ToList();
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+
+    public void Dispose()
+    {
+        KubernetesClientService.NamespaceChanged -= OnScopeChanged;
+        KubernetesClientService.ContextChanged -= OnScopeChanged;
+        _load?.Cancel();
+    }
+}

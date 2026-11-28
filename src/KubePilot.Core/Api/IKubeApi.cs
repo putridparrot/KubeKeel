@@ -14,6 +14,13 @@ public interface IKubeApi
     Task<JsonElement> GetAsync(string pathAndQuery, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// GETs a list with only each item's metadata (a PartialObjectMetadataList): cheap for searching by name, and
+    /// doesn't download e.g. Secret data. Implementations without that support return the full list.
+    /// </summary>
+    Task<JsonElement> GetMetadataListAsync(string pathAndQuery, CancellationToken cancellationToken = default) =>
+        GetAsync(pathAndQuery, cancellationToken);
+
+    /// <summary>
     /// Opens a watch (the caller adds <c>watch=true</c> etc. to the query) and yields each event until
     /// the server closes the stream.
     /// </summary>

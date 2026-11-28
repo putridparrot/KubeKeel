@@ -3,15 +3,26 @@
 @inject IKubernetesClientService KubernetesClientService
 @inject IApiDiscovery Discovery
 @inject IResourceWatcherPool WatcherPool
+@inject PortForwardManager PortForwards
 
 <div class="nav-panel">
     <FluentNavMenu Width="400" Collapsible="false" Title="Navigation Menu" Margin="10px">
         <FluentNavLink Href="/" Match="NavLinkMatch.All" Class="bold-nav-link">Clusters</FluentNavLink>
 
+        @* forwards can belong to any context, so this shows whatever context is active *@
+        @if (_forwardCount > 0)
+        {
+            <FluentNavLink Href="/port-forwards" Class="bold-nav-link">Port Forwards (@_forwardCount)</FluentNavLink>
+        }
+
         @if (!string.IsNullOrEmpty(_context))
         {
+            <FluentNavLink Href="/search" Class="normal-nav-link">Search</FluentNavLink>
+            <FluentNavLink Href="/events" Class="normal-nav-link">Events</FluentNavLink>
+            <FluentNavLink Href="/helm" Class="normal-nav-link">Helm Releases</FluentNavLink>
             <FluentNavLink Href="/apply" Class="bold-nav-link">Apply YAML</FluentNavLink>
             <div class="nav-context" title="Active context">@_context</div>
+            <NamespacePicker ContextName="@_context" />
 
             <div class="nav-search">
                 <FluentSearch @bind-Value="_search" @oninput="OnSearchInput" Placeholder="Find a resource type..." Style="width: 100%" />
@@ -91,7 +102,21 @@
         ClusterManager.ContextsChanged += OnContextsChanged;
         KubernetesClientService.ContextChanged += OnContextsChanged;
         Discovery.Refreshed += OnDiscoveryRefreshed;
+        PortForwards.Changed += OnPortForwardsChanged;
+        _forwardCount = PortForwards.Forwards.Count;
         await LoadAsync();
+    }
+
+    private int _forwardCount;
+
+    private void OnPortForwardsChanged(object? sender, EventArgs e)
+    {
+        var count = PortForwards.Forwards.Count;
+        if (count != _forwardCount)
+        {
+            _forwardCount = count;
+            InvokeAsync(StateHasChanged);
+        }
     }
 
     // another view (e.g. API Resources) refreshed discovery: pick up the new types without a spinner
@@ -250,6 +275,7 @@
         ClusterManager.ContextsChanged -= OnContextsChanged;
         KubernetesClientService.ContextChanged -= OnContextsChanged;
         Discovery.Refreshed -= OnDiscoveryRefreshed;
+        PortForwards.Changed -= OnPortForwardsChanged;
         _crdDebounce?.Cancel();
         StopWatchingCrds();
     }

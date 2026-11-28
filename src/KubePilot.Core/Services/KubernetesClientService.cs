@@ -24,6 +24,7 @@ public class KubernetesClientService : IKubernetesClientService
     }
 
     public event EventHandler? ContextChanged;
+    public event EventHandler? NamespaceChanged;
 
     public void UseContext(string contextName, string? ns = null)
     {
@@ -32,7 +33,8 @@ public class KubernetesClientService : IKubernetesClientService
             throw new KeyNotFoundException($"No kubeconfig context named '{contextName}'.");
         }
 
-        var changed = _contextName != contextName || _namespace != NullIfEmpty(ns);
+        var namespaceChanged = _namespace != NullIfEmpty(ns);
+        var changed = _contextName != contextName || namespaceChanged;
         _contextName = contextName;
         _namespace = NullIfEmpty(ns);
 
@@ -40,9 +42,22 @@ public class KubernetesClientService : IKubernetesClientService
         {
             ContextChanged?.Invoke(this, EventArgs.Empty);
         }
+
+        if (namespaceChanged)
+        {
+            NamespaceChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
-    public void SetNamespace(string? ns = null) => _namespace = NullIfEmpty(ns);
+    public void SetNamespace(string? ns = null)
+    {
+        var value = NullIfEmpty(ns);
+        if (value != _namespace)
+        {
+            _namespace = value;
+            NamespaceChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
 
     public string GetCurrentContext() => _contextName ?? string.Empty;
     public string GetCurrentNamespace() => _namespace ?? string.Empty;

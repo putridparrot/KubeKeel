@@ -11,6 +11,10 @@
     <link rel="icon" href="data:,">
     <script src="_content/Microsoft.FluentUI.AspNetCore.Components/Microsoft.FluentUI.AspNetCore.Components.lib.module.js" type="module" async></script>
     <script src="_content/KubePilot.UI/kubepilot.js"></script>
+    <!-- terminal (UMD): must load before Monaco's AMD loader, or it registers as an AMD module instead of a global -->
+    <link rel="stylesheet" href="_content/KubePilot.UI/lib/xterm/xterm.css" />
+    <script src="_content/KubePilot.UI/lib/xterm/xterm.js"></script>
+    <script src="_content/KubePilot.UI/lib/xterm/addon-fit.js"></script>
 </head>
 
 <body>

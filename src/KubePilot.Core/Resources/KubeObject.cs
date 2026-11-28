@@ -107,6 +107,12 @@ public sealed class KubeObject
         return new SerializerBuilder().WithQuotingNecessaryStrings().Build().Serialize(ordered);
     }
 
+    /// <summary>Any JSON value as YAML (same quoting rules as <see cref="ToYaml(bool)"/>), e.g. Helm values.</summary>
+    public static string YamlOf(JsonElement element) =>
+        element.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null
+            ? string.Empty
+            : new SerializerBuilder().WithQuotingNecessaryStrings().Build().Serialize(ToPlain(element));
+
     private IReadOnlyDictionary<string, string> GetStringMap(params string[] path)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);

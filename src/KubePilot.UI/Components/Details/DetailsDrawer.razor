@@ -14,15 +14,25 @@
         </FluentButton>
     </div>
 
-    @if (!Deleted && Actions.Count > 0)
+    @if (!Deleted && (Actions.Count > 0 || CanForward))
     {
         <div class="drawer-actions">
+            @if (CanForward)
+            {
+                <FluentButton Appearance="Appearance.Outline" OnClick="@(() => _portForwarding = true)"
+                              Title="Forward a local port to this object (kubectl port-forward)">Port forward</FluentButton>
+            }
             @foreach (var action in Actions)
             {
                 <FluentButton Appearance="Appearance.Outline" Class="@(action.IsDangerous ? "danger-outline" : "")"
                               OnClick="@(() => _openAction = action)" Title="@action.Kubectl(Type, Item, action.DefaultInput(Item))">@action.Title</FluentButton>
             }
         </div>
+    }
+
+    @if (CanForward)
+    {
+        <ItemPortForwards Item="Item" ContextName="@ContextName" />
     }
 
     @if (_actionMessage is not null)
@@ -45,6 +55,11 @@
         <ActionDialog Action="_openAction" Item="Item" Type="Type" ContextName="@ContextName" OnClose="OnActionClosed" />
     }
 
+    @if (_portForwarding)
+    {
+        <PortForwardDialog Item="Item" ContextName="@ContextName" OnClose="@(() => _portForwarding = false)" />
+    }
+
     <FluentTabs @bind-ActiveTabId="_tab" Size="TabSize.Medium" Class="drawer-tabs">
         <FluentTab Id="overview" Label="Overview" />
         <FluentTab Id="yaml" Label="YAML" />
@@ -52,6 +67,10 @@
         @if (HasLogs)
         {
             <FluentTab Id="logs" Label="Logs" />
+        }
+        @if (IsPod)
+        {
+            <FluentTab Id="shell" Label="Shell" />
         }
     </FluentTabs>
 
@@ -68,6 +87,10 @@
                 break;
             case "logs" when HasLogs:
                 <LogViewer Item="Item" ContextName="@ContextName" />
+                break;
+            case "shell" when IsPod:
+                @* keyed by pod: moving to another pod closes this shell and opens one there *@
+                <PodShell @key="@($"{ContextName}|{Item.Key}")" Item="Item" ContextName="@ContextName" />
                 break;
             default:
                 <ObjectOverview Item="Item" Columns="Columns" Discovery="Discovery" />
@@ -104,8 +127,15 @@
     private KubePilot.Actions.ResourceAction? _openAction;
     private KubePilot.Actions.ActionResult? _actionMessage;
 
+    private bool _portForwarding;
+
+    private bool IsPod => Item is { Kind: "Pod", ApiVersion: "v1" };
+
     // pods have logs; so do workloads and Services, via the pods they select
-    private bool HasLogs => Item is { Kind: "Pod", ApiVersion: "v1" } || LabelSelector.PodSelectorOf(Item) is not null;
+    private bool HasLogs => IsPod || LabelSelector.PodSelectorOf(Item) is not null;
+
+    // the same set can be port-forwarded (a Service or workload via one of its pods)
+    private bool CanForward => PortForwardTargets.CanForward(Item);
 
     // re-evaluated on every update, so e.g. Pause becomes Resume as soon as the change lands
     private IReadOnlyList<KubePilot.Actions.ResourceAction> Actions => KubePilot.Actions.ResourceActions.For(Type, Item);
@@ -127,6 +157,13 @@
             _itemKey = itemKey;
             _openAction = null;
             _actionMessage = null;
+            _portForwarding = false;
+
+            // unlike logs, don't start a shell in every pod the user steps through
+            if (_tab == "shell")
+            {
+                _tab = "overview";
+            }
         }
 
         // keep the chosen tab while moving between objects of the same type (e.g. pod to pod with Logs open)
@@ -137,7 +174,7 @@
             _tab = "overview";
         }
 
-        if (_tab == "logs" && !HasLogs)
+        if ((_tab == "logs" && !HasLogs) || (_tab == "shell" && !IsPod))
         {
             _tab = "overview";
         }

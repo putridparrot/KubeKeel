@@ -15,12 +15,19 @@ public sealed class KubeApi(Kubernetes client) : IKubeApi
     // Non-watch requests get a timeout; watches are bounded by the server-side timeoutSeconds instead.
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(60);
 
-    public async Task<JsonElement> GetAsync(string pathAndQuery, CancellationToken cancellationToken = default)
+    public Task<JsonElement> GetAsync(string pathAndQuery, CancellationToken cancellationToken = default) =>
+        GetJsonAsync(pathAndQuery, "application/json", cancellationToken);
+
+    // asks for PartialObjectMetadataList (falling back to the full list on servers that can't)
+    public Task<JsonElement> GetMetadataListAsync(string pathAndQuery, CancellationToken cancellationToken = default) =>
+        GetJsonAsync(pathAndQuery, "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1, application/json", cancellationToken);
+
+    private async Task<JsonElement> GetJsonAsync(string pathAndQuery, string accept, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(RequestTimeout);
 
-        using var response = await SendAsync(pathAndQuery, timeout.Token);
+        using var response = await SendAsync(pathAndQuery, timeout.Token, accept: accept);
         await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
         using var document = await JsonDocument.ParseAsync(stream, cancellationToken: timeout.Token);
         return document.RootElement.Clone();
@@ -100,7 +107,7 @@ public sealed class KubeApi(Kubernetes client) : IKubeApi
         // Append rather than resolve, so a BaseUri with a path prefix (e.g. a Rancher proxy) is kept.
         var uri = new Uri(client.BaseUri.ToString().TrimEnd('/') + pathAndQuery);
         using var request = new HttpRequestMessage(method ?? HttpMethod.Get, uri);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
+        request.Headers.TryAddWithoutValidation("Accept", accept); // may carry parameters and alternatives
         request.Content = content;
 
         if (client.Credentials is { } credentials)

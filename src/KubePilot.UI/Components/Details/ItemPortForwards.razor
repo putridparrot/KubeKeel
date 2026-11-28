@@ -1,0 +1,75 @@
+@implements IDisposable
+@inject PortForwardManager Forwards
+@inject IClipboardService ClipboardService
+@inject IExternalBrowser Browser
+
+@* the running forwards for one object, shown in its drawer *@
+@if (Matching.Count > 0)
+{
+    <div class="item-forwards">
+        @foreach (var forward in Matching)
+        {
+            <div class="item-forward">
+                <span class="dot @(forward.LastError is null ? "ok" : "warn")" title="@(forward.LastError ?? "Listening")">●</span>
+                <span class="mono">@forward.Url</span>
+                <span>→ @forward.Request.RemotePort@(forward.LastPod is null ? "" : $" ({forward.LastPod})")</span>
+                @if (forward.LastError is not null)
+                {
+                    <span class="warn" title="@forward.LastError">last connection failed</span>
+                }
+                <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => Open(forward.Url))" Title="Open in browser">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Open())" />
+                </FluentButton>
+                <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(forward.Url))" Title="Copy URL">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
+                </FluentButton>
+                <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => Forwards.StopAsync(forward.Id))" Title="Stop forwarding">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Stop())" />
+                </FluentButton>
+            </div>
+        }
+    </div>
+}
+
+<style>
+    .item-forwards { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+    .item-forward { display: flex; align-items: center; gap: 6px; }
+    .item-forward .mono { font-family: Consolas, "Cascadia Mono", Menlo, monospace; }
+    .item-forward .dot.ok { color: var(--success, #107c10); }
+    .item-forward .dot.warn, .item-forward .warn { color: var(--warning, #d83b01); font-size: 12px; }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    private List<PortForward> Matching
+    {
+        get
+        {
+            var target = PortForwardTargets.TargetOf(Item);
+            var ns = Item.Namespace ?? "default";
+            return Forwards.Forwards
+                .Where(f => f.Request.ContextName == ContextName && f.Request.Namespace == ns && f.Request.Target == target)
+                .ToList();
+        }
+    }
+
+    protected override void OnInitialized() => Forwards.Changed += OnChanged;
+
+    private void OnChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
+
+    private void Open(string url)
+    {
+        try
+        {
+            Browser.Open(url);
+        }
+        catch (Exception)
+        {
+            // nothing useful to show in the strip; the URL can still be copied
+        }
+    }
+
+    public void Dispose() => Forwards.Changed -= OnChanged;
+}

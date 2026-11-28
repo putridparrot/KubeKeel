@@ -67,21 +67,11 @@
 </div>
 
 <style>
-    .action-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; z-index: 1000; }
-    .action-dialog {
-        background: var(--neutral-layer-1); color: var(--neutral-foreground-rest); border-radius: 8px; padding: 20px 24px;
-        width: min(560px, 92vw); max-height: 85vh; overflow: auto; box-shadow: 0 8px 32px rgba(0,0,0,0.3);
-        display: flex; flex-direction: column; gap: 12px; outline: none;
-    }
-    .action-dialog h3 { margin: 0; overflow-wrap: anywhere; }
+    /* the dialog frame (.action-backdrop, .action-dialog, .kubectl, .buttons) is shared, in app.css */
     .action-dialog h3.danger { color: var(--error, #d13438); }
-    .action-dialog p { margin: 0; }
     .action-dialog .options { display: flex; flex-direction: column; gap: 6px; }
     .action-dialog .confirm { display: flex; flex-direction: column; gap: 4px; }
-    .action-dialog .kubectl { display: flex; align-items: center; gap: 6px; background: var(--neutral-layer-2); border-radius: 4px; padding: 4px 4px 4px 10px; }
-    .action-dialog .kubectl code { flex: 1; font-size: 12px; overflow-wrap: anywhere; }
     .action-dialog .details { margin: 0; padding-left: 18px; max-height: 220px; overflow: auto; font-size: 12px; }
-    .action-dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
     .danger-button::part(control) { background: var(--error, #d13438); }
 </style>
 

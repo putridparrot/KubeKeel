@@ -1,6 +1,7 @@
 using KubePilot.Clusters;
 using KubePilot.Resources;
 using KubePilot.Services;
+using KubePilot.Streaming;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.FluentUI.AspNetCore.Components;
 using Microsoft.FluentUI.AspNetCore.Components.Components.Tooltip;
@@ -26,6 +27,14 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IApiDiscovery>(sp => new ApiDiscovery(sp.GetRequiredService<IClusterManager>()));
         services.AddSingleton<IResourceWatcherPool>(sp => new ResourceWatcherPool(sp.GetRequiredService<IClusterManager>()));
         services.AddSingleton<IResourceColumnResolver>(sp => new ResourceColumnResolver(sp.GetRequiredService<IClusterManager>()));
+
+        // port-forwards outlive the page that started them, so one manager for the app
+        services.AddSingleton(sp =>
+        {
+            var clusters = sp.GetRequiredService<IClusterManager>();
+            return new PortForwardManager(context => clusters.GetConnection(context).PodStreams());
+        });
+        // the host registers IExternalBrowser (opening a browser is platform-specific)
 
         return services;
     }

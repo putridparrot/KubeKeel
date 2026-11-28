@@ -1,0 +1,142 @@
+@implements IDisposable
+@inject IKubernetesClientService KubernetesClientService
+@inject IApiDiscovery Discovery
+@inject IResourceWatcherPool WatcherPool
+
+@* The namespace every resource view filters to. The list is live (a namespaces watcher), and any name can be
+   typed, for users whose RBAC lets them use a namespace but not list namespaces. *@
+<div class="ns-picker" title="@Tooltip">
+    <FluentCombobox TOption="string" Items="@_choices" Value="@Display(_namespace)" ValueChanged="OnValueChanged"
+                    Autocomplete="ComboboxAutocomplete.Both" Height="300px" Width="100%" AriaLabel="Namespace" />
+</div>
+
+<style>
+    .ns-picker { margin: 0 12px 8px; }
+    .ns-picker fluent-combobox { width: 100%; min-width: 0; }
+</style>
+
+@code {
+    private const string All = "All namespaces";
+
+    /// <summary>The context whose namespaces to list (the nav's active context).</summary>
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    private string? _context;
+    private string? _namespace;
+    private List<string> _choices = [All];
+    private WatcherLease? _lease;
+    private long _version = -1;
+    private string? _listError;
+
+    private string Tooltip => _listError is null
+        ? "The namespace resource lists show (kubectl -n). Cluster-scoped types ignore it."
+        : $"Couldn't list namespaces ({_listError}); type a namespace name instead.";
+
+    protected override void OnInitialized()
+    {
+        KubernetesClientService.NamespaceChanged += OnNamespaceChanged;
+        _namespace = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ContextName == _context)
+        {
+            return;
+        }
+
+        _context = ContextName;
+        _namespace = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
+        Release();
+        _choices = [All, .. CurrentIfAny()];
+
+        try
+        {
+            var type = (await Discovery.GetAsync(ContextName)).Find("core", "v1", "namespaces");
+            if (type is null || ContextName != _context)
+            {
+                return;
+            }
+
+            _lease = WatcherPool.Acquire(ContextName, type);
+            _lease.Watcher.Changed += OnWatcherChanged;
+            Refresh();
+        }
+        catch (Exception e)
+        {
+            _listError = e.Message;
+        }
+    }
+
+    private void OnWatcherChanged(object? sender, EventArgs e) => InvokeAsync(() =>
+    {
+        if (Refresh())
+        {
+            StateHasChanged();
+        }
+    });
+
+    private bool Refresh()
+    {
+        var watcher = _lease?.Watcher;
+        if (watcher is null)
+        {
+            return false;
+        }
+
+        _listError = watcher.Status == WatcherStatus.Reconnecting && watcher.Snapshot().Count == 0 ? watcher.LastError : null;
+        if (watcher.Version == _version)
+        {
+            return _listError is not null;
+        }
+
+        _version = watcher.Version;
+        var names = watcher.Snapshot().Select(n => n.Name).Order(StringComparer.OrdinalIgnoreCase);
+
+        // keep a typed (or since-deleted) namespace in the list so the box can still show it
+        _choices = [All, .. names.Union(CurrentIfAny()).Order(StringComparer.OrdinalIgnoreCase)];
+        return true;
+    }
+
+    private IEnumerable<string> CurrentIfAny() => _namespace is null ? [] : [_namespace];
+
+    private void OnValueChanged(string? value)
+    {
+        var ns = value is null || value == All ? null : NullIfEmpty(value.Trim());
+        KubernetesClientService.SetNamespace(ns); // raises NamespaceChanged, which every view follows
+    }
+
+    private void OnNamespaceChanged(object? sender, EventArgs e) => InvokeAsync(() =>
+    {
+        _namespace = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
+        if (_namespace is not null && !_choices.Contains(_namespace))
+        {
+            _choices = [.. _choices, _namespace];
+        }
+
+        StateHasChanged();
+    });
+
+    private static string Display(string? ns) => ns ?? All;
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+
+    private void Release()
+    {
+        if (_lease is not null)
+        {
+            _lease.Watcher.Changed -= OnWatcherChanged;
+            _lease.Dispose();
+            _lease = null;
+        }
+
+        _version = -1;
+        _listError = null;
+    }
+
+    public void Dispose()
+    {
+        KubernetesClientService.NamespaceChanged -= OnNamespaceChanged;
+        Release();
+    }
+}

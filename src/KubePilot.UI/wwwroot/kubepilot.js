@@ -107,3 +107,85 @@ window.kubePilot.copyText = async function (text) {
         document.body.removeChild(textArea);
     }
 };
+
+// Interactive terminal (xterm.js, vendored in lib/xterm) for pod shells. Keystrokes go to .NET's OnInput and size
+// changes to OnResize; the terminal re-fits whenever its element is resized. Ctrl+Shift+C copies the selection.
+window.kubePilot.terminal = {
+    open: function (element, dotNet) {
+        if (!element || element._kpTerminal) {
+            return null;
+        }
+
+        const term = new Terminal({
+            cursorBlink: true,
+            fontFamily: 'Consolas, "Cascadia Mono", Menlo, monospace',
+            fontSize: 13,
+            scrollback: 5000,
+            theme: { background: "#1e1e1e", foreground: "#d4d4d4" }
+        });
+        const fit = new FitAddon.FitAddon();
+        term.loadAddon(fit);
+        term.open(element);
+
+        term.attachCustomKeyEventHandler(function (e) {
+            if (e.type === "keydown" && e.ctrlKey && e.shiftKey && (e.key === "C" || e.key === "c")) {
+                const selection = term.getSelection();
+                if (selection) {
+                    window.kubePilot.copyText(selection);
+                }
+                return false;
+            }
+            return true;
+        });
+
+        term.onData(function (data) { dotNet.invokeMethodAsync("OnInput", data); });
+        term.onResize(function (size) { dotNet.invokeMethodAsync("OnResize", size.cols, size.rows); });
+
+        let pending = false;
+        const refit = function () {
+            if (pending) {
+                return;
+            }
+            pending = true;
+            requestAnimationFrame(function () {
+                pending = false;
+                if (element.clientWidth > 0 && element.clientHeight > 0) {
+                    try { fit.fit(); } catch { /* not attached yet */ }
+                }
+            });
+        };
+        const observer = new ResizeObserver(refit);
+        observer.observe(element);
+
+        try { fit.fit(); } catch { /* sized by the observer */ }
+        element._kpTerminal = { term: term, observer: observer };
+        term.focus();
+        return [term.cols, term.rows];
+    },
+    write: function (element, text) {
+        if (element && element._kpTerminal) {
+            element._kpTerminal.term.write(text);
+        }
+    },
+    reset: function (element) {
+        if (element && element._kpTerminal) {
+            element._kpTerminal.term.reset();
+        }
+    },
+    focus: function (element) {
+        if (element && element._kpTerminal) {
+            element._kpTerminal.term.focus();
+        }
+    },
+    size: function (element) {
+        return element && element._kpTerminal ? [element._kpTerminal.term.cols, element._kpTerminal.term.rows] : null;
+    },
+    dispose: function (element) {
+        const t = element && element._kpTerminal;
+        if (t) {
+            t.observer.disconnect();
+            t.term.dispose();
+            delete element._kpTerminal;
+        }
+    }
+};

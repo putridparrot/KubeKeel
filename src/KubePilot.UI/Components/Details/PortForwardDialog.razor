@@ -1,0 +1,202 @@
+@inject IClusterManager ClusterManager
+@inject PortForwardManager Forwards
+@inject IClipboardService ClipboardService
+@inject IExternalBrowser Browser
+
+<div class="action-backdrop" @onclick="CloseAsync">
+    <div class="action-dialog" role="dialog" aria-modal="true" aria-label="Port forward" @onclick:stopPropagation="true"
+         @onkeydown="OnKeyDown" @onkeydown:stopPropagation="true" tabindex="-1">
+        <h3>Port forward @Target</h3>
+
+        @if (_started is null)
+        {
+            <p>
+                Listens on localhost and tunnels each connection to
+                @(Item is { Kind: "Pod" } ? "this pod" : "a ready pod this object selects (picked again for every connection, so restarts don't break the forward)").
+            </p>
+
+            <div class="pf-fields">
+                @if (_ports.Count > 0)
+                {
+                    <FluentSelect TOption="ForwardablePort" Items="@PortChoices" Value="@_portValue" ValueChanged="OnPortChanged"
+                                  OptionValue="@(p => p.Port == 0 ? Other : p.Port.ToString())" OptionText="@(p => p.Port == 0 ? "Other…" : p.Label)"
+                                  Label="Remote port" Width="220px" />
+                }
+
+                @if (_ports.Count == 0 || _portValue == Other)
+                {
+                    <FluentNumberField TValue="int" @bind-Value="_customPort" Min="1" Max="65535" Label="Remote port" Immediate="true" Style="width: 140px" />
+                }
+
+                <FluentNumberField TValue="int" @bind-Value="_localPort" Min="0" Max="65535" Label="Local port (0 = any free)" Immediate="true" Style="width: 180px" />
+            </div>
+
+            @if (_ports.Count == 0)
+            {
+                <div class="pf-hint">No ports are declared on this object; enter the port the container listens on.</div>
+            }
+
+            <div class="kubectl">
+                <code>@KubectlCommand</code>
+                <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(KubectlCommand))" Title="Copy the kubectl command">
+                    <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
+                </FluentButton>
+            </div>
+        }
+        else
+        {
+            <FluentMessageBar Intent="MessageIntent.Success" AllowDismiss="false">
+                Forwarding <strong>@_started.Url</strong> to @Target port @_started.Request.RemotePort@(_resolvedPod is null ? "" : $" (pod {_resolvedPod})").
+            </FluentMessageBar>
+            <div class="pf-hint">It keeps running after this dialog closes. See or stop it from the drawer or Port Forwards.</div>
+        }
+
+        @if (_error is not null)
+        {
+            <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
+        }
+
+        <div class="buttons">
+            @if (_started is null)
+            {
+                <FluentButton Appearance="Appearance.Accent" OnClick="StartAsync" Disabled="@(!CanStart)">@(_busy ? "Starting…" : "Start")</FluentButton>
+                <FluentButton OnClick="CloseAsync" Disabled="@_busy">Cancel</FluentButton>
+            }
+            else
+            {
+                <FluentButton OnClick="@(() => Open(_started.Url))">Open in browser</FluentButton>
+                <FluentButton OnClick="@(() => ClipboardService.ToClipboardAsync(_started.Url))">Copy URL</FluentButton>
+                <FluentButton Appearance="Appearance.Accent" OnClick="CloseAsync">Done</FluentButton>
+            }
+        </div>
+    </div>
+</div>
+
+<style>
+    .pf-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+    .pf-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+</style>
+
+@code {
+    private const string Other = "other";
+
+    /// <summary>A pod, a Service, or a workload with a pod selector.</summary>
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private IReadOnlyList<ForwardablePort> _ports = [];
+    private string _portValue = Other;
+    private int _customPort = 8080;
+    private int _localPort;
+    private bool _busy;
+    private string? _error;
+    private string? _resolvedPod;
+    private PortForward? _started;
+    private string? _itemKey;
+
+    private string Target => PortForwardTargets.TargetOf(Item);
+    private string Namespace => Item.Namespace ?? "default";
+
+    // a placeholder entry (port 0) stands for "Other…"
+    private IEnumerable<ForwardablePort> PortChoices => [.. _ports, new ForwardablePort(0, null, "TCP")];
+
+    private ForwardablePort? SelectedPort =>
+        _ports.Count == 0 || _portValue == Other
+            ? _customPort is > 0 and <= 65535 ? new ForwardablePort(_customPort, null, "TCP") : null
+            : _ports.FirstOrDefault(p => p.Port.ToString() == _portValue);
+
+    private bool CanStart => !_busy && SelectedPort is not null && _localPort is >= 0 and <= 65535;
+
+    private string KubectlCommand => PortForwardTargets.Kubectl(ContextName, Namespace, Target, _localPort, SelectedPort?.Port ?? 0);
+
+    protected override void OnParametersSet()
+    {
+        // initialise once (Item keeps updating live while the dialog is open)
+        var key = $"{ContextName}|{Item.Kind}|{Item.Key}";
+        if (key == _itemKey)
+        {
+            return;
+        }
+
+        _itemKey = key;
+        _ports = PortForwardTargets.PortsOf(Item);
+        if (_ports.Count > 0)
+        {
+            OnPortChanged(_ports[0].Port.ToString());
+        }
+        else
+        {
+            _localPort = PortForwardTargets.SuggestLocalPort(_customPort);
+        }
+    }
+
+    private void OnPortChanged(string? value)
+    {
+        _portValue = value ?? Other;
+        if (SelectedPort is { } port)
+        {
+            _localPort = PortForwardTargets.SuggestLocalPort(port.Port);
+        }
+    }
+
+    private async Task StartAsync()
+    {
+        if (SelectedPort is not { } port)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        var item = Item;
+        var context = ContextName;
+
+        // resolved through the manager on every call, so a reloaded kubeconfig is picked up
+        Task<(string Pod, int Port)> Resolve(CancellationToken cancellationToken) =>
+            PortForwardTargets.ResolveAsync(ClusterManager.GetConnection(context).Api, item, port, cancellationToken);
+
+        try
+        {
+            // resolve once up front, so "no ready pod" or a bad named port shows here rather than on first connect
+            (_resolvedPod, _) = await Resolve(CancellationToken.None);
+            _started = Forwards.Start(new PortForwardRequest(context, Namespace, Target, port.Port, _localPort, Resolve));
+        }
+        catch (Exception e)
+        {
+            _error = e.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Open(string url)
+    {
+        try
+        {
+            Browser.Open(url);
+        }
+        catch (Exception e)
+        {
+            _error = $"Couldn't open a browser: {e.Message}";
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        if (!_busy)
+        {
+            await OnClose.InvokeAsync();
+        }
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            await CloseAsync();
+        }
+    }
+}
