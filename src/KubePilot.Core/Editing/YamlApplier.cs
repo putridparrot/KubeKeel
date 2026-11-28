@@ -37,7 +37,7 @@ public sealed record ApplyItemResult(
 /// </summary>
 public static class YamlApplier
 {
-    public const string FieldManager = "kubepilot";
+    public const string FieldManager = AppIdentity.FieldManager;
 
     /// <param name="discover">Gets discovery; called with true to refresh when a kind is unknown (e.g. a CRD applied earlier in the same YAML).</param>
     /// <param name="defaultNamespace">For namespaced objects without metadata.namespace (falls back to "default").</param>

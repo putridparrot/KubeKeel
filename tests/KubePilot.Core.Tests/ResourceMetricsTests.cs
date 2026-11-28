@@ -131,6 +131,28 @@ public class ResourceMetricsTests
     }
 
     [Fact]
+    public void Containers_PairUsageWithRequestsAndLimits()
+    {
+        var rows = ResourceMetrics.Containers(Obj(Pod, "Pod"), Obj(PodMetrics, "PodMetrics", "metrics.k8s.io/v1beta1"));
+
+        Assert.Equal(["a", "b"], rows.Select(r => r.Container));
+        Assert.Equal(0.0125m, rows[0].Used!.Value.Cpu);
+        Assert.Equal((0.1m, 1m), (rows[0].Requests.Cpu, rows[0].Limits.Cpu));
+        Assert.Equal(0.0125m, rows[0].CpuOfLimit);
+        Assert.Null(rows[0].MemoryOfLimit); // no memory limit
+        Assert.Null(rows[1].Limits.Cpu);
+    }
+
+    [Fact]
+    public void Containers_WithoutMetrics_StillShowRequestsAndLimits()
+    {
+        var rows = ResourceMetrics.Containers(Obj(Pod, "Pod"), null);
+
+        Assert.All(rows, r => Assert.Null(r.Used));
+        Assert.Equal(64m * 1024 * 1024, rows[0].Requests.Memory);
+    }
+
+    [Fact]
     public void OtherKinds_GetNoColumns()
     {
         Assert.Empty(ResourceMetrics.Columns(Type("Service", "services", true), _ => null));

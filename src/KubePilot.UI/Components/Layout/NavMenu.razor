@@ -3,84 +3,146 @@
 @inject IKubernetesClientService KubernetesClientService
 @inject IApiDiscovery Discovery
 @inject IResourceWatcherPool WatcherPool
-@inject PortForwardManager PortForwards
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+@inject ISettingsService Settings
 
-<div class="nav-panel">
-    <FluentNavMenu Width="400" Collapsible="false" Title="Navigation Menu" Margin="10px">
-        <FluentNavLink Href="/" Match="NavLinkMatch.All" Class="bold-nav-link">Clusters</FluentNavLink>
-
-        @* forwards can belong to any context, so this shows whatever context is active *@
-        @if (_forwardCount > 0)
-        {
-            <FluentNavLink Href="/port-forwards" Class="bold-nav-link">Port Forwards (@_forwardCount)</FluentNavLink>
-        }
-
+<div class="nav-panel" @ref="_panel">
+    <div class="nav-scroll" @ref="_scroll">
+        @* sticks to the top while the list scrolls; inside the same container as the menu, so it's exactly as wide *@
         @if (!string.IsNullOrEmpty(_context))
         {
-            <FluentNavLink Href="/search" Class="normal-nav-link">Search</FluentNavLink>
-            <FluentNavLink Href="/events" Class="normal-nav-link">Events</FluentNavLink>
-            <FluentNavLink Href="/helm" Class="normal-nav-link">Helm Releases</FluentNavLink>
-            <FluentNavLink Href="/apply" Class="bold-nav-link">Apply YAML</FluentNavLink>
-            <div class="nav-context" title="Active context">@_context</div>
-            <NamespacePicker ContextName="@_context" />
-
-            <div class="nav-search">
-                <FluentSearch @bind-Value="_search" @oninput="OnSearchInput" Placeholder="Find a resource type..." Style="width: 100%" />
+            <div class="nav-filter">
+                <FluentSearch @bind-Value="_search" @oninput="OnSearchInput" Placeholder="Filter resource types..."
+                              title="Narrows the list of resource types below (to find objects by name, use Search: Ctrl+K)" />
             </div>
+        }
 
-            @if (_error is not null)
+        @* the width is overridden in CSS below so the menu fits beside the scrollbar *@
+        <FluentNavMenu Width="380" Collapsible="false" Title="Navigation Menu" Margin="10px">
+            <FluentNavLink Href="/" Match="NavLinkMatch.All" Class="bold-nav-link">Clusters</FluentNavLink>
+            @* running port forwards are in the status bar *@
+
+            @if (!string.IsNullOrEmpty(_context))
             {
-                <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@_error</FluentMessageBar>
-            }
-            else if (_categories is null)
-            {
-                <FluentProgress />
-            }
-            else
-            {
-                var searching = !string.IsNullOrWhiteSpace(_search);
-                foreach (var category in _categories)
+                @if (_error is not null)
                 {
-                    var types = category.Types.Where(t => ResourceCatalog.MatchesSearch(t, _search)).ToList();
-                    if (types.Count == 0)
+                    <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@_error</FluentMessageBar>
+                }
+                else if (_categories is null)
+                {
+                    <FluentProgress />
+                }
+                else
+                {
+                    var searching = !string.IsNullOrWhiteSpace(_search);
+                    var shown = 0;
+                    foreach (var category in _categories)
                     {
-                        continue;
+                        var types = category.Types.Where(t => ResourceCatalog.MatchesSearch(t, _search)).ToList();
+                        if (types.Count == 0)
+                        {
+                            continue;
+                        }
+
+                        shown++;
+                        var name = category.Name;
+                        <FluentNavGroup Title="@name" Expanded="@(searching || _expanded.Contains(name))"
+                                        ExpandedChanged="@(expanded => OnExpandedChanged(name, expanded))">
+                            @foreach (var type in types)
+                            {
+                                <FluentNavLink Href="@type.RoutePath" Class="normal-nav-link" Tooltip="@($"{type.KubectlName} ({type.GroupVersion})")">@type.Title</FluentNavLink>
+                            }
+                        </FluentNavGroup>
                     }
 
-                    var name = category.Name;
-                    <FluentNavGroup Title="@name" Expanded="@(searching || _expanded.Contains(name))"
-                                    ExpandedChanged="@(expanded => OnExpandedChanged(name, expanded))">
-                        @foreach (var type in types)
-                        {
-                            <FluentNavLink Href="@type.RoutePath" Class="normal-nav-link" Tooltip="@($"{type.KubectlName} ({type.GroupVersion})")">@type.Title</FluentNavLink>
-                        }
-                    </FluentNavGroup>
-                }
+                    @if (searching && shown == 0)
+                    {
+                        <div class="nav-nomatch">No resource types match "@_search.Trim()"</div>
+                    }
 
-                <FluentNavLink Href="/api-resources" Class="normal-nav-link">API Resources</FluentNavLink>
+                    <FluentNavLink Href="/api-resources" Class="normal-nav-link">API Resources</FluentNavLink>
+                }
             }
-        }
-    </FluentNavMenu>
+        </FluentNavMenu>
+    </div>
 </div>
+
+@* drag to resize the nav (remembered); a divider between the nav and the pages *@
+<div class="nav-splitter" @ref="_splitter" title="Drag to resize"></div>
 
 <style>
     .nav-panel {
-        height: 100vh;
-        overflow-y: auto;
-        width: 400px;
+        height: calc(100vh - var(--kp-header) - var(--kp-status));
+        width: 400px; /* the splitter changes (and remembers) this */
+        flex: none;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
     }
 
-    .nav-context {
-        margin: 4px 12px 8px;
+    .nav-scroll {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden; /* long names ellipsize instead of widening the panel */
+        scrollbar-gutter: stable; /* keep the width steady as groups open and the scrollbar comes and goes */
+    }
+
+    .nav-filter {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        padding: 10px 10px 6px; /* the menu's 10px margin, so the box lines up with the nav items */
+        background: var(--neutral-fill-layer-rest); /* the list scrolls under it */
+        border-bottom: 1px solid var(--neutral-stroke-divider-rest);
+    }
+
+    .nav-filter fluent-search {
+        width: 100%;
+        box-sizing: border-box;
+    }
+
+    .nav-splitter {
+        flex: none;
+        width: 5px;
+        height: calc(100vh - var(--kp-header) - var(--kp-status));
+        cursor: col-resize;
+        box-sizing: border-box;
+        border-left: 1px solid var(--neutral-stroke-divider-rest);
+        transition: background 0.1s;
+    }
+
+    .nav-splitter:hover {
+        background: var(--accent-fill-rest);
+    }
+
+    /* the menu (the last child; the filter comes first) fills what's left after the scrollbar, rather than
+       FluentNavMenu's fixed Width, so its contents keep the same margin on the right as on the left */
+    .nav-scroll > :last-child {
+        width: auto !important;
+        box-sizing: border-box;
+    }
+
+    /* group chevrons on the left (FluentUI puts them on the right, as it does for right-to-left layouts on the left) */
+    .nav-panel .fluent-nav-group .expand-collapse-button {
+        left: calc(var(--design-unit) * 1px);
+        right: unset;
+    }
+
+    /* make room for the chevron in group titles, but not in the links inside a group */
+    .nav-panel .fluent-nav-group .fluent-nav-text {
+        padding-inline-start: 22px;
+    }
+
+    .nav-panel .fluent-nav-group .items .fluent-nav-text {
+        padding-inline-start: 0;
+    }
+
+    .nav-nomatch {
+        margin: 8px 12px;
         font-size: 12px;
         color: var(--neutral-foreground-hint);
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
-    .nav-search {
-        margin: 0 12px 8px;
     }
 </style>
 
@@ -97,26 +159,75 @@
     private string? _crdSignature;
     private CancellationTokenSource? _crdDebounce;
 
+    private ElementReference _panel;
+    private ElementReference _splitter;
+
+    private ElementReference _scroll;
+    private bool _revealPending;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            // the panel is left of its splitter; 220px keeps group names readable
+            await JS.InvokeVoidAsync("kubePilot.splitter.attach", _splitter, _panel, "kubepilot.navWidth", 220, true);
+        }
+
+        if (_revealPending)
+        {
+            _revealPending = false;
+            await JS.InvokeVoidAsync("kubePilot.nav.revealActive", _scroll);
+        }
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => InvokeAsync(() =>
+    {
+        if (Reveal())
+        {
+            StateHasChanged();
+        }
+    });
+
+    /// <summary>
+    /// "Reveal in navigation": when the page is a resource list, expand its group (clearing a type filter that hides
+    /// it) and scroll to it after rendering. Returns whether anything changed.
+    /// </summary>
+    private bool Reveal()
+    {
+        if (!Settings.Current.RevealInNavigation || _categories is null)
+        {
+            return false;
+        }
+
+        var path = new Uri(Navigation.Uri).AbsolutePath.TrimEnd('/');
+        foreach (var category in _categories)
+        {
+            var type = category.Types.FirstOrDefault(t => string.Equals(t.RoutePath, path, StringComparison.OrdinalIgnoreCase));
+            if (type is null)
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_search) && !ResourceCatalog.MatchesSearch(type, _search))
+            {
+                _search = string.Empty;
+            }
+
+            _expanded.Add(category.Name);
+            _revealPending = true;
+            return true;
+        }
+
+        return false;
+    }
+
     protected override async Task OnInitializedAsync()
     {
+        Navigation.LocationChanged += OnLocationChanged;
         ClusterManager.ContextsChanged += OnContextsChanged;
         KubernetesClientService.ContextChanged += OnContextsChanged;
         Discovery.Refreshed += OnDiscoveryRefreshed;
-        PortForwards.Changed += OnPortForwardsChanged;
-        _forwardCount = PortForwards.Forwards.Count;
         await LoadAsync();
-    }
-
-    private int _forwardCount;
-
-    private void OnPortForwardsChanged(object? sender, EventArgs e)
-    {
-        var count = PortForwards.Forwards.Count;
-        if (count != _forwardCount)
-        {
-            _forwardCount = count;
-            InvokeAsync(StateHasChanged);
-        }
     }
 
     // another view (e.g. API Resources) refreshed discovery: pick up the new types without a spinner
@@ -240,6 +351,7 @@
             {
                 _categories = ResourceCatalog.Categorize(discovery.Types);
                 WatchCrds(discovery);
+                Reveal(); // the page we started on (or switched context on)
             }
         }
         catch (Exception e)
@@ -272,10 +384,10 @@
 
     public void Dispose()
     {
+        Navigation.LocationChanged -= OnLocationChanged;
         ClusterManager.ContextsChanged -= OnContextsChanged;
         KubernetesClientService.ContextChanged -= OnContextsChanged;
         Discovery.Refreshed -= OnDiscoveryRefreshed;
-        PortForwards.Changed -= OnPortForwardsChanged;
         _crdDebounce?.Cancel();
         StopWatchingCrds();
     }

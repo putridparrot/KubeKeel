@@ -41,7 +41,9 @@
                 var value = column.Value(Item);
                 if (!string.IsNullOrEmpty(value))
                 {
-                    <dt>@column.Title</dt><dd>@value</dd>
+                    var isJson = DetailValue.TryFormatJson(value) is not null;
+                    <dt class="@(isJson ? "wide" : "")">@column.Title</dt>
+                    <dd class="@(isJson ? "wide" : "")"><DetailValue Value="@value" /></dd>
                 }
             }
         </dl>
@@ -64,13 +66,16 @@
     {
         <section>
             <h4>Annotations</h4>
-            <dl class="facts annotations">
+            @* stacked: the key on its own line (they're long), the value full width below it; JSON is pretty-printed *@
+            <div class="annotations">
                 @foreach (var (key, value) in Item.Annotations.OrderBy(a => a.Key))
                 {
-                    <dt title="@key">@key</dt>
-                    <dd title="@Truncate(value, 2000)">@(value.Length > 200 ? $"{value[..200]}… ({value.Length:N0} chars)" : value)</dd>
+                    <div class="annotation">
+                        <div class="annotation-key">@key</div>
+                        <div class="annotation-value"><DetailValue Value="@value" /></div>
+                    </div>
                 }
-            </dl>
+            </div>
         </section>
     }
 
@@ -100,6 +105,7 @@
     @if (Item is { Kind: "Pod", ApiVersion: "v1" })
     {
         <PodContainers Pod="Item" />
+        <PodResources Pod="Item" Metrics="Metrics" MetricsAvailable="MetricsAvailable" />
     }
 </div>
 
@@ -109,7 +115,10 @@
     .facts { display: grid; grid-template-columns: minmax(110px, max-content) 1fr; gap: 4px 12px; margin: 0; }
     .facts dt { color: var(--neutral-foreground-hint); }
     .facts dd { margin: 0; overflow-wrap: anywhere; }
-    .annotations dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+    .facts .wide { grid-column: 1 / -1; } /* a JSON value takes the whole row, under its title */
+    .annotations { display: flex; flex-direction: column; gap: 8px; }
+    .annotation-key { color: var(--neutral-foreground-hint); font-size: 12px; overflow-wrap: anywhere; }
+    .annotation-value { overflow-wrap: anywhere; }
     .hint { color: var(--neutral-foreground-hint); margin-left: 6px; font-size: 12px; }
     .mono { font-family: Consolas, Menlo, monospace; font-size: 12px; }
     .pills { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -129,6 +138,12 @@
 
     /// <summary>Used to turn owner references into links to the owner's list.</summary>
     [Parameter] public DiscoveryResult? Discovery { get; set; }
+
+    /// <summary>For a pod: its PodMetrics, when metrics-server has reported any.</summary>
+    [Parameter] public KubeObject? Metrics { get; set; }
+
+    /// <summary>The cluster serves metrics (metrics-server is installed).</summary>
+    [Parameter] public bool MetricsAvailable { get; set; }
 
     private static readonly HashSet<string> SkippedColumns = ["Namespace", "Name", "Age"];
 
@@ -154,5 +169,4 @@
     private static string Since(string? time) =>
         DateTimeOffset.TryParse(time, out var t) ? ((DateTime?)t.UtcDateTime).ToAge() : string.Empty;
 
-    private static string Truncate(string value, int max) => value.Length > max ? value[..max] + "…" : value;
 }

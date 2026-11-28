@@ -1,6 +1,7 @@
 @* A read-only side-by-side Monaco diff of two YAML texts. *@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
+@inject ThemeState Theme
 
 <StandaloneDiffEditor @ref="_editor" Id="@_id" CssClass="yaml-diff" ConstructionOptions="Options" OnDidInit="OnInitAsync" />
 
@@ -25,6 +26,7 @@
     private StandaloneDiffEditorConstructionOptions Options(StandaloneDiffEditor editor) => new()
     {
         ReadOnly = true,
+        Theme = Theme.MonacoTheme,
         OriginalEditable = false,
         AutomaticLayout = true,
         RenderSideBySide = true,

@@ -1,7 +1,9 @@
 using KubePilot.Clusters;
 using KubePilot.Resources;
 using KubePilot.Services;
+using KubePilot.Settings;
 using KubePilot.Streaming;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.FluentUI.AspNetCore.Components;
 using Microsoft.FluentUI.AspNetCore.Components.Components.Tooltip;
@@ -35,6 +37,18 @@ public static class ServiceCollectionExtensions
             return new PortForwardManager(context => clusters.GetConnection(context).PodStreams());
         });
         // the host registers IExternalBrowser (opening a browser is platform-specific)
+
+        // in-memory settings unless the host registers a persisted ISettingsService (it wins: registered later)
+        services.TryAddSingleton<ISettingsService>(_ => new SettingsService());
+        services.AddSingleton<ThemeState>();
+
+        // the status bar: the active cluster's health, what the page reports, recent action results
+        services.AddSingleton<StatusBarState>();
+        services.AddSingleton(sp =>
+        {
+            var clusters = sp.GetRequiredService<IClusterManager>();
+            return new ClusterHealthMonitor(context => clusters.GetConnection(context).Api);
+        });
 
         return services;
     }

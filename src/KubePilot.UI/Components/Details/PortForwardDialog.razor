@@ -2,6 +2,7 @@
 @inject PortForwardManager Forwards
 @inject IClipboardService ClipboardService
 @inject IExternalBrowser Browser
+@inject StatusBarState StatusBar
 
 <div class="action-backdrop" @onclick="CloseAsync">
     <div class="action-dialog" role="dialog" aria-modal="true" aria-label="Port forward" @onclick:stopPropagation="true"
@@ -161,6 +162,7 @@
             // resolve once up front, so "no ready pod" or a bad named port shows here rather than on first connect
             (_resolvedPod, _) = await Resolve(CancellationToken.None);
             _started = Forwards.Start(new PortForwardRequest(context, Namespace, Target, port.Port, _localPort, Resolve));
+            StatusBar.Post($"Forwarding {_started.Url} to {Target}:{port.Port}");
         }
         catch (Exception e)
         {

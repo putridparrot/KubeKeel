@@ -4,7 +4,7 @@ html, body {
 }
 
 a, .btn-link {
-    color: #006bb7;
+    color: var(--accent-foreground-rest, #006bb7); /* follows the light/dark theme */
 }
 
 .btn-primary {
@@ -161,5 +161,63 @@ body {
 .action-dialog .kubectl { display: flex; align-items: center; gap: 6px; background: var(--neutral-layer-2); border-radius: 4px; padding: 4px 4px 4px 10px; }
 .action-dialog .kubectl code { flex: 1; font-size: 12px; overflow-wrap: anywhere; }
 .action-dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
-/* message bars are width:100% plus padding/border: keep them inside the dialog (no horizontal scrollbar) */
-.action-dialog .fluent-messagebar { box-sizing: border-box; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
+/* FluentUI message bars are width:100% plus 12px side padding (content-box), so they overflow whatever holds them
+   (dialogs, the details drawer...) by 24px and cause a horizontal scrollbar: include the padding in the width */
+.fluent-messagebar { box-sizing: border-box; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
+
+/* app header: pages subtract --kp-header from 100vh */
+:root { --kp-header: 52px; }
+.kp-header {
+    height: var(--kp-header); box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 0 8px 0 16px;
+    /* same background as the pages (the body's), with the theme's divider as the separator; the top line keeps it
+       apart from the window's caption bar, which in the light theme is a very similar colour */
+    border-top: 1px solid var(--neutral-stroke-divider-rest);
+    border-bottom: 1px solid var(--neutral-stroke-divider-rest); background: var(--neutral-fill-layer-rest); color: var(--neutral-foreground-rest);
+}
+/* stealth buttons paint a resting fill computed for another layer; in the header they should show only on hover */
+.kp-header fluent-button[appearance="stealth"]::part(control) { background: transparent; }
+.kp-header fluent-button[appearance="stealth"]:hover::part(control) { background: var(--neutral-fill-stealth-hover); }
+.kp-header fluent-button[appearance="stealth"]:active::part(control) { background: var(--neutral-fill-stealth-active); }
+.kp-brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; color: inherit; text-decoration: none; }
+.kp-scope { font-size: 12px; color: var(--neutral-foreground-hint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.kp-spacer { flex: 1; }
+
+/* the "Show kubectl commands" setting, off */
+.hide-kubectl .kubectl, .hide-kubectl .kubectl-hint { display: none !important; }
+.kp-search {
+    display: inline-flex; align-items: center; gap: 8px; padding: 3px 6px 3px 10px; min-width: 200px; box-sizing: border-box;
+    border: 1px solid var(--neutral-stroke-rest); border-radius: 4px; background: var(--neutral-layer-1);
+    color: var(--neutral-foreground-hint); font-size: 13px; text-decoration: none;
+}
+.kp-search:hover { border-color: var(--neutral-stroke-hover); color: var(--neutral-foreground-rest); }
+.kp-search span { flex: 1; }
+.kp-search kbd { font-family: inherit; font-size: 11px; padding: 1px 5px; border-radius: 3px; border: 1px solid var(--neutral-stroke-rest); }
+.kp-header-links { display: flex; align-items: center; gap: 2px; }
+.kp-header-link {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 4px;
+    color: var(--neutral-foreground-rest); text-decoration: none; font-size: 13px; white-space: nowrap;
+}
+.kp-header-link:hover { background: var(--neutral-fill-stealth-hover); }
+.kp-header-link.active { background: var(--neutral-fill-stealth-active); color: var(--accent-foreground-rest); font-weight: 600; }
+/* narrow windows: icons only */
+@media (max-width: 1100px) { .kp-header-link span { display: none; } }
+.kp-scope-sep { color: var(--neutral-foreground-hint); }
+/* status bar: pages subtract --kp-status (as well as --kp-header) from 100vh */
+:root { --kp-status: 24px; }
+.kp-status {
+    height: var(--kp-status); box-sizing: border-box; display: flex; align-items: center; gap: 14px; padding: 0 12px;
+    border-top: 1px solid var(--neutral-stroke-divider-rest); background: var(--neutral-fill-layer-rest);
+    color: var(--neutral-foreground-rest); font-size: 12px; white-space: nowrap; overflow: hidden;
+}
+.kp-status-item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.kp-status-dim { color: var(--neutral-foreground-hint); }
+.kp-status-sep { width: 1px; height: 12px; background: var(--neutral-stroke-divider-rest); }
+.kp-status-link { color: inherit; text-decoration: none; padding: 0 4px; border-radius: 3px; }
+.kp-status-link:hover { background: var(--neutral-fill-stealth-hover); }
+.kp-status-message { overflow: hidden; text-overflow: ellipsis; max-width: 45vw; }
+.kp-status-message.ok { color: var(--success, #107c10); }
+.kp-status-message.fail { color: var(--error, #d13438); }
+.kp-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--neutral-foreground-hint); }
+.kp-dot.ok { background: var(--success, #107c10); }
+.kp-dot.warn { background: var(--warning, #d83b01); }
+.kp-dot.fail { background: var(--error, #d13438); }

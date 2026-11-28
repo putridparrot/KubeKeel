@@ -2,6 +2,7 @@
 @inject PortForwardManager Forwards
 @inject IClipboardService ClipboardService
 @inject IExternalBrowser Browser
+@inject StatusBarState StatusBar
 
 @* the running forwards for one object, shown in its drawer *@
 @if (Matching.Count > 0)
@@ -23,7 +24,7 @@
                 <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(forward.Url))" Title="Copy URL">
                     <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
                 </FluentButton>
-                <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => Forwards.StopAsync(forward.Id))" Title="Stop forwarding">
+                <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => StopAsync(forward))" Title="Stop forwarding">
                     <FluentIcon Value="@(new Icons.Regular.Size16.Stop())" />
                 </FluentButton>
             </div>
@@ -58,6 +59,12 @@
     protected override void OnInitialized() => Forwards.Changed += OnChanged;
 
     private void OnChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
+
+    private async Task StopAsync(PortForward forward)
+    {
+        await Forwards.StopAsync(forward.Id);
+        StatusBar.Post($"Stopped forwarding {forward.Url} to {forward.Request.Target}:{forward.Request.RemotePort}");
+    }
 
     private void Open(string url)
     {

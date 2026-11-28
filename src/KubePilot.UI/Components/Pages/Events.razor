@@ -3,6 +3,7 @@
 @inject IKubernetesClientService KubernetesClientService
 @inject IApiDiscovery Discovery
 @inject IResourceWatcherPool WatcherPool
+@inject StatusBarState StatusBar
 
 <h3>Events</h3>
 
@@ -10,17 +11,7 @@
     <FluentSwitch Value="@_warningsOnly" ValueChanged="@(v => { _warningsOnly = v; Filter(); })" Label="Warnings only" />
     <FluentSearch Value="@_text" @oninput="OnInput" Placeholder="Filter by reason, message or object (BackOff, OOM, pod/web)..."
                   Style="flex: 1; max-width: 480px" AutoComplete="off" />
-    <span class="events-status" title="@_lease?.Watcher.LastError">
-        @if (_lease?.Watcher is { } watcher)
-        {
-            @(watcher.Status switch
-            {
-                WatcherStatus.Synced => $"● Live · {_shown.Count:N0} of {_all.Count:N0} events · {(_namespace is null ? "all namespaces" : $"namespace {_namespace}")}",
-                WatcherStatus.Reconnecting => "Reconnecting…",
-                _ => "Loading…"
-            })
-        }
-    </span>
+    @* live status and counts are in the status bar *@
 </div>
 
 <div class="events-hint">The cluster keeps events for about an hour by default.</div>
@@ -67,10 +58,10 @@ else
 
 <style>
     .events-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-    .events-status, .events-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .events-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
     .events-hint { margin: 4px 0 8px; }
     .events-empty { color: var(--neutral-foreground-hint); margin-top: 8px; }
-    .events-scroll { height: calc(100vh - 170px); overflow: auto; }
+    .events-scroll { height: calc(100vh - var(--kp-header) - var(--kp-status) - 170px); overflow: auto; }
     .events-table { width: 100%; }
     .events-table .events-message { white-space: normal; min-width: 280px; }
     .events-table .warning-row td { color: var(--warning, #d83b01); }
@@ -189,8 +180,20 @@ else
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 
+    protected override void OnAfterRender(bool firstRender) =>
+        StatusBar.SetPage(this, _lease?.Watcher switch
+        {
+            null => null,
+            { Status: WatcherStatus.Synced } => new PageStatus(
+                $"Live · {_shown.Count:N0}{(_shown.Count == _all.Count ? "" : $" of {_all.Count:N0}")} events", PageStatusKind.Live,
+                "Events appear as they happen (a Kubernetes watch). The cluster keeps them for about an hour."),
+            { Status: WatcherStatus.Reconnecting } w => new PageStatus("Reconnecting…", PageStatusKind.Warning, w.LastError),
+            _ => new PageStatus("Loading events…")
+        });
+
     public void Dispose()
     {
+        StatusBar.SetPage(this, null);
         KubernetesClientService.NamespaceChanged -= OnScopeChanged;
         KubernetesClientService.ContextChanged -= OnScopeChanged;
         _disposed.Cancel();

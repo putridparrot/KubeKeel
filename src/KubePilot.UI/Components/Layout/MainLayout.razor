@@ -1,18 +1,20 @@
 ﻿@inherits LayoutComponentBase
+@implements IDisposable
+@inject ISettingsService Settings
+@inject ThemeState Theme
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+
+<FluentDesignTheme Mode="@ThemeMode" OnLuminanceChanged="OnLuminanceChangedAsync" />
+
+@* hide-kubectl hides every .kubectl / .kubectl-hint box when the setting is off *@
+<div class="kp-root @(Settings.Current.ShowKubectl ? "" : "hide-kubectl")">
+    <AppHeader OnOpenSettings="@(() => _settingsOpen = true)" />
 
     <FluentLayout>
-        @*     <FluentHeader >
-             <FluentButton>
-                <FluentIcon Icon="Icons.Regular.Size20.VirtualNetwork" />
-            </FluentButton>
-             <FluentSpacer />
-             <FluentButton>
-                <FluentIcon Icon="Icons.Regular.Size20.Settings"/>
-            </FluentButton> 
-         </FluentHeader>*@
         <FluentStack Class="main" Orientation="Orientation.Horizontal" Width="100%">
             <NavMenu/>
-            <FluentBodyContent Style="height: 100vh">
+            <FluentBodyContent Style="height: calc(100vh - var(--kp-header) - var(--kp-status))">
                 <ErrorBoundary @ref="errorBoundary">
                     <ChildContent>
                         <div class="content">
@@ -29,25 +31,86 @@
                         </div>
                     </ErrorContent>
                 </ErrorBoundary>
-            
+
                 <FluentDialogProvider />
                 <FluentMenuProvider />
                 <FluentTooltipProvider />
 
             </FluentBodyContent>
         </FluentStack>
-        @*     <FluentFooter>
-        <FluentSpacer />
-    </FluentFooter>
- *@
     </FluentLayout>
+
+    <StatusBar />
+
+    @if (_settingsOpen)
+    {
+        <SettingsDialog OnClose="@(() => _settingsOpen = false)" />
+    }
+</div>
 
 @code {
     private ErrorBoundary? errorBoundary;
+    private bool _settingsOpen;
+
+    private DesignThemeModes ThemeMode => Settings.Current.Theme switch
+    {
+        KubePilot.Settings.ThemeMode.Light => DesignThemeModes.Light,
+        KubePilot.Settings.ThemeMode.Dark => DesignThemeModes.Dark,
+        _ => DesignThemeModes.System
+    };
+
+    protected override void OnInitialized() => Settings.Changed += OnSettingsChanged;
 
     // Body changes on every navigation; clear any error so one failing page doesn't break all the others
     protected override void OnParametersSet()
     {
         errorBoundary?.Recover();
+    }
+
+    private void OnSettingsChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
+
+    private DotNetObjectReference<MainLayout>? _self;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _self = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("kubePilot.shortcuts.attach", _self);
+        }
+    }
+
+    /// <summary>Ctrl+K: go to Search, or focus its box when already there.</summary>
+    [JSInvokable]
+    public async Task OpenSearch()
+    {
+        if (new Uri(Navigation.Uri).AbsolutePath.TrimEnd('/') == "/search")
+        {
+            await JS.InvokeVoidAsync("kubePilot.shortcuts.focusSearch");
+        }
+        else
+        {
+            Navigation.NavigateTo("/search");
+        }
+    }
+
+    // the effective theme (System resolves to the OS setting): Monaco's theme is global, so set it here once
+    private async Task OnLuminanceChangedAsync(LuminanceChangedEventArgs args)
+    {
+        Theme.Set(args.IsDark);
+        try
+        {
+            await BlazorMonaco.Editor.Global.SetTheme(JS, Theme.MonacoTheme);
+        }
+        catch (JSException)
+        {
+            // Monaco not loaded (yet); editors read ThemeState when they're created
+        }
+    }
+
+    public void Dispose()
+    {
+        Settings.Changed -= OnSettingsChanged;
+        _self?.Dispose();
     }
 }

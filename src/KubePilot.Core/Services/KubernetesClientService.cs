@@ -2,6 +2,7 @@
 using k8s.Autorest;
 using k8s.Models;
 using KubePilot.Clusters;
+using KubePilot.Settings;
 using PutridParrot.Results;
 
 namespace KubePilot.Services;
@@ -13,14 +14,22 @@ namespace KubePilot.Services;
 public class KubernetesClientService : IKubernetesClientService
 {
     private readonly IClusterManager _clusterManager;
+    private readonly ISettingsService? _settings;
     private string? _contextName;
     private string? _namespace;
 
-    public KubernetesClientService(IClusterManager clusterManager)
+    /// <param name="settings">Where each context's namespace is kept between runs; without it, only for this session.</param>
+    public KubernetesClientService(IClusterManager clusterManager, ISettingsService? settings = null)
     {
         _clusterManager = clusterManager;
+        _settings = settings;
+        foreach (var (context, ns) in settings?.Current.Namespaces ?? new Dictionary<string, string>())
+        {
+            _remembered[context] = NullIfEmpty(ns);
+        }
+
         _contextName = clusterManager.CurrentContextName;
-        _namespace = Contexts().FirstOrDefault(c => c.Name == _contextName)?.Namespace;
+        _namespace = _contextName is null ? null : NullIfEmpty(GetNamespaceFor(_contextName));
     }
 
     public event EventHandler? ContextChanged;
@@ -37,6 +46,7 @@ public class KubernetesClientService : IKubernetesClientService
         var changed = _contextName != contextName || namespaceChanged;
         _contextName = contextName;
         _namespace = NullIfEmpty(ns);
+        Remember();
 
         if (changed)
         {
@@ -55,12 +65,66 @@ public class KubernetesClientService : IKubernetesClientService
         if (value != _namespace)
         {
             _namespace = value;
+            Remember();
             NamespaceChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
     public string GetCurrentContext() => _contextName ?? string.Empty;
     public string GetCurrentNamespace() => _namespace ?? string.Empty;
+
+    public string GetNamespaceFor(string contextName)
+    {
+        lock (_remembered)
+        {
+            if (_remembered.TryGetValue(contextName, out var ns))
+            {
+                return ns ?? string.Empty;
+            }
+        }
+
+        return Contexts().FirstOrDefault(c => c.Name == contextName)?.Namespace ?? string.Empty;
+    }
+
+    public void SetNamespaceFor(string contextName, string? ns)
+    {
+        if (contextName == _contextName)
+        {
+            SetNamespace(ns); // the active context: every view (and the header) follows
+            return;
+        }
+
+        Remember(contextName, NullIfEmpty(ns));
+    }
+
+    // each context keeps the namespace last used with it ("all namespaces" included), so switching back restores it;
+    // with settings, that survives restarts too
+    private readonly Dictionary<string, string?> _remembered = new(StringComparer.Ordinal);
+
+    private void Remember()
+    {
+        if (_contextName is not null)
+        {
+            Remember(_contextName, _namespace);
+        }
+    }
+
+    private void Remember(string contextName, string? ns)
+    {
+        Dictionary<string, string> snapshot;
+        lock (_remembered)
+        {
+            if (_remembered.TryGetValue(contextName, out var current) && current == ns)
+            {
+                return;
+            }
+
+            _remembered[contextName] = ns;
+            snapshot = _remembered.ToDictionary(p => p.Key, p => p.Value ?? string.Empty, StringComparer.Ordinal);
+        }
+
+        _settings?.Update(s => s with { Namespaces = snapshot });
+    }
 
     private IReadOnlyList<KubeContext> Contexts() => _clusterManager.Contexts;
 

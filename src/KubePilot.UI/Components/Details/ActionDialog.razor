@@ -2,6 +2,7 @@
 @inject IClusterManager ClusterManager
 @inject IClipboardService ClipboardService
 @inject NavigationManager Navigation
+@inject StatusBarState StatusBar
 
 <div class="action-backdrop" @onclick="CloseAsync">
     <div class="action-dialog" role="dialog" aria-modal="true" aria-label="@Action.Title" @onclick:stopPropagation="true"
@@ -136,6 +137,10 @@
 
         _ran = true;
         _lastRealResult = _result;
+        if (_result is not null)
+        {
+            StatusBar.Post(_result.Message, _result.Success); // also in the status bar, which outlives the drawer
+        }
 
         // a plain success needs no further reading: close and let the drawer report it
         if (_result is { Success: true, Details: null or { Count: 0 }, Navigate: null })

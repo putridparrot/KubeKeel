@@ -23,6 +23,7 @@ internal static class Program
         });
         builder.Services.AddKubePilotUI();
         builder.Services.AddSingleton<KubePilot.Services.IExternalBrowser, ExternalBrowser>();
+        builder.Services.AddSingleton<KubePilot.Settings.ISettingsService>(_ => new KubePilot.Settings.SettingsService(AppIdentity.DataFile("settings.json")));
 
         builder.RootComponents.Add<Routes>("#app");
 
@@ -30,10 +31,16 @@ internal static class Program
 
         var settings = WindowSettings.Load();
         var window = app.MainWindow
-            .SetTitle("KubePilot")
+            .SetTitle(AppIdentity.DisplayName)
             .SetUseOsDefaultSize(false)
             .SetUseOsDefaultLocation(settings.Left is null)
             .SetSize(settings.Width, settings.Height);
+
+        var icon = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "appicon.ico" : "appicon.png");
+        if (File.Exists(icon))
+        {
+            window.SetIconFile(icon);
+        }
 
         if (settings.Left is not null && settings.Top is not null)
         {
@@ -53,7 +60,7 @@ internal static class Program
 
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
-            window.ShowMessage("KubePilot - unexpected error", e.ExceptionObject.ToString());
+            window.ShowMessage($"{AppIdentity.DisplayName} - unexpected error", e.ExceptionObject.ToString());
         };
 
         app.Run();

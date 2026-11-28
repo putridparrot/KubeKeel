@@ -1,4 +1,5 @@
 ﻿@page "/"
+@implements IDisposable
 @inject IKubernetesClientService KubernetesClientService
 @inject IClusterManager ClusterManager
 
@@ -38,7 +39,8 @@
                     {
                         <FluentCombobox Autocomplete="ComboboxAutocomplete.Both" Height="200px" TOption="string"
                                         Placeholder="All namespaces"
-                                        Items="@context.Item.Namespaces" @bind-Value="@context.Item.Namespace" />
+                                        Items="@context.Item.Namespaces" Value="@context.Item.Namespace"
+                                        ValueChanged="@(ns => OnRowNamespaceChanged(context.Item, ns))" />
                     }
                     else if (context.Selected && context.Item.NamespacesError is not null)
                     {
@@ -69,8 +71,36 @@
 
     protected override async Task OnInitializedAsync()
     {
+        KubernetesClientService.NamespaceChanged += OnNamespaceChanged;
         await LoadAsync();
     }
+
+    // the namespace was changed in the header: the active context's row follows it
+    private void OnNamespaceChanged(object? sender, EventArgs e) => InvokeAsync(() =>
+    {
+        _activeNamespace = KubernetesClientService.GetCurrentNamespace();
+        var active = _list?.FirstOrDefault(c => c.Item.Context.Name == _activeContext);
+        if (active is not null)
+        {
+            active.Item.Namespace = NullIfEmpty(_activeNamespace);
+        }
+
+        StateHasChanged();
+    });
+
+    // a row's namespace applies straight away for the active context (the header and views follow), and is
+    // remembered for any other context until it's used
+    private void OnRowNamespaceChanged(ClusterViewModel item, string? ns)
+    {
+        item.Namespace = NullIfEmpty(ns);
+        KubernetesClientService.SetNamespaceFor(item.Context.Name, item.Namespace);
+        if (item.Context.Name == _activeContext)
+        {
+            _activeNamespace = KubernetesClientService.GetCurrentNamespace();
+        }
+    }
+
+    public void Dispose() => KubernetesClientService.NamespaceChanged -= OnNamespaceChanged;
 
     private string? RowClass(Selectable<ClusterViewModel> item) =>
         item.Item.Context.Name == _activeContext ? "highlight-row" : null;
@@ -92,8 +122,8 @@
             var items = ClusterManager.Contexts
                 .Select(c => new ClusterViewModel(c)
                 {
-                    // the active row shows the namespace actually in use, not just the kubeconfig default
-                    Namespace = c.Name == _activeContext ? NullIfEmpty(_activeNamespace) : c.Namespace
+                    // each row shows the namespace that context uses: the one last chosen with it, else the kubeconfig default
+                    Namespace = NullIfEmpty(KubernetesClientService.GetNamespaceFor(c.Name))
                 })
                 .ToList();
 

@@ -1,8 +1,9 @@
 window.kubePilot = window.kubePilot || {};
 
-// A draggable divider that resizes the panel to its right; the width is remembered per storage key.
+// A draggable divider that resizes a panel (to its right by default, or to its left with panelOnLeft); the width
+// is remembered per storage key.
 window.kubePilot.splitter = {
-    attach: function (handle, panel, storageKey, minWidth) {
+    attach: function (handle, panel, storageKey, minWidth, panelOnLeft) {
         if (!handle || !panel || handle.dataset.attached) {
             return;
         }
@@ -23,7 +24,8 @@ window.kubePilot.splitter = {
             const max = Math.max(minWidth, window.innerWidth - 500);
 
             function move(e) {
-                const width = Math.min(max, Math.max(minWidth, startWidth + (startX - e.clientX)));
+                const delta = panelOnLeft ? e.clientX - startX : startX - e.clientX;
+                const width = Math.min(max, Math.max(minWidth, startWidth + delta));
                 panel.style.width = width + "px";
             }
 
@@ -187,5 +189,55 @@ window.kubePilot.terminal = {
             t.term.dispose();
             delete element._kpTerminal;
         }
+    }
+};
+
+// Ctrl+K (Cmd+K on macOS) opens Search from anywhere, except where the key already means something: in the
+// shell terminal (bash: delete to end of line) and in Monaco (a chord prefix).
+window.kubePilot.shortcuts = {
+    attach: function (dotNet) {
+        if (window.kubePilot.shortcuts._attached) {
+            return;
+        }
+        window.kubePilot.shortcuts._attached = true;
+
+        document.addEventListener("keydown", function (e) {
+            if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || (e.key !== "k" && e.key !== "K")) {
+                return;
+            }
+            const target = e.target instanceof Element ? e.target : null;
+            if (target && target.closest(".xterm, .monaco-editor")) {
+                return;
+            }
+            e.preventDefault();
+            dotNet.invokeMethodAsync("OpenSearch");
+        });
+    },
+    focusSearch: function () {
+        const box = document.querySelector(".search-toolbar fluent-search");
+        if (box) {
+            box.focus();
+            if (typeof box.select === "function") {
+                box.select();
+            }
+        }
+    }
+};
+
+// "Reveal in navigation": scroll the nav's current item (FluentNavLink marks it .active) into view, once the
+// group it's in has had a frame to expand.
+window.kubePilot.nav = {
+    revealActive: function (container) {
+        if (!container) {
+            return;
+        }
+        requestAnimationFrame(function () {
+            requestAnimationFrame(function () {
+                const active = container.querySelector("a.active");
+                if (active) {
+                    active.scrollIntoView({ block: "nearest" });
+                }
+            });
+        });
     }
 };

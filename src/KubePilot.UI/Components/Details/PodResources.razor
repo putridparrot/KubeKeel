@@ -1,0 +1,72 @@
+@* A pod's per-container CPU/memory: usage (when metrics-server provides it) against requests and limits. *@
+@if (_rows.Count > 0)
+{
+    <section>
+        <h4>Resources</h4>
+        <table class="mini pod-resources">
+            <thead>
+                <tr>
+                    <th>Container</th>
+                    <th>CPU used</th><th>Request</th><th>Limit</th>
+                    <th>Memory used</th><th>Request</th><th>Limit</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var row in _rows)
+                {
+                    <tr>
+                        <td>@row.Container</td>
+                        <td class="@Level(row.CpuOfLimit)" title="@Share(row.CpuOfLimit, "CPU")">@Cpu(row.Used?.Cpu)</td>
+                        <td>@Cpu(row.Requests.Cpu)</td>
+                        <td>@Cpu(row.Limits.Cpu)</td>
+                        <td class="@Level(row.MemoryOfLimit)" title="@Share(row.MemoryOfLimit, "memory")">@Memory(row.Used?.Memory)</td>
+                        <td>@Memory(row.Requests.Memory)</td>
+                        <td>@Memory(row.Limits.Memory)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        @if (!MetricsAvailable)
+        {
+            <div class="pod-resources-note">Usage needs metrics-server, which this cluster doesn't run.</div>
+        }
+        else if (Metrics is null)
+        {
+            <div class="pod-resources-note">No usage reported for this pod yet (metrics-server samples every 15s or so).</div>
+        }
+    </section>
+}
+
+<style>
+    .pod-resources td.near { color: var(--warning, #d83b01); font-weight: 600; }
+    .pod-resources td.over { color: var(--error, #d13438); font-weight: 600; }
+    .pod-resources-note { font-size: 12px; color: var(--neutral-foreground-hint); margin-top: 4px; }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Pod { get; set; } = default!;
+
+    /// <summary>The pod's PodMetrics, when there are any.</summary>
+    [Parameter] public KubeObject? Metrics { get; set; }
+
+    /// <summary>The cluster serves metrics.k8s.io (so a missing <see cref="Metrics"/> just means "not yet").</summary>
+    [Parameter] public bool MetricsAvailable { get; set; }
+
+    private IReadOnlyList<ContainerResources> _rows = [];
+
+    protected override void OnParametersSet() => _rows = ResourceMetrics.Containers(Pod, Metrics);
+
+    private static string Cpu(decimal? cores) => cores is { } c ? ResourceMetrics.FormatCpu(c) : "—";
+    private static string Memory(decimal? bytes) => bytes is { } b ? ResourceMetrics.FormatMemory(b) : "—";
+
+    // at 90% of a limit memory gets OOM-killed soon and CPU is throttled
+    private static string Level(decimal? share) => share switch
+    {
+        >= 1m => "over",
+        >= 0.9m => "near",
+        _ => ""
+    };
+
+    private static string? Share(decimal? share, string what) =>
+        share is { } s ? $"{Math.Round(s * 100, MidpointRounding.AwayFromZero):0}% of the {what} limit" : null;
+}

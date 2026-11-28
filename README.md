@@ -30,6 +30,27 @@ To produce a self-contained build for a platform, use one of `win-x64`, `linux-x
 dotnet publish src/KubePilot.Desktop -c Release -r linux-x64 --self-contained
 ```
 
+## Packages and releases
+
+The GitHub Actions workflow (`.github/workflows/dotnet-desktop.yml`) builds and tests on Windows, Linux and macOS
+and packages the app for each:
+
+| Platform | Package | Notes |
+|---|---|---|
+| Windows | `KubePilot-<version>-win-x64.zip` | unzip and run `KubePilot.exe` |
+| Linux | `KubePilot-<version>-linux-x64.tar.gz` | needs WebKitGTK (`libwebkit2gtk-4.1-0`) |
+| macOS | `KubePilot-<version>-osx-arm64.zip`, `-osx-x64.zip` | `KubePilot.app`; unsigned, so the first launch needs right-click → Open |
+
+Every run uploads the packages as workflow artifacts (kept 14 days). To make a release, push a version tag:
+
+```
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+The packages are then versioned `0.2.0` and attached to a new GitHub Release (a tag with a suffix, such as
+`v0.2.0-beta.1`, makes a pre-release).
+
 Projects:
 
 - `src/KubePilot.Core` – Kubernetes access (no UI)

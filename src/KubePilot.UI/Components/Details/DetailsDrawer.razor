@@ -93,7 +93,7 @@
                 <PodShell @key="@($"{ContextName}|{Item.Key}")" Item="Item" ContextName="@ContextName" />
                 break;
             default:
-                <ObjectOverview Item="Item" Columns="Columns" Discovery="Discovery" />
+                <ObjectOverview Item="Item" Columns="Columns" Discovery="Discovery" Metrics="Metrics" MetricsAvailable="MetricsAvailable" />
                 break;
         }
     </div>
@@ -116,6 +116,11 @@
     [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
     [Parameter] public IReadOnlyList<ResourceColumn> Columns { get; set; } = [];
     [Parameter] public DiscoveryResult? Discovery { get; set; }
+
+    /// <summary>The object's metrics (PodMetrics for a pod), when the cluster has metrics-server.</summary>
+    [Parameter] public KubeObject? Metrics { get; set; }
+
+    [Parameter] public bool MetricsAvailable { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
 
     /// <summary>The object no longer exists in the cluster (the list removed it).</summary>

@@ -4,12 +4,11 @@ using Photino.NET;
 namespace KubePilot.Desktop;
 
 /// <summary>
-/// Persists the main window's size/position to ~/.kubepilot/window.json between runs.
+/// Persists the main window's size/position to ~/.kubepilot/window.json (<see cref="AppIdentity.DataFolder"/>) between runs.
 /// </summary>
 internal sealed record WindowSettings
 {
-    private static readonly string FilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".kubepilot", "window.json");
+    private static readonly string FilePath = AppIdentity.DataFile("window.json");
 
     public int Width { get; init; } = 1400;
     public int Height { get; init; } = 900;

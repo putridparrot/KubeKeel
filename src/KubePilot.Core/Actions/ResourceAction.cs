@@ -67,7 +67,7 @@ public abstract class ResourceAction
 
     protected static string Query(bool dryRun, bool fieldManager = true)
     {
-        var parameters = new[] { fieldManager ? "fieldManager=kubepilot" : null, dryRun ? "dryRun=All" : null }
+        var parameters = new[] { fieldManager ? $"fieldManager={AppIdentity.FieldManager}" : null, dryRun ? "dryRun=All" : null }
             .OfType<string>()
             .ToList();
         return parameters.Count == 0 ? string.Empty : "?" + string.Join("&", parameters);

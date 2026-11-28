@@ -118,6 +118,70 @@ public class KubernetesClientServiceTests
     }
 
     [Fact]
+    public void EachContext_RemembersItsOwnNamespace()
+    {
+        using var temp = new TempKubeConfig();
+        var a = temp.Write("a", TempKubeConfig.SingleContext("a", "ca", "ua", ns: "default-a"));
+        var b = temp.Write("b", TempKubeConfig.SingleContext("b", "cb", "ub", ns: "default-b"));
+        using var manager = new ClusterManager([a, b]);
+        var service = new KubernetesClientService(manager);
+
+        Assert.Equal("default-b", service.GetNamespaceFor("b")); // never used: the kubeconfig default
+
+        service.UseContext("a", "default-a");
+        service.SetNamespace("shop");
+        service.UseContext("b", service.GetNamespaceFor("b"));
+        service.SetNamespace(null); // all namespaces in b
+
+        Assert.Equal("shop", service.GetNamespaceFor("a"));
+        Assert.Equal("", service.GetNamespaceFor("b"));
+        Assert.Equal("", service.GetNamespaceFor("unknown"));
+    }
+
+    [Fact]
+    public void Namespaces_SurviveARestart_ViaSettings()
+    {
+        using var temp = new TempKubeConfig();
+        var a = temp.Write("a", TempKubeConfig.SingleContext("a", "ca", "ua", ns: "default-a"));
+        var b = temp.Write("b", TempKubeConfig.SingleContext("b", "cb", "ub"));
+        var settingsFile = Path.Combine(temp.Directory, "settings.json");
+
+        using (var manager = new ClusterManager([a, b]))
+        {
+            var service = new KubernetesClientService(manager, new Settings.SettingsService(settingsFile));
+            service.SetNamespace("shop");          // a is the kubeconfig's current context
+            service.SetNamespaceFor("b", "");      // all namespaces, for b
+        }
+
+        using (var manager = new ClusterManager([a, b]))
+        {
+            var restarted = new KubernetesClientService(manager, new Settings.SettingsService(settingsFile));
+
+            Assert.Equal("shop", restarted.GetCurrentNamespace()); // starts in a's remembered namespace
+            Assert.Equal("", restarted.GetNamespaceFor("b"));
+        }
+    }
+
+    [Fact]
+    public void SetNamespaceFor_AppliesToTheActiveContextOnly()
+    {
+        using var temp = new TempKubeConfig();
+        var a = temp.Write("a", TempKubeConfig.SingleContext("a", "ca", "ua"));
+        var b = temp.Write("b", TempKubeConfig.SingleContext("b", "cb", "ub"));
+        using var manager = new ClusterManager([a, b]);
+        var service = new KubernetesClientService(manager);
+        var events = 0;
+        service.NamespaceChanged += (_, _) => events++;
+
+        service.SetNamespaceFor("b", "ops");  // not active: remembered, nothing changes now
+        Assert.Equal((0, ""), (events, service.GetCurrentNamespace()));
+        Assert.Equal("ops", service.GetNamespaceFor("b"));
+
+        service.SetNamespaceFor("a", "shop"); // active: applies (the header follows the event)
+        Assert.Equal((1, "shop"), (events, service.GetCurrentNamespace()));
+    }
+
+    [Fact]
     public async Task Requests_ToUnreachableCluster_FailInsteadOfThrowing()
     {
         using var temp = new TempKubeConfig();

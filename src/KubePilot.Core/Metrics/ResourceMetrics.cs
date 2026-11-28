@@ -13,6 +13,16 @@ public readonly record struct Usage(decimal? Cpu, decimal? Memory)
     private static decimal? Add(decimal? a, decimal? b) => a is null && b is null ? null : (a ?? 0) + (b ?? 0);
 }
 
+/// <summary>One container's requests and limits, and its usage when metrics are available.</summary>
+public sealed record ContainerResources(string Container, Usage? Used, Usage Requests, Usage Limits)
+{
+    /// <summary>The share (0–1+) of a limit in use; null when there's no usage or no limit.</summary>
+    public static decimal? ShareOf(decimal? used, decimal? limit) => used is not null && limit is > 0 ? used / limit : null;
+
+    public decimal? CpuOfLimit => ShareOf(Used?.Cpu, Limits.Cpu);
+    public decimal? MemoryOfLimit => ShareOf(Used?.Memory, Limits.Memory);
+}
+
 /// <summary>
 /// Reads metrics-server objects (metrics.k8s.io PodMetrics/NodeMetrics) and the requests, limits and allocatable
 /// they're compared with, and formats them the way kubectl top does.
@@ -71,6 +81,27 @@ public static class ResourceMetrics
         return new Usage(
             values.All(v => v.Cpu is not null) ? values.Sum(v => v.Cpu) : null,
             values.All(v => v.Memory is not null) ? values.Sum(v => v.Memory) : null);
+    }
+
+    /// <summary>
+    /// Each app container's requests and limits, with its usage from <paramref name="podMetrics"/> (null when
+    /// there are no metrics, or none yet for this container).
+    /// </summary>
+    public static IReadOnlyList<ContainerResources> Containers(KubeObject pod, KubeObject? podMetrics)
+    {
+        var usage = podMetrics is null ? new Dictionary<string, Usage>() : ContainerUsage(podMetrics);
+        return pod.GetArray("spec", "containers")
+            .Where(c => Property(c, "name")?.ValueKind == JsonValueKind.String)
+            .Select(c =>
+            {
+                var name = Property(c, "name")!.Value.GetString()!;
+                var resources = Property(c, "resources");
+                return new ContainerResources(name,
+                    usage.TryGetValue(name, out var used) ? used : null,
+                    UsageIn(Property(resources, "requests")),
+                    UsageIn(Property(resources, "limits")));
+            })
+            .ToList();
     }
 
     /// <summary>A node's allocatable CPU and memory (what pods can use).</summary>

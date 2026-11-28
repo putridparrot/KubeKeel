@@ -1,6 +1,7 @@
 @* A Monaco YAML editor. Value is the initial text; read the current text with GetValueAsync. *@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
+@inject ThemeState Theme
 
 <StandaloneCodeEditor @ref="_editor" Id="@_id" CssClass="yaml-editor" ConstructionOptions="Options"
                       OnDidChangeModelContent="OnContentChanged" />
@@ -34,6 +35,7 @@
         return new StandaloneEditorConstructionOptions
         {
             Language = "yaml",
+            Theme = Theme.MonacoTheme,
             Value = Value,
             ReadOnly = ReadOnly,
             AutomaticLayout = true,

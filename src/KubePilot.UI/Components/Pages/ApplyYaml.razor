@@ -58,7 +58,7 @@
 <style>
     .apply-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
     .apply-toolbar .hint { font-size: 12px; color: var(--neutral-foreground-hint); }
-    .apply-editor { height: calc(100vh - 170px); min-height: 300px; margin-top: 8px; }
+    .apply-editor { height: calc(100vh - var(--kp-header) - var(--kp-status) - 170px); min-height: 300px; margin-top: 8px; }
     .apply-results { margin: 8px 0; }
     .apply-results tr.failed td { color: var(--error, #d13438); }
     table.mini { border-collapse: collapse; width: 100%; font-size: 13px; }

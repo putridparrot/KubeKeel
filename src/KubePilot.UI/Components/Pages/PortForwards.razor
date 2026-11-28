@@ -3,11 +3,12 @@
 @inject PortForwardManager Forwards
 @inject IClipboardService ClipboardService
 @inject IExternalBrowser Browser
+@inject StatusBarState StatusBar
 
 <h3>Port Forwards</h3>
 
 <p class="pf-intro">
-    Forwards run until stopped or KubePilot exits. Start one from the drawer of a Pod, Service or workload (Port forward).
+    Forwards run until stopped or @AppIdentity.DisplayName exits. Start one from the drawer of a Pod, Service or workload (Port forward).
 </p>
 
 @if (_error is not null)
@@ -48,10 +49,10 @@ else
                         <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(forward.Url))" Title="Copy URL">
                             <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
                         </FluentButton>
-                        <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(Kubectl(forward)))" Title="Copy the kubectl command">
+                        <FluentButton Class="kubectl-hint" Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(Kubectl(forward)))" Title="Copy the kubectl command">
                             <FluentIcon Value="@(new Icons.Regular.Size16.Code())" />
                         </FluentButton>
-                        <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => Forwards.StopAsync(forward.Id))" Title="Stop">
+                        <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => StopAsync(forward))" Title="Stop">
                             <FluentIcon Value="@(new Icons.Regular.Size16.Stop())" />
                         </FluentButton>
                     </td>
@@ -118,6 +119,12 @@ else
         {
             await Forwards.StopAsync(forward.Id);
         }
+    }
+
+    private async Task StopAsync(PortForward forward)
+    {
+        await Forwards.StopAsync(forward.Id);
+        StatusBar.Post($"Stopped forwarding {forward.Url} to {forward.Request.Target}:{forward.Request.RemotePort}");
     }
 
     private void Open(string url)

@@ -5,6 +5,8 @@
 @inject IResourceWatcherPool WatcherPool
 @inject IResourceColumnResolver ColumnResolver
 @inject IJSRuntime JS
+@inject ISettingsService Settings
+@inject StatusBarState StatusBar
 
 @if (_error is not null)
 {
@@ -22,31 +24,14 @@ else
     <ListComponent Title="@_type.Title" IsLoading="@(watcher.Status == WatcherStatus.Starting)" KubectlHint="@KubectlHint"
                    Selected="@_selected" ShowYaml="false" OnRefresh="Refresh">
         <Actions>
-            @* the namespace is picked in the nav and applies to every view *@
+            @* the namespace is picked in the header and applies to every view *@
             @if (_type.Namespaced)
             {
-                <span class="ns-scope" title="Change the namespace in the navigation panel">@(_namespace is null ? "All namespaces" : $"Namespace: {_namespace}")</span>
+                <span class="ns-scope" title="Change the namespace in the header">@(_namespace is null ? "All namespaces" : $"Namespace: {_namespace}")</span>
             }
 
             <FluentSearch @bind-Value="_filter" @oninput="OnFilterInput" Placeholder="Filter by name..." />
-
-            <span class="watch-status" title="@watcher.LastError">
-                @switch (watcher.Status)
-                {
-                    case WatcherStatus.Synced when watcher.IsPolling:
-                        <span class="watch-dot live"></span><span title="This type can't be watched, so it's re-listed every few seconds">Polling · @_snapshot.Count</span>
-                        break;
-                    case WatcherStatus.Synced:
-                        <span class="watch-dot live"></span><span>Live · @_snapshot.Count</span>
-                        break;
-                    case WatcherStatus.Reconnecting:
-                        <span class="watch-dot reconnecting"></span><span>Reconnecting…</span>
-                        break;
-                    default:
-                        <span class="watch-dot"></span><span>@watcher.Status</span>
-                        break;
-                }
-            </span>
+            @* the live/polling status and object count are in the status bar (see ReportStatus) *@
         </Actions>
 
         <ChildContent>
@@ -81,8 +66,15 @@ else
                 {
                     <div class="splitter" @ref="_splitter" title="Drag to resize"></div>
                     <div class="details-panel" @ref="_panel">
-                        <DetailsDrawer Item="_selected" Type="_type" ContextName="@(_context!)" Columns="_columns" Discovery="_discovery"
-                                       Deleted="_selectedDeleted" OnClose="CloseDetails" />
+                        @if (_pinned is not null)
+                        {
+                            <div class="pinned-note" title="Settings: the details panel stays on the object you were looking at">
+                                Pinned from @_pinned.Type.Title · pick a row here to replace it
+                            </div>
+                        }
+                        <DetailsDrawer Item="_selected" Type="@(_pinned?.Type ?? _type)" ContextName="@(_context!)" Columns="@(_pinned?.Columns ?? _columns)"
+                                       Discovery="_discovery" Deleted="_selectedDeleted" OnClose="CloseDetails"
+                                       Metrics="@(_pinned is null ? MetricsFor(_selected.Key) : null)" MetricsAvailable="@(_discovery?.Types.Any(t => t.Group == ResourceMetrics.Group) == true)" />
                     </div>
                 }
             </div>
@@ -93,7 +85,7 @@ else
 <style>
     .resource-split {
         display: flex;
-        height: calc(100vh - 150px);
+        height: calc(100vh - var(--kp-header) - var(--kp-status) - 150px);
         min-height: 0;
         outline: none;
     }
@@ -125,32 +117,21 @@ else
         overflow: hidden;
     }
 
+    .details-panel {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .pinned-note {
+        font-size: 12px;
+        color: var(--neutral-foreground-hint);
+        padding: 0 4px 4px 12px;
+    }
+
     .ns-scope {
         font-size: 12px;
         color: var(--neutral-foreground-hint);
         white-space: nowrap;
-    }
-
-    .watch-status {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        white-space: nowrap;
-    }
-
-    .watch-dot {
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        background: var(--neutral-foreground-hint);
-    }
-
-    .watch-dot.live {
-        background: var(--success, #107c10);
-    }
-
-    .watch-dot.reconnecting {
-        background: var(--warning, #d83b01);
     }
 
     .selected-row {
@@ -176,8 +157,11 @@ else
     private IReadOnlyList<KubeObject> _snapshot = [];
     private long _renderedVersion = -1;
     private ResourceType? _metricsType;
+    private IReadOnlyList<ResourceColumn> _metricsColumns = [];
     private WatcherLease? _metricsLease;
     private long _renderedMetricsVersion = -1;
+    private PinnedDrawer? _pinned;
+    private long _renderedPinnedVersion = -1;
     private KubeObject? _selected;
     private bool _selectedDeleted;
     private string? _pendingSelect;
@@ -227,6 +211,17 @@ else
             return; // same view; navigation within the page doesn't restart the watch
         }
 
+        // switching type: the drawer closes, or (by setting) stays on the object, live, until replaced or closed
+        if (Settings.Current.DrawerOnTypeChange == DrawerOnTypeChange.KeepLast && _selected is not null && _type is not null && context == _context)
+        {
+            Pin();
+        }
+        else
+        {
+            Unpin();
+            _selected = null;
+        }
+
         _route = route;
         _context = context;
         _error = null;
@@ -268,19 +263,47 @@ else
         _metricsType = type is { IsCore: true, Kind: "Pod" or "Node" }
             ? _discovery.Types.FirstOrDefault(t => t.Group == ResourceMetrics.Group && t.Plural == type.Plural && t.CanList)
             : null;
-        if (_metricsType is not null)
-        {
-            _columns = ResourceMetrics.InsertColumns(_columns, ResourceMetrics.Columns(type, MetricsFor));
-        }
+        _metricsColumns = _metricsType is null ? [] : ResourceMetrics.Columns(type, MetricsFor);
+        _columns = ResourceMetrics.InsertColumns(_columns, _metricsColumns);
 
         _defaultSortColumn = _columns.FirstOrDefault(c => c.DefaultSort) ?? _columns.FirstOrDefault(c => c.Title == "Name");
         _type = type;
         _namespace = type.Namespaced ? NullIfEmpty(KubernetesClientService.GetCurrentNamespace()) : null;
         Acquire();
+
+        // back on the pinned object's own type: it's just the selection again
+        if (_pinned is not null && _selected is not null && _pinned.Type.RoutePath == type.RoutePath && _lease?.Watcher.TryGet(_selected.Key, out _) == true)
+        {
+            Unpin();
+        }
+    }
+
+    // what the status bar shows for this list; reported after each render (unchanged values are ignored)
+    private void ReportStatus()
+    {
+        if (_lease?.Watcher is not { } watcher || _type is null)
+        {
+            StatusBar.SetPage(this, _error is null ? null : new PageStatus("Couldn't load", PageStatusKind.Warning, _error));
+            return;
+        }
+
+        var count = $"{_snapshot.Count:N0} {(_snapshot.Count == 1 ? _type.Kind : _type.Title).ToLowerInvariant()}";
+        StatusBar.SetPage(this, watcher.Status switch
+        {
+            WatcherStatus.Synced when watcher.IsPolling => new PageStatus($"Polling · {count}", PageStatusKind.Live,
+                "This type can't be watched, so it's re-listed every few seconds."),
+            WatcherStatus.Synced => new PageStatus($"Live · {count}", PageStatusKind.Live,
+                "Live: changes in the cluster appear as they happen (a Kubernetes watch)."),
+            WatcherStatus.Reconnecting => new PageStatus("Reconnecting…", PageStatusKind.Warning,
+                $"The connection dropped; retrying. The list shows the last known state. {watcher.LastError}"),
+            _ => new PageStatus($"Loading {_type.Title.ToLowerInvariant()}…")
+        });
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        ReportStatus();
+
         if (_selected is null)
         {
             _splitterAttached = false;
@@ -310,8 +333,12 @@ else
         _renderedMetricsVersion = _metricsLease?.Watcher.Version ?? -1;
         _snapshot = _lease.Watcher.Snapshot();
         _renderedVersion = _lease.Watcher.Version;
-        _selected = null;
-        _selectedDeleted = false;
+        if (_pinned is null)
+        {
+            _selected = null;
+            _selectedDeleted = false;
+        }
+
         TrySelectPending();
     }
 
@@ -319,6 +346,7 @@ else
     {
         if (_pendingSelect is { } key && _lease?.Watcher.TryGet(key, out var item) == true)
         {
+            Unpin();
             _selected = item;
             _selectedDeleted = false;
             _pendingSelect = null;
@@ -332,6 +360,28 @@ else
         _metricsLease?.Dispose();
         _metricsLease = null;
         _snapshot = [];
+    }
+
+    /// <summary>The drawer's object from a type the list has since moved away from, kept live by its own lease.</summary>
+    private sealed record PinnedDrawer(WatcherLease Lease, ResourceType Type, IReadOnlyList<ResourceColumn> Columns);
+
+    private void Pin()
+    {
+        if (_pinned is not null || _lease is null || _type is null)
+        {
+            return; // already showing a pinned object: keep it
+        }
+
+        // the metrics columns read the current list's metrics, so they don't travel with the pinned object
+        _pinned = new PinnedDrawer(_lease, _type, _columns.Except(_metricsColumns).ToList());
+        _renderedPinnedVersion = _lease.Watcher.Version;
+        _lease = null; // now owned by _pinned, so ReleaseLease leaves it alone
+    }
+
+    private void Unpin()
+    {
+        _pinned?.Lease.Dispose();
+        _pinned = null;
     }
 
     private KubeObject? MetricsFor(string key) =>
@@ -353,33 +403,40 @@ else
                         return;
                     }
 
-                    // fresh metrics only need a re-render (the columns read them on render)
+                    // fresh metrics, or a change to a pinned object, need a re-render too
                     var metricsVersion = _metricsLease?.Watcher.Version ?? -1;
-                    if (watcher.Version == _renderedVersion)
+                    var pinnedVersion = _pinned?.Lease.Watcher.Version ?? -1;
+                    if (watcher.Version == _renderedVersion && metricsVersion == _renderedMetricsVersion && pinnedVersion == _renderedPinnedVersion)
                     {
-                        if (metricsVersion != _renderedMetricsVersion)
-                        {
-                            _renderedMetricsVersion = metricsVersion;
-                            StateHasChanged();
-                        }
-
                         return;
                     }
 
-                    _renderedVersion = watcher.Version;
+                    if (watcher.Version != _renderedVersion)
+                    {
+                        _renderedVersion = watcher.Version;
+                        _snapshot = watcher.Snapshot();
+                        TrySelectPending();
+
+                        // back on the pinned object's own type, now that this list has loaded
+                        if (_pinned is not null && _selected is not null && _pinned.Type.RoutePath == _type?.RoutePath && watcher.TryGet(_selected.Key, out _))
+                        {
+                            Unpin();
+                        }
+                    }
+
                     _renderedMetricsVersion = metricsVersion;
-                    _snapshot = watcher.Snapshot();
-                    TrySelectPending();
+                    _renderedPinnedVersion = pinnedVersion;
 
                     // keep the drawer on the latest version of the object; if it's deleted, keep showing the last state
+                    var source = _pinned?.Lease.Watcher ?? watcher;
                     if (_selected is not null)
                     {
-                        if (watcher.TryGet(_selected.Key, out var latest))
+                        if (source.TryGet(_selected.Key, out var latest))
                         {
                             _selected = latest;
                             _selectedDeleted = false;
                         }
-                        else if (watcher.Status == WatcherStatus.Synced)
+                        else if (source.Status == WatcherStatus.Synced)
                         {
                             _selectedDeleted = true;
                         }
@@ -418,7 +475,9 @@ else
     {
         if (row.Item is { } item)
         {
-            _selected = _selected?.Key == item.Key ? null : item;
+            var wasPinned = _pinned is not null;
+            Unpin(); // a row of this list replaces a pinned object
+            _selected = !wasPinned && _selected?.Key == item.Key ? null : item;
             _selectedDeleted = false;
         }
     }
@@ -433,11 +492,12 @@ else
 
     private void CloseDetails()
     {
+        Unpin();
         _selected = null;
         _selectedDeleted = false;
     }
 
-    private string? RowClass(KubeObject item) => _selected?.Key == item.Key ? "selected-row" : null;
+    private string? RowClass(KubeObject item) => _pinned is null && _selected?.Key == item.Key ? "selected-row" : null;
 
     private void Refresh() => _lease?.Watcher.Resync();
 
@@ -446,8 +506,10 @@ else
     public async ValueTask DisposeAsync()
     {
         KubernetesClientService.NamespaceChanged -= OnNamespaceChanged;
+        StatusBar.SetPage(this, null);
         await _disposed.CancelAsync();
         ReleaseLease();
+        Unpin();
         _disposed.Dispose();
     }
 }

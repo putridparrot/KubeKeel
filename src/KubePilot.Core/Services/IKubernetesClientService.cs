@@ -24,6 +24,18 @@ public interface IKubernetesClientService
     void SetNamespace(string? ns = null);
     string GetCurrentNamespace();
 
+    /// <summary>
+    /// The namespace a context uses when it's (next) active: the one last chosen with it (kept between runs when the
+    /// service has settings), else its kubeconfig default. "" means all namespaces.
+    /// </summary>
+    string GetNamespaceFor(string contextName);
+
+    /// <summary>
+    /// Sets the namespace a context uses: for the active context it applies now (raising <see cref="NamespaceChanged"/>);
+    /// for another it's remembered for when that context is used.
+    /// </summary>
+    void SetNamespaceFor(string contextName, string? ns);
+
     /// <summary>The active context's namespace names, prefixed with "" (all namespaces).</summary>
     Task<string[]> GetNamespaceNamesAsync();
 

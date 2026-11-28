@@ -14,12 +14,14 @@
 
     @if (!String.IsNullOrEmpty(KubectlHint))
     {
+        <span class="kubectl-hint" style="display: inline-flex; align-items: center; gap: 10px;">
         <FluentButton Id="CopyButton" OnClick="@(async () => await ClipboardService.ToClipboardAsync(KubectlHint))">
             <FluentIcon Icon="Icons.Regular.Size16.Copy"></FluentIcon>
         </FluentButton>
         <FluentTooltip Anchor="CopyButton">Copy kubectl to Clipboard</FluentTooltip>
 
         <span style="text-align: center;">@KubectlHint</span>
+        </span>
     }
 
     @if (ShowYaml)

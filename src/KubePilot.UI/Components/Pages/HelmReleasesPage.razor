@@ -4,15 +4,14 @@
 @inject IKubernetesClientService KubernetesClientService
 @inject IClusterManager ClusterManager
 @inject IClipboardService ClipboardService
+@inject StatusBarState StatusBar
 
 <div class="helm-header">
     <h3>Helm Releases</h3>
     <FluentButton OnClick="LoadAsync" Disabled="@_loading" Title="Reload">
         <FluentIcon Value="@(new Icons.Regular.Size16.ArrowClockwise())" />
     </FluentButton>
-    <span class="helm-status">
-        @(_loading ? "Loading…" : $"{_releases.Count} release{(_releases.Count == 1 ? "" : "s")} · {(_namespace is null ? "all namespaces" : $"namespace {_namespace}")}")
-    </span>
+    @* the release count is in the status bar *@
 </div>
 
 @if (_error is not null)
@@ -138,9 +137,9 @@ else
 <style>
     .helm-header { display: flex; align-items: center; gap: 8px; }
     .helm-header h3 { margin-right: 8px; }
-    .helm-status, .helm-kind { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .helm-kind { font-size: 12px; color: var(--neutral-foreground-hint); }
     .helm-empty { color: var(--neutral-foreground-hint); margin-top: 8px; }
-    .helm-split { display: flex; gap: 12px; height: calc(100vh - 120px); min-height: 0; }
+    .helm-split { display: flex; gap: 12px; height: calc(100vh - var(--kp-header) - var(--kp-status) - 120px); min-height: 0; }
     .helm-list { flex: 1; min-width: 0; overflow: auto; }
     .helm-table { width: 100%; }
     .helm-table tbody tr { cursor: pointer; }
@@ -239,8 +238,15 @@ else
 
     private static string Ago(DateTimeOffset? time) => time is { } t ? ((DateTime?)t.UtcDateTime).ToAge() : "";
 
+    protected override void OnAfterRender(bool firstRender) =>
+        StatusBar.SetPage(this, _loading
+            ? new PageStatus("Loading Helm releases…")
+            : new PageStatus($"{_releases.Count} Helm release{(_releases.Count == 1 ? "" : "s")}", PageStatusKind.Neutral,
+                "Read when the page opens (releases embed whole charts, so they aren't watched); use reload to refresh."));
+
     public void Dispose()
     {
+        StatusBar.SetPage(this, null);
         KubernetesClientService.NamespaceChanged -= OnScopeChanged;
         KubernetesClientService.ContextChanged -= OnScopeChanged;
         _load?.Cancel();
