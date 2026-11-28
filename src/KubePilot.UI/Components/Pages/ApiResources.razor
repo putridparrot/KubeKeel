@@ -1,0 +1,106 @@
+@page "/api-resources"
+@inject IKubernetesClientService KubernetesClientService
+@inject IApiDiscovery Discovery
+@inject NavigationManager Navigation
+
+<ListComponent Title="API Resources" IsLoading="@_loading" KubectlHint="kubectl api-resources" Selected="@null" OnRefresh="() => LoadAsync(refresh: true)">
+    <Actions>
+        <FilterBox OnChanged="OnFilterChanged" Placeholder="Filter..." />
+    </Actions>
+
+    <ChildContent>
+        @if (_error is not null)
+        {
+            <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
+        }
+
+        @foreach (var failure in _result?.Errors ?? [])
+        {
+            <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-bottom: 8px">
+                @failure.GroupVersion couldn't be discovered: @failure.Message
+            </FluentMessageBar>
+        }
+
+        <div class="api-grid">
+            <FluentDataGrid TGridItem="ResourceType" Items="@_items" GenerateHeader="GenerateHeaderOption.Sticky"
+                            ResizableColumns="true" OnRowClick="Open" RowClass="@(t => t.CanList ? "clickable-row" : null)">
+                <EmptyContent><div>@Consts.NoDataToShow</div></EmptyContent>
+                <ChildContent>
+                    <PropertyColumn Title="Name" Property="@(t => t.Plural)" Sortable="true" IsDefaultSortColumn="true" />
+                    <PropertyColumn Title="Short Names" Property="@(t => string.Join(",", t.ShortNames))" Sortable="true" />
+                    <PropertyColumn Title="API Version" Property="@(t => t.GroupVersion)" Sortable="true" />
+                    <PropertyColumn Title="Namespaced" Property="@(t => t.Namespaced)" Sortable="true" />
+                    <PropertyColumn Title="Kind" Property="@(t => t.Kind)" Sortable="true" />
+                    <PropertyColumn Title="Verbs" Property="@(t => string.Join(",", t.Verbs))" />
+                </ChildContent>
+            </FluentDataGrid>
+        </div>
+    </ChildContent>
+</ListComponent>
+
+<style>
+    .api-grid {
+        height: calc(100vh - var(--kp-header) - var(--kp-status) - 150px);
+        overflow: auto;
+    }
+
+    .clickable-row {
+        cursor: pointer;
+    }
+</style>
+
+@code {
+    private bool _loading = true;
+    private DiscoveryResult? _result;
+    private string? _error;
+    private string _filter = string.Empty;
+
+    // a field, rebuilt only when the types or the (debounced) filter change: a new IQueryable makes the grid re-sort
+    private IQueryable<ResourceType> _items = Enumerable.Empty<ResourceType>().AsQueryable();
+
+    private void UpdateItems() =>
+        _items = (_result?.Types ?? []).Where(t => ResourceCatalog.MatchesSearch(t, _filter)).ToList().AsQueryable();
+
+    protected override Task OnInitializedAsync() => LoadAsync(refresh: false);
+
+    private async Task LoadAsync(bool refresh)
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            var context = KubernetesClientService.GetCurrentContext();
+            if (string.IsNullOrEmpty(context))
+            {
+                _error = "No cluster context is selected. Pick one on the Clusters page.";
+                return;
+            }
+
+            _result = await Discovery.GetAsync(context, refresh);
+        }
+        catch (Exception e)
+        {
+            _error = $"Couldn't read the API resources: {e.Message}";
+        }
+        finally
+        {
+            _loading = false;
+            UpdateItems();
+        }
+    }
+
+    private void OnFilterChanged(string text)
+    {
+        _filter = text;
+        UpdateItems();
+    }
+
+    // clicking a listable type opens its live view
+    private void Open(FluentDataGridRow<ResourceType> row)
+    {
+        if (row.Item is { CanList: true } type)
+        {
+            Navigation.NavigateTo(type.RoutePath);
+        }
+    }
+}

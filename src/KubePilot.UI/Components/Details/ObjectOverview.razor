@@ -1,0 +1,183 @@
+@using System.Text.Json
+
+<div class="overview">
+    <section>
+        <h4>Details</h4>
+        <dl class="facts">
+            <dt>Kind</dt><dd>@Item.Kind <span class="hint">@Item.ApiVersion</span></dd>
+            <dt>Name</dt><dd>@Item.Name</dd>
+            @if (Item.Namespace is not null)
+            {
+                <dt>Namespace</dt><dd>@Item.Namespace</dd>
+            }
+            <dt>Created</dt>
+            <dd>@Item.Age ago <span class="hint">@Item.CreationTimestamp?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</span></dd>
+            @if (Item.DeletionTimestamp is not null)
+            {
+                <dt>Deleting</dt><dd class="warn">since @Item.DeletionTimestamp?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</dd>
+            }
+            <dt>UID</dt><dd class="mono">@Item.Uid</dd>
+
+            @foreach (var owner in Item.GetArray("metadata", "ownerReferences"))
+            {
+                var kind = Str(owner, "kind");
+                var name = Str(owner, "name");
+                var href = OwnerHref(owner);
+                <dt>Owner</dt>
+                <dd>
+                    @if (href is not null)
+                    {
+                        <a href="@href">@kind/@name</a>
+                    }
+                    else
+                    {
+                        <span>@kind/@name</span>
+                    }
+                </dd>
+            }
+
+            @foreach (var column in Summary)
+            {
+                var value = column.Value(Item);
+                if (!string.IsNullOrEmpty(value))
+                {
+                    var isJson = DetailValue.TryFormatJson(value) is not null;
+                    <dt class="@(isJson ? "wide" : "")">@column.Title</dt>
+                    <dd class="@(isJson ? "wide" : "")"><DetailValue Value="@value" /></dd>
+                }
+            }
+        </dl>
+    </section>
+
+    @if (Item.Labels.Count > 0)
+    {
+        <section>
+            <h4>Labels</h4>
+            <div class="pills">
+                @foreach (var (key, value) in Item.Labels.OrderBy(l => l.Key))
+                {
+                    <span class="pill" title="@key=@value">@key=@value</span>
+                }
+            </div>
+        </section>
+    }
+
+    @if (Item.Annotations.Count > 0)
+    {
+        <section>
+            <h4>Annotations</h4>
+            @* stacked: the key on its own line (they're long), the value full width below it; JSON is pretty-printed *@
+            <div class="annotations">
+                @foreach (var (key, value) in Item.Annotations.OrderBy(a => a.Key))
+                {
+                    <div class="annotation">
+                        <div class="annotation-key">@key</div>
+                        <div class="annotation-value"><DetailValue Value="@value" /></div>
+                    </div>
+                }
+            </div>
+        </section>
+    }
+
+    @if (Item.GetArray("status", "conditions").Any())
+    {
+        <section>
+            <h4>Conditions</h4>
+            <table class="mini">
+                <thead><tr><th>Type</th><th>Status</th><th>Reason</th><th>Message</th><th>Since</th></tr></thead>
+                <tbody>
+                    @foreach (var condition in Item.GetArray("status", "conditions"))
+                    {
+                        var status = Str(condition, "status");
+                        <tr>
+                            <td>@Str(condition, "type")</td>
+                            <td class="@(status == "True" ? "ok" : status == "False" ? "warn" : "")">@status</td>
+                            <td>@Str(condition, "reason")</td>
+                            <td>@Str(condition, "message")</td>
+                            <td>@Since(Str(condition, "lastTransitionTime"))</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </section>
+    }
+
+    @if (Item is { Kind: "Pod", ApiVersion: "v1" })
+    {
+        <PodContainers Pod="Item" />
+        <PodResources Pod="Item" Metrics="Metrics" MetricsAvailable="MetricsAvailable" />
+        <PodSpec Pod="Item" />
+    }
+
+    @if (Item is { Kind: "CronJob" })
+    {
+        <CronJobSchedule Item="Item" />
+    }
+
+    @if (ContextName is not null && Discovery is not null && RelatedObjects.HasPods(Item))
+    {
+        <RelatedPods Item="Item" ContextName="@ContextName" Discovery="Discovery" />
+    }
+</div>
+
+<style>
+    .overview { display: flex; flex-direction: column; gap: 16px; overflow: auto; height: 100%; padding-right: 4px; }
+    .overview h4 { margin: 0 0 6px; }
+    .facts { display: grid; grid-template-columns: minmax(110px, max-content) 1fr; gap: 4px 12px; margin: 0; }
+    .facts dt { color: var(--neutral-foreground-hint); }
+    .facts dd { margin: 0; overflow-wrap: anywhere; }
+    .facts .wide { grid-column: 1 / -1; } /* a JSON value takes the whole row, under its title */
+    .annotations { display: flex; flex-direction: column; gap: 8px; }
+    .annotation-key { color: var(--neutral-foreground-hint); font-size: 12px; overflow-wrap: anywhere; }
+    .annotation-value { overflow-wrap: anywhere; }
+    .hint { color: var(--neutral-foreground-hint); margin-left: 6px; font-size: 12px; }
+    .mono { font-family: Consolas, Menlo, monospace; font-size: 12px; }
+    .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill { background: var(--neutral-fill-secondary-rest); border-radius: 10px; padding: 2px 8px; font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ok { color: var(--kp-ok); }
+    .warn { color: var(--kp-bad); }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+
+    /// <summary>The list's columns for this type; their values make a kind-specific summary.</summary>
+    [Parameter] public IReadOnlyList<ResourceColumn> Columns { get; set; } = [];
+
+    /// <summary>Used to turn owner references into links to the owner's list.</summary>
+    [Parameter] public DiscoveryResult? Discovery { get; set; }
+
+    /// <summary>The context, for watching related objects (e.g. a Deployment's pods).</summary>
+    [Parameter] public string? ContextName { get; set; }
+
+    /// <summary>For a pod: its PodMetrics, when metrics-server has reported any.</summary>
+    [Parameter] public KubeObject? Metrics { get; set; }
+
+    /// <summary>The cluster serves metrics (metrics-server is installed).</summary>
+    [Parameter] public bool MetricsAvailable { get; set; }
+
+    private static readonly HashSet<string> SkippedColumns = ["Namespace", "Name", "Age"];
+
+    private IEnumerable<ResourceColumn> Summary => Columns.Where(c => !SkippedColumns.Contains(c.Title));
+
+    private string? OwnerHref(JsonElement owner)
+    {
+        var type = Discovery?.FindKind(Str(owner, "apiVersion"), Str(owner, "kind"));
+        var name = Str(owner, "name");
+        if (type is null || name is null)
+        {
+            return null;
+        }
+
+        // owners are in the same namespace (or cluster-scoped)
+        var key = KubeObject.KeyFor(type.Namespaced ? Item.Namespace : null, name);
+        return $"{type.RoutePath}?select={Uri.EscapeDataString(key)}";
+    }
+
+    private static string? Str(JsonElement element, string property) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var value) ? value.ValueKind == JsonValueKind.String ? value.GetString() : value.GetRawText() : null;
+
+    private static string Since(string? time) =>
+        DateTimeOffset.TryParse(time, out var t) ? ((DateTime?)t.UtcDateTime).ToAge() : string.Empty;
+
+}

@@ -1,0 +1,672 @@
+@page "/r/{Group}/{Version}/{Plural}"
+@implements IAsyncDisposable
+@inject IKubernetesClientService KubernetesClientService
+@inject IApiDiscovery Discovery
+@inject IResourceWatcherPool WatcherPool
+@inject IResourceColumnResolver ColumnResolver
+@inject IJSRuntime JS
+@inject ISettingsService Settings
+@inject StatusBarState StatusBar
+
+@* a full-height column of its own, so the list and its details panel reach the status bar (the page area can't be a
+   flex container: FluentDataGrid has flex: 1 and would stretch its rows) *@
+<div class="resource-page">
+@if (_error is not null)
+{
+    <h3>@(_type?.Title ?? Plural)</h3>
+    <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
+}
+else if (_type is null || _lease is null)
+{
+    <FluentProgress />
+}
+else
+{
+    var watcher = _lease.Watcher;
+
+    <ListComponent Title="@_type.Title" IsLoading="@(watcher.Status == WatcherStatus.Starting)" KubectlHint="@KubectlHint"
+                   Selected="@_selected" ShowYaml="false" OnRefresh="Refresh">
+        <Actions>
+            @* the namespace is picked in the header and applies to every view *@
+            @if (_type.Namespaced)
+            {
+                <span class="ns-scope" title="Change the namespace in the header">@(_namespace is null ? "All namespaces" : $"Namespace: {_namespace}")</span>
+            }
+
+            <FilterBox OnChanged="OnFilterChanged" Placeholder="Filter by name..." />
+            @if (_showHealth)
+            {
+                <FluentSwitch @bind-Value="_problemsOnly" @bind-Value:after="UpdateItems" Label="@($"Problems only{(ProblemCount > 0 ? $" ({ProblemCount})" : "")}")"
+                              title="Only objects that are failing, not ready, stuck or restarting a lot" />
+            }
+            @* the live/polling status and object count are in the status bar (see ReportStatus) *@
+        </Actions>
+
+        <ChildContent>
+            @if (watcher.Status == WatcherStatus.Reconnecting)
+            {
+                <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-bottom: 8px">
+                    Lost connection, showing the last known state: @watcher.LastError
+                </FluentMessageBar>
+            }
+            else if (watcher.Status == WatcherStatus.Denied)
+            {
+                @* not retried automatically; the refresh button tries again *@
+                <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-bottom: 8px">
+                    No permission to list @_type.Title.ToLowerInvariant()@(_type.Namespaced && _namespace is not null ? $" in {_namespace}" : ""). Refresh to try again. (@watcher.LastError)
+                </FluentMessageBar>
+            }
+
+            <div class="resource-split" tabindex="-1" @onkeydown="OnKeyDown">
+                <div class="resource-grid">
+                    <FluentDataGrid @key="@GridKey" TGridItem="KubeObject" Items="@_items" ItemKey="@(o => o.Key)"
+                                    Virtualize="true" ItemSize="34" GenerateHeader="GenerateHeaderOption.Sticky"
+                                    ResizableColumns="true" OnRowClick="OnRowClick" RowClass="@RowClass">
+                        <EmptyContent>
+                            <div>@(_problemsOnly && string.IsNullOrEmpty(_filter) ? "✓ No problems" : string.IsNullOrEmpty(_filter) ? Consts.NoDataToShow : "Nothing matches the filter")</div>
+                        </EmptyContent>
+                        <ChildContent>
+                            @if (_showHealth)
+                            {
+                                @* icon + reason, so state is never colour alone; sorts problems first *@
+                                <TemplateColumn TGridItem="KubeObject" Title="" Width="34px" Sortable="true"
+                                                SortBy="@(GridSort<KubeObject>.ByDescending(o => (int)HealthOf(o).Level))">
+                                    @{ var health = HealthOf(context); }
+                                    @if (health.Level != HealthLevel.Ok)
+                                    {
+                                        <span class="health-icon @HealthClass(health.Level)" title="@health.Reason">@(health.Level == HealthLevel.Problem ? "✗" : "⚠")</span>
+                                    }
+                                </TemplateColumn>
+                            }
+                            @foreach (var column in _columns)
+                            {
+                                <TemplateColumn TGridItem="KubeObject" Title="@column.Title" Sortable="true"
+                                                SortBy="@SortFor(column)" IsDefaultSortColumn="@(column == _defaultSortColumn)">
+                                    @column.Value(context)
+                                </TemplateColumn>
+                            }
+                        </ChildContent>
+                    </FluentDataGrid>
+                </div>
+
+                @if (_selected is not null)
+                {
+                    <div class="splitter" @ref="_splitter" title="Drag to resize"></div>
+                    <div class="details-panel" @ref="_panel">
+                        @if (_pinned is not null)
+                        {
+                            <div class="pinned-note" title="Settings: the details panel stays on the object you were looking at">
+                                Pinned from @_pinned.Type.Title · pick a row here to replace it
+                            </div>
+                        }
+                        <DetailsDrawer Item="_selected" Type="@(_pinned?.Type ?? _type)" ContextName="@(_context!)" Columns="@(_pinned?.Columns ?? _columns)"
+                                       Discovery="_discovery" Deleted="_selectedDeleted" OnClose="CloseDetails"
+                                       Metrics="@(_pinned is null ? MetricsFor(_selected.Key) : null)" MetricsAvailable="@(_discovery?.Types.Any(t => t.Group == ResourceMetrics.Group) == true)" />
+                    </div>
+                }
+            </div>
+        </ChildContent>
+    </ListComponent>
+}
+</div>
+
+<style>
+    .resource-page {
+        height: calc(100vh - var(--kp-header) - var(--kp-status));
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+    }
+
+    .resource-split {
+        display: flex;
+        flex: 1; /* fills the page down to the status bar (.content is a flex column), so the details panel does too */
+        min-height: 0;
+        outline: none;
+    }
+
+    .resource-grid {
+        flex: 1;
+        min-width: 0;
+        overflow: auto;
+    }
+
+    .splitter {
+        width: 6px;
+        cursor: col-resize;
+        flex: none;
+        background: var(--neutral-stroke-divider-rest);
+        border-radius: 3px;
+        margin: 0 2px;
+    }
+
+    .splitter:hover {
+        background: var(--accent-fill-rest);
+    }
+
+    .details-panel {
+        flex: none;
+        width: 45%;
+        min-width: 380px;
+        min-height: 0;
+        overflow: hidden;
+    }
+
+    .details-panel {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .pinned-note {
+        font-size: 12px;
+        color: var(--neutral-foreground-hint);
+        padding: 0 4px 4px 12px;
+    }
+
+    .ns-scope {
+        font-size: 12px;
+        color: var(--neutral-foreground-hint);
+        white-space: nowrap;
+    }
+
+    /* problems stand out: a tint on the row (the icon column says why) */
+    .problem-row { background: color-mix(in srgb, var(--kp-bad) 5%, transparent); }
+    .problem-row > td:first-child { box-shadow: inset 3px 0 var(--kp-bad); } /* a clear red edge, not just a pink wash */
+    .warning-row { background: color-mix(in srgb, var(--kp-warn) 5%, transparent); }
+    .warning-row > td:first-child { box-shadow: inset 3px 0 var(--kp-warn); }
+    .health-icon { font-weight: 700; cursor: default; }
+    .health-icon.problem { color: var(--kp-bad); }
+    .health-icon.warning { color: var(--kp-warn); }
+
+    .selected-row {
+        background: var(--neutral-fill-secondary-rest);
+    }
+</style>
+
+@code {
+    [Parameter] public string Group { get; set; } = string.Empty;
+    [Parameter] public string Version { get; set; } = string.Empty;
+    [Parameter] public string Plural { get; set; } = string.Empty;
+
+    /// <summary>An object to open on arrival, as "namespace/name" or "name" (used by owner links).</summary>
+    [SupplyParameterFromQuery(Name = "select")] public string? Select { get; set; }
+
+    private string? _route;
+    private string? _context;
+    private DiscoveryResult? _discovery;
+    private ResourceType? _type;
+    private IReadOnlyList<ResourceColumn> _columns = [];
+    private ResourceColumn? _defaultSortColumn;
+    private WatcherLease? _lease;
+    private IReadOnlyList<KubeObject> _snapshot = [];
+    private long _renderedVersion = -1;
+    private ResourceType? _metricsType;
+    private IReadOnlyList<ResourceColumn> _metricsColumns = [];
+    private WatcherLease? _metricsLease;
+    private long _renderedMetricsVersion = -1;
+    private PinnedDrawer? _pinned;
+    private long _renderedPinnedVersion = -1;
+    private KubeObject? _selected;
+    private bool _selectedDeleted;
+    private string? _pendingSelect;
+    private string? _lastSelectParameter;
+    private string? _namespace;
+    private string _filter = string.Empty;
+    private string? _error;
+    private ElementReference _splitter;
+    private ElementReference _panel;
+    private bool _splitterAttached;
+    private readonly CancellationTokenSource _disposed = new();
+    private CancellationTokenSource? _load;
+    private int _loadGeneration;
+
+    private string GridKey => $"{_context}|{_type?.RoutePath}|{_namespace}";
+
+    private string KubectlHint => _type is null
+        ? string.Empty
+        : $"kubectl get {_type.KubectlName}{(_type.Namespaced ? " " + _namespace.NamespaceParameter() : "")}";
+
+    // The grid's rows, rebuilt only when the data, the name filter or "Problems only" changes. A new IQueryable makes
+    // FluentDataGrid re-filter and re-sort every row (calling the column functions for each), so building one per
+    // render made every click (select a row, close the panel) slow with many objects.
+    private IQueryable<KubeObject> _items = Enumerable.Empty<KubeObject>().AsQueryable();
+    private int _problemCount;
+    private DateTime _lastRebuild;
+
+    private void UpdateItems()
+    {
+        var items = string.IsNullOrWhiteSpace(_filter)
+            ? _snapshot
+            : _snapshot.Where(o => o.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        _problemCount = _showHealth ? _snapshot.Count(o => HealthOf(o).Level != HealthLevel.Ok) : 0;
+        if (_problemsOnly)
+        {
+            items = items.Where(o => HealthOf(o).Level != HealthLevel.Ok).ToList();
+        }
+
+        _items = items.AsQueryable();
+    }
+
+    // ---------- health (pods, workloads, nodes, jobs, claims, events) ----------
+
+    private bool _showHealth;
+    private bool _problemsOnly;
+
+    // computed once per object version: the grid asks for it several times per row (icon, sort, row class, filter)
+    private readonly Dictionary<string, (string? Version, Health Health)> _healthCache = new();
+
+    private Health HealthOf(KubeObject item)
+    {
+        if (!_showHealth)
+        {
+            return Health.Ok;
+        }
+
+        if (_healthCache.TryGetValue(item.Key, out var cached) && cached.Version == item.ResourceVersion)
+        {
+            return cached.Health;
+        }
+
+        var health = ResourceHealth.Of(item, DateTimeOffset.UtcNow);
+        _healthCache[item.Key] = (item.ResourceVersion, health);
+        return health;
+    }
+
+    private int ProblemCount => _problemCount;
+
+    private static string HealthClass(HealthLevel level) => level == HealthLevel.Problem ? "problem" : "warning";
+
+    private static GridSort<KubeObject> SortFor(ResourceColumn column) =>
+        GridSort<KubeObject>.ByAscending(o => column.SortValue(o));
+
+    protected override void OnInitialized()
+    {
+        KubernetesClientService.NamespaceChanged += OnNamespaceChanged;
+        _ = RenderLoopAsync(_disposed.Token);
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Select != _lastSelectParameter)
+        {
+            _lastSelectParameter = Select;
+            _pendingSelect = NullIfEmpty(Select);
+        }
+
+        var route = $"{Group}/{Version}/{Plural}";
+        var context = KubernetesClientService.GetCurrentContext();
+        if (route == _route && context == _context)
+        {
+            TrySelectPending();
+            return; // same view; navigation within the page doesn't restart the watch
+        }
+
+        // switching type: the drawer closes, or (by setting) stays on the object, live, until replaced or closed
+        if (Settings.Current.DrawerOnTypeChange == DrawerOnTypeChange.KeepLast && _selected is not null && _type is not null && context == _context)
+        {
+            Pin();
+        }
+        else
+        {
+            Unpin();
+            _selected = null;
+        }
+
+        _route = route;
+        _context = context;
+        _error = null;
+        _type = null;
+        ReleaseLease();
+
+        // a newer navigation cancels this load, and a load that's been superseded never applies its result (so a
+        // slow Deployments can't replace the Pods the user has since moved to)
+        _load?.Cancel();
+        var load = _load = CancellationTokenSource.CreateLinkedTokenSource(_disposed.Token);
+        var generation = ++_loadGeneration;
+
+        if (string.IsNullOrEmpty(context))
+        {
+            _error = "No cluster context is selected. Pick one on the Clusters page.";
+            return;
+        }
+
+        DiscoveryResult discovery;
+        try
+        {
+            discovery = await Discovery.GetAsync(context, cancellationToken: load.Token);
+        }
+        catch (Exception) when (load.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception e)
+        {
+            if (generation == _loadGeneration)
+            {
+                _error = $"Couldn't read the API resources of '{context}': {e.Message}";
+            }
+
+            return;
+        }
+
+        if (generation != _loadGeneration)
+        {
+            return;
+        }
+
+        _discovery = discovery;
+        var type = _discovery.Find(Group, Version, Plural);
+        if (type is null)
+        {
+            _error = $"The cluster doesn't serve {Plural} in {Group}/{Version}.";
+            return;
+        }
+
+        if (!type.CanList)
+        {
+            _error = $"{type.Title} can't be listed (verbs: {string.Join(", ", type.Verbs)}).";
+            return;
+        }
+
+        IReadOnlyList<ResourceColumn> columns;
+        try
+        {
+            columns = await ColumnResolver.GetColumnsAsync(context, type, load.Token);
+        }
+        catch (Exception) when (load.IsCancellationRequested)
+        {
+            return;
+        }
+
+        if (generation != _loadGeneration)
+        {
+            return; // the user has moved on
+        }
+
+        _columns = columns;
+
+        // pods and nodes get CPU/Memory columns when the cluster runs metrics-server (kubectl top)
+        _metricsType = type is { IsCore: true, Kind: "Pod" or "Node" }
+            ? _discovery.Types.FirstOrDefault(t => t.Group == ResourceMetrics.Group && t.Plural == type.Plural && t.CanList)
+            : null;
+        _metricsColumns = _metricsType is null ? [] : ResourceMetrics.Columns(type, MetricsFor);
+        _columns = ResourceMetrics.InsertColumns(_columns, _metricsColumns);
+
+        _defaultSortColumn = _columns.FirstOrDefault(c => c.DefaultSort) ?? _columns.FirstOrDefault(c => c.Title == "Name");
+        _type = type;
+        _showHealth = ResourceHealth.Supports(type);
+        _problemsOnly = false;
+        _healthCache.Clear();
+        _namespace = type.Namespaced ? NullIfEmpty(KubernetesClientService.GetCurrentNamespace()) : null;
+        Acquire();
+
+        // back on the pinned object's own type: it's just the selection again
+        if (_pinned is not null && _selected is not null && _pinned.Type.RoutePath == type.RoutePath && _lease?.Watcher.TryGet(_selected.Key, out _) == true)
+        {
+            Unpin();
+        }
+    }
+
+    // what the status bar shows for this list; reported after each render (unchanged values are ignored)
+    private void ReportStatus()
+    {
+        if (_lease?.Watcher is not { } watcher || _type is null)
+        {
+            StatusBar.SetPage(this, _error is not null ? new PageStatus("Couldn't load", PageStatusKind.Warning, _error)
+                : _context is not null ? new PageStatus($"Loading {Plural}…", PageStatusKind.Loading) // discovering the type, reading its columns
+                : null);
+            return;
+        }
+
+        var count = $"{_snapshot.Count:N0} {(_snapshot.Count == 1 ? _type.Kind : _type.Title).ToLowerInvariant()}";
+        StatusBar.SetPage(this, watcher.Status switch
+        {
+            WatcherStatus.Synced when watcher.IsPolling => new PageStatus($"Polling · {count}", PageStatusKind.Live,
+                "This type can't be watched, so it's re-listed every few seconds."),
+            WatcherStatus.Synced => new PageStatus($"Live · {count}", PageStatusKind.Live,
+                "Live: changes in the cluster appear as they happen (a Kubernetes watch)."),
+            WatcherStatus.Reconnecting => new PageStatus("Reconnecting…", PageStatusKind.Warning,
+                $"The connection dropped; retrying. The list shows the last known state. {watcher.LastError}"),
+            WatcherStatus.Denied => new PageStatus("No permission", PageStatusKind.Warning,
+                $"This account can't list {_type.KubectlName}; not retried until you refresh. {watcher.LastError}"),
+            WatcherStatus.Unavailable => new PageStatus("Not answering", PageStatusKind.Warning,
+                $"The API behind {_type.KubectlName} (metrics-server) isn't answering; checked again every few minutes, or refresh to check now. {watcher.LastError}"),
+            _ => new PageStatus($"Loading {_type.Title.ToLowerInvariant()}…", PageStatusKind.Loading)
+        });
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        ReportStatus();
+
+        if (_selected is null)
+        {
+            _splitterAttached = false;
+        }
+        else if (!_splitterAttached)
+        {
+            _splitterAttached = true;
+            await JS.InvokeVoidAsync("kubePilot.splitter.attach", _splitter, _panel, "kubepilot.detailsWidth", 380);
+        }
+    }
+
+    private void Acquire()
+    {
+        ReleaseLease();
+
+        // an owner link may point into another namespace: switch the app to it (set ours first, so the
+        // NamespaceChanged this raises is a no-op here)
+        if (_pendingSelect is { } pending && _type!.Namespaced && _namespace is not null &&
+            pending.Contains('/') && pending[..pending.IndexOf('/')] != _namespace)
+        {
+            _namespace = pending[..pending.IndexOf('/')];
+            KubernetesClientService.SetNamespace(_namespace);
+        }
+
+        _lease = WatcherPool.Acquire(_context!, _type!, _namespace);
+        _metricsLease = _metricsType is null ? null : WatcherPool.Acquire(_context!, _metricsType, _namespace); // polled
+        _renderedMetricsVersion = _metricsLease?.Watcher.Version ?? -1;
+        _snapshot = _lease.Watcher.Snapshot();
+        UpdateItems();
+        _renderedVersion = _lease.Watcher.Version;
+        if (_pinned is null)
+        {
+            _selected = null;
+            _selectedDeleted = false;
+        }
+
+        TrySelectPending();
+    }
+
+    private void TrySelectPending()
+    {
+        if (_pendingSelect is { } key && _lease?.Watcher.TryGet(key, out var item) == true)
+        {
+            Unpin();
+            _selected = item;
+            _selectedDeleted = false;
+            _pendingSelect = null;
+        }
+    }
+
+    private void ReleaseLease()
+    {
+        _lease?.Dispose();
+        _lease = null;
+        _metricsLease?.Dispose();
+        _metricsLease = null;
+        _snapshot = [];
+        UpdateItems();
+    }
+
+    /// <summary>The drawer's object from a type the list has since moved away from, kept live by its own lease.</summary>
+    private sealed record PinnedDrawer(WatcherLease Lease, ResourceType Type, IReadOnlyList<ResourceColumn> Columns);
+
+    private void Pin()
+    {
+        if (_pinned is not null || _lease is null || _type is null)
+        {
+            return; // already showing a pinned object: keep it
+        }
+
+        // the metrics columns read the current list's metrics, so they don't travel with the pinned object
+        _pinned = new PinnedDrawer(_lease, _type, _columns.Except(_metricsColumns).ToList());
+        _renderedPinnedVersion = _lease.Watcher.Version;
+        _lease = null; // now owned by _pinned, so ReleaseLease leaves it alone
+    }
+
+    private void Unpin()
+    {
+        _pinned?.Lease.Dispose();
+        _pinned = null;
+    }
+
+    private KubeObject? MetricsFor(string key) =>
+        _metricsLease?.Watcher.TryGet(key, out var metrics) == true ? metrics : null;
+
+    // Watch events can arrive many times a second; re-render at most every 250ms, and only if something changed.
+    private async Task RenderLoopAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                await InvokeAsync(() =>
+                {
+                    var watcher = _lease?.Watcher;
+                    if (watcher is null)
+                    {
+                        return;
+                    }
+
+                    // fresh metrics, or a change to a pinned object, need a re-render too
+                    var metricsVersion = _metricsLease?.Watcher.Version ?? -1;
+                    var pinnedVersion = _pinned?.Lease.Watcher.Version ?? -1;
+                    if (watcher.Version == _renderedVersion && metricsVersion == _renderedMetricsVersion && pinnedVersion == _renderedPinnedVersion)
+                    {
+                        return;
+                    }
+
+                    // big, busy lists change constantly: rebuild (and re-sort) them at most once a second
+                    var throttled = _snapshot.Count > 1000 && DateTime.UtcNow - _lastRebuild < TimeSpan.FromSeconds(1);
+                    if (watcher.Version != _renderedVersion && !throttled)
+                    {
+                        _renderedVersion = watcher.Version;
+                        _snapshot = watcher.Snapshot();
+                        _lastRebuild = DateTime.UtcNow;
+                        UpdateItems();
+                        if (_healthCache.Count > _snapshot.Count * 2 + 100)
+                        {
+                            _healthCache.Clear(); // drop entries for objects that have gone
+                        }
+                        TrySelectPending();
+
+                        // back on the pinned object's own type, now that this list has loaded
+                        if (_pinned is not null && _selected is not null && _pinned.Type.RoutePath == _type?.RoutePath && watcher.TryGet(_selected.Key, out _))
+                        {
+                            Unpin();
+                        }
+                    }
+
+                    _renderedMetricsVersion = metricsVersion;
+                    _renderedPinnedVersion = pinnedVersion;
+
+                    // keep the drawer on the latest version of the object; if it's deleted, keep showing the last state
+                    var source = _pinned?.Lease.Watcher ?? watcher;
+                    if (_selected is not null)
+                    {
+                        if (source.TryGet(_selected.Key, out var latest))
+                        {
+                            _selected = latest;
+                            _selectedDeleted = false;
+                        }
+                        else if (source.Status == WatcherStatus.Synced)
+                        {
+                            _selectedDeleted = true;
+                        }
+                    }
+
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // disposed
+        }
+    }
+
+    // the nav's namespace picker changed the app-wide namespace
+    private void OnNamespaceChanged(object? sender, EventArgs e) => InvokeAsync(() =>
+    {
+        var value = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
+        if (_type is not { Namespaced: true } || _context is null || value == _namespace)
+        {
+            return;
+        }
+
+        _namespace = value;
+        Acquire();
+        StateHasChanged();
+    });
+
+    // FilterBox reports once typing pauses, so the grid is filtered and re-rendered once, not per keystroke
+    private void OnFilterChanged(string text)
+    {
+        _filter = text;
+        UpdateItems();
+    }
+
+    private void OnRowClick(FluentDataGridRow<KubeObject> row)
+    {
+        if (row.Item is { } item)
+        {
+            var wasPinned = _pinned is not null;
+            Unpin(); // a row of this list replaces a pinned object
+            _selected = !wasPinned && _selected?.Key == item.Key ? null : item;
+            _selectedDeleted = false;
+        }
+    }
+
+    private void OnKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            CloseDetails();
+        }
+    }
+
+    private void CloseDetails()
+    {
+        Unpin();
+        _selected = null;
+        _selectedDeleted = false;
+    }
+
+    private string? RowClass(KubeObject item)
+    {
+        var classes = _pinned is null && _selected?.Key == item.Key ? "selected-row" : "";
+        return HealthOf(item).Level switch
+        {
+            HealthLevel.Problem => classes + " problem-row",
+            HealthLevel.Warning => classes + " warning-row",
+            _ => classes.Length == 0 ? null : classes
+        };
+    }
+
+    private void Refresh() => _lease?.Watcher.Resync();
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+
+    public async ValueTask DisposeAsync()
+    {
+        KubernetesClientService.NamespaceChanged -= OnNamespaceChanged;
+        StatusBar.SetPage(this, null);
+        await _disposed.CancelAsync();
+        ReleaseLease();
+        Unpin();
+        _disposed.Dispose();
+    }
+}

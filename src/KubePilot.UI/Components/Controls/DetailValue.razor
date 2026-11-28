@@ -1,0 +1,92 @@
+@using System.Text.Json
+@inject IClipboardService ClipboardService
+
+@* A value in a details view: JSON (an object or array) is pretty-printed in a block of its own; anything else is text. *@
+@if (_json is not null)
+{
+    <div class="detail-json">
+        @if (_lines > OpenUpTo)
+        {
+            <details>
+                <summary>JSON · @_lines.ToString("N0") lines</summary>
+                @JsonBlock
+            </details>
+        }
+        else
+        {
+            @JsonBlock
+        }
+    </div>
+}
+else
+{
+    <span class="detail-text">@Value</span>
+}
+
+<style>
+    .detail-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+    .detail-json summary { cursor: pointer; font-size: 12px; color: var(--neutral-foreground-hint); user-select: none; }
+    .detail-json-block { position: relative; margin-top: 4px; }
+    .detail-json pre {
+        margin: 0; padding: 6px 32px 6px 8px; max-height: 360px; overflow: auto; white-space: pre;
+        font-family: Consolas, "Cascadia Mono", Menlo, monospace; font-size: 12px; line-height: 17px;
+        background: var(--neutral-layer-2); border: 1px solid var(--neutral-stroke-divider-rest); border-radius: 4px;
+    }
+    .detail-json-copy { position: absolute; top: 2px; right: 2px; }
+</style>
+
+@code {
+    [Parameter] public string? Value { get; set; }
+
+    /// <summary>JSON up to this many lines shows open; longer is collapsed behind a toggle.</summary>
+    private const int OpenUpTo = 12;
+
+    // big enough for last-applied-configuration of large objects, small enough not to stall rendering
+    private const int MaxJsonLength = 512 * 1024;
+
+    private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+
+    private string? _json;
+    private int _lines;
+    private string? _formattedFrom;
+
+    private RenderFragment JsonBlock => @<div class="detail-json-block">
+        <pre>@_json</pre>
+        <FluentButton Class="detail-json-copy" Appearance="Appearance.Stealth" Title="Copy the JSON"
+                      OnClick="@(() => ClipboardService.ToClipboardAsync(_json!))">
+            <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
+        </FluentButton>
+    </div>;
+
+    protected override void OnParametersSet()
+    {
+        if (Value == _formattedFrom)
+        {
+            return; // the drawer re-renders on every watch event; don't re-parse unchanged values
+        }
+
+        _formattedFrom = Value;
+        _json = TryFormatJson(Value);
+        _lines = _json is null ? 0 : _json.Count(c => c == '\n') + 1;
+    }
+
+    /// <summary>Indented JSON when the value is a JSON object or array; otherwise null.</summary>
+    public static string? TryFormatJson(string? value)
+    {
+        var text = value?.Trim();
+        if (string.IsNullOrEmpty(text) || text.Length > MaxJsonLength || (text[0] != '{' && text[0] != '['))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(text);
+            return JsonSerializer.Serialize(document.RootElement, Indented);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "kubepilot-icons",
+  "private": true,
+  "type": "module",
+  "description": "Generates KubePilot's .ico/.png app icons from the SVG sources",
+  "scripts": {
+    "icons": "node make-icons.mjs"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "2.6.2"
+  }
+}

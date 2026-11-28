@@ -1,0 +1,68 @@
+﻿@using KubePilot.Utils
+@inject IDialogService DialogService
+@inject IClipboardService ClipboardService
+
+<h3>@Title</h3>
+
+<div style="margin-bottom: 10px; display: flex; align-items: center; gap: 10px;">
+    <FluentButton Id="RefreshButton" OnClick="@OnRefresh">
+        <FluentIcon Icon="Icons.Regular.Size16.ArrowClockwise"></FluentIcon>
+    </FluentButton>
+    <FluentTooltip Anchor="RefreshButton">Refresh</FluentTooltip>
+
+    @Actions
+
+    @if (!String.IsNullOrEmpty(KubectlHint))
+    {
+        <CommandButton Command="@KubectlHint" />
+    }
+
+    @if (ShowYaml)
+    {
+        <FluentButton Id="ViewYaml" OnClick="@ShowYamlAsync" Disabled="@(Selected is null)">
+            <FluentIcon Icon="Icons.Regular.Size16.DocumentYml"></FluentIcon>
+        </FluentButton>
+        <FluentTooltip Anchor="ViewYaml">View as YAML</FluentTooltip>
+    }
+</div>
+
+<Loading IsLoading="@IsLoading">
+    @ChildContent
+</Loading>
+
+@code {
+    [Parameter] public string? Title { get; set; }
+    [Parameter] public string? KubectlHint { get; set; }
+    [Parameter] public bool IsLoading { get; set; } = true;
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public object? Selected { get; set; }
+    [Parameter] public bool IsCluster { get; set; } = false;
+    [Parameter] public RenderFragment? Actions { get; set; }
+    [Parameter] public EventCallback OnRefresh { get; set; }
+
+    /// <summary>Show the "view as YAML" button (views with a details drawer have a YAML tab instead).</summary>
+    [Parameter] public bool ShowYaml { get; set; } = true;
+
+    private async Task ShowYamlAsync()
+    {
+        if (Selected != null)
+        {
+            var yaml = Selected is KubeObject item ? item.ToYaml() : Converter.ToYaml(Selected);
+
+            var dialog = await DialogService.ShowDialogAsync<YamlViewerDialog>(yaml, new DialogParameters
+                {
+                    Title = "YAML",
+                    Width = "100vh",
+                    Height = "90vh",
+                    PrimaryAction = "Copy",
+                    SecondaryAction = "Close"
+                });
+
+            var result = await dialog.Result;
+            if (result.Data is not null && !result.Cancelled)
+            {
+                await ClipboardService.ToClipboardAsync(yaml);
+            }
+        }
+    }
+}

@@ -1,0 +1,540 @@
+@using System.Text.RegularExpressions
+@implements IAsyncDisposable
+@inject IClusterManager ClusterManager
+@inject IApiDiscovery Discovery
+@inject IResourceWatcherPool WatcherPool
+@inject IClipboardService ClipboardService
+@inject IJSRuntime JS
+
+<div class="log-viewer">
+    <div class="log-toolbar">
+        <FluentSelect TOption="string" Items="@_containerChoices" Value="@_container" ValueChanged="OnContainerChanged"
+                      OptionText="@(c => c == AllContainers ? "All containers" : c)" Width="180px" AriaLabel="Container" />
+
+        <FluentSelect TOption="int" Items="@TailChoices" Value="@_tail.ToString()" ValueChanged="@(v => SetOptions(tail: int.Parse(v)))"
+                      OptionText="@(n => n == 0 ? "New lines only" : $"Last {n:N0}")" Width="140px" AriaLabel="Lines to load per container" />
+
+        @if (_isPod)
+        {
+            <FluentSwitch Value="@_previous" ValueChanged="@(v => SetOptions(previous: v))" Label="Previous" title="Logs of the previous (crashed or restarted) container" />
+        }
+
+        <FluentSwitch @bind-Value="_timestamps" Label="Timestamps" />
+        <FluentSwitch @bind-Value="_wrap" Label="Wrap" />
+
+        @* no Value: the box keeps its own text, so a debounced re-render can't write an older value back mid-typing *@
+        <FilterBox OnChanged="OnSearchChanged" Placeholder="Search logs..." Style="min-width: 160px; flex: 1" />
+        <FluentSwitch @bind-Value="_regex" @bind-Value:after="ApplyFilter" Label="Regex" />
+        <FluentSwitch @bind-Value="_onlyMatching" @bind-Value:after="ApplyFilter" Label="Only matching" />
+
+        <FluentButton OnClick="CopyAsync" Title="Copy the shown lines">
+            <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
+        </FluentButton>
+        <FluentButton OnClick="Clear" Title="Clear">
+            <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" />
+        </FluentButton>
+    </div>
+
+    @if (_note is not null)
+    {
+        <div class="log-note">@_note</div>
+    }
+
+    @foreach (var (target, status) in _problems)
+    {
+        <div class="log-note warning">@target.Label: @status.Message</div>
+    }
+
+    @if (_regexError is not null)
+    {
+        <div class="log-note warning">Invalid regex: @_regexError</div>
+    }
+
+    <div class="log-lines @(_wrap ? "wrap" : "")" @ref="_scroller">
+        @if (_visible.Count == 0)
+        {
+            <div class="log-empty">@(_lineCount == 0 ? EmptyText : "No lines match the search")</div>
+        }
+        <Virtualize Items="_visible" ItemSize="18" OverscanCount="40" Context="line">
+            <div class="log-line">
+                @if (_multiSource)
+                {
+                    <span class="log-source src-@(SourceColour(line.Source))">@SourceLabel(line.Source)</span>
+                }
+                @if (_timestamps && line.TimestampText is not null)
+                {
+                    <span class="log-ts">@line.TimestampText</span>
+                }
+                <span class="log-text">@Highlight(line.Text)</span>
+            </div>
+        </Virtualize>
+    </div>
+
+    <div class="log-status">
+        <span>@_visible.Count.ToString("N0") @(_visible.Count == _lineCount ? "lines" : $"of {_lineCount:N0} lines")@(_truncated ? $" (oldest dropped, keeping {LogCapacity:N0})" : "")</span>
+        @if (!_pinned)
+        {
+            <FluentButton Appearance="Appearance.Accent" OnClick="JumpToLatestAsync">Paused · jump to latest</FluentButton>
+        }
+        else if (!_previous)
+        {
+            <span class="log-following">● Following</span>
+        }
+    </div>
+</div>
+
+<style>
+    .log-viewer { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 6px; }
+    .log-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .log-note { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .log-note.warning { color: var(--kp-warn); }
+    .log-lines {
+        flex: 1; min-height: 0; overflow: auto; padding: 6px 8px;
+        font-family: Consolas, "Cascadia Mono", Menlo, monospace; font-size: 12px; line-height: 18px;
+        background: var(--neutral-layer-2); border: 1px solid var(--neutral-stroke-rest); border-radius: 4px;
+    }
+    .log-line { white-space: pre; }
+    .log-lines.wrap .log-line { white-space: pre-wrap; word-break: break-all; }
+    .log-ts { color: var(--neutral-foreground-hint); margin-right: 8px; }
+    .log-source { margin-right: 8px; font-weight: 600; }
+    .log-empty { color: var(--neutral-foreground-hint); }
+    .log-lines mark { background: #fce100; color: #000; border-radius: 2px; }
+    .log-status { display: flex; align-items: center; justify-content: space-between; font-size: 12px; min-height: 32px; }
+    .log-following { color: var(--kp-ok); }
+    .src-0 { color: #0078d4; } .src-1 { color: #8764b8; } .src-2 { color: #038387; }
+    .src-3 { color: #ca5010; } .src-4 { color: #498205; } .src-5 { color: #c239b3; }
+</style>
+
+@code {
+    private const string AllContainers = "*";
+    private const int LogCapacity = 50_000;
+    private const int MaxPods = 30;
+
+    // 0: only lines written from now on (kubectl logs -f --tail=0), for watching live
+    private static readonly int[] TailChoices = [0, 100, 500, 2000, 10000];
+
+    /// <summary>A pod, or a workload/Service whose pods' logs are merged. Leave null to use <see cref="PodMatch"/>.</summary>
+    [Parameter] public KubeObject? Item { get; set; }
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    /// <summary>Without an <see cref="Item"/>: which pods to follow (e.g. by name), merged; pods that appear later join in.</summary>
+    [Parameter] public Func<KubeObject, bool>? PodMatch { get; set; }
+
+    /// <summary>Changes when <see cref="PodMatch"/> means something different (it restarts the streams).</summary>
+    [Parameter] public string? MatchKey { get; set; }
+
+    /// <summary>With <see cref="PodMatch"/>: the namespace to look in; null for all.</summary>
+    [Parameter] public string? MatchNamespace { get; set; }
+
+    /// <summary>The lines to load per container when streams open (0 = new lines only).</summary>
+    [Parameter] public int InitialTail { get; set; } = 500;
+
+    // which pods a workload (or a name filter) follows
+    private Func<KubeObject, bool>? _podMatch;
+    private string? _podNamespace;
+
+    private string? _itemKey;
+    private bool _isPod;
+    private LogSession? _session;
+    private WatcherLease? _podsLease;
+    private long _podsVersion = -1;
+
+    private List<string> _containerChoices = [AllContainers];
+    private string _container = AllContainers;
+    private int _tail = 500;
+    private bool _previous;
+    private bool _timestamps;
+    private bool _wrap;
+    private string _search = string.Empty; // what filtering and highlighting use (FilterBox reports it once typing pauses)
+    private bool _regex;
+    private bool _onlyMatching;
+    private Regex? _pattern;
+    private string? _regexError;
+
+    private IReadOnlyList<LogLine> _all = [];
+    private List<LogLine> _visible = [];
+    private int _lineCount;
+    private bool _truncated;
+    private bool _multiSource;
+    private string? _note;
+    private List<(LogTarget Target, LogStreamStatus Status)> _problems = [];
+    private long _renderedVersion = -1;
+    private bool _pinned = true;
+
+    private ElementReference _scroller;
+    private DotNetObjectReference<LogViewer>? _self;
+    private readonly CancellationTokenSource _disposed = new();
+
+    private string EmptyText => _isPod ? "No log lines yet" : "No log lines yet from the matching pods";
+
+    protected override void OnInitialized()
+    {
+        _ = RenderLoopAsync(_disposed.Token);
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // the drawer passes the live object on every update; only (re)start when it's a different object
+        var key = Item is not null
+            ? $"{ContextName}|{Item.ApiVersion}|{Item.Kind}|{Item.Key}"
+            : $"{ContextName}|match|{MatchNamespace}|{MatchKey}";
+        if (key == _itemKey)
+        {
+            if (_isPod)
+            {
+                UpdateContainerChoices(PodContainers(Item!));
+            }
+
+            return;
+        }
+
+        _itemKey = key;
+        _isPod = Item is { Kind: "Pod", ApiVersion: "v1" };
+        _previous = false;
+        _container = AllContainers;
+        _tail = InitialTail;
+        _note = null;
+
+        await StopAsync();
+        _session = new LogSession(() => ClusterManager.GetConnection(ContextName).Api, LogCapacity);
+
+        if (_isPod)
+        {
+            UpdateContainerChoices(PodContainers(Item!));
+            ApplyTargets();
+            return;
+        }
+
+        // a workload (by its selector) or a caller's filter (e.g. by name): follow the matching pods via the
+        // shared pods watcher, so pods that start later join in
+        if (Item is not null)
+        {
+            if (LabelSelector.PodSelectorOf(Item) is not { } selector)
+            {
+                _note = "This object has no pod selector, so there are no logs to show.";
+                return;
+            }
+
+            var ns = Item.Namespace;
+            _podMatch = p => p.Namespace == ns && LabelSelector.Matches(selector, p.Labels);
+            _podNamespace = ns;
+        }
+        else if (PodMatch is not null)
+        {
+            _podMatch = PodMatch;
+            _podNamespace = MatchNamespace;
+        }
+        else
+        {
+            _note = "Nothing to show logs for.";
+            return;
+        }
+
+        try
+        {
+            var pods = (await Discovery.GetAsync(ContextName)).Find("core", "v1", "pods");
+            if (pods is null)
+            {
+                _note = "This cluster doesn't serve pods.";
+                return;
+            }
+
+            _podsLease = WatcherPool.Acquire(ContextName, pods, _podNamespace);
+            _podsVersion = -1;
+            RefreshWorkloadPods();
+        }
+        catch (Exception e)
+        {
+            _note = $"Couldn't find the pods: {e.Message}";
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _self = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("kubePilot.logs.attach", _scroller, _self);
+        }
+
+        if (_pinned)
+        {
+            await JS.InvokeVoidAsync("kubePilot.logs.scrollIfPinned", _scroller);
+        }
+    }
+
+    [JSInvokable]
+    public void OnPinnedChanged(bool pinned)
+    {
+        _pinned = pinned;
+        StateHasChanged();
+    }
+
+    private async Task JumpToLatestAsync()
+    {
+        _pinned = true;
+        await JS.InvokeVoidAsync("kubePilot.logs.scrollToBottom", _scroller);
+    }
+
+    // ---------- targets ----------
+
+    private LogOptions Options => new() { TailLines = _tail, Previous = _isPod && _previous, Follow = !(_isPod && _previous) };
+
+    private void ApplyTargets()
+    {
+        if (_session is null)
+        {
+            return;
+        }
+
+        IEnumerable<LogTarget> targets;
+        if (_isPod)
+        {
+            var pod = Item!;
+            var containers = _container == AllContainers ? PodContainers(pod, includeInit: false) : [_container];
+            targets = containers.Select(c => new LogTarget(pod.Namespace ?? "default", pod.Name, c));
+        }
+        else
+        {
+            targets = WorkloadTargets();
+        }
+
+        var list = targets.ToList();
+        _multiSource = list.Count > 1;
+        _session.SetTargets(list, Options);
+    }
+
+    private List<KubeObject> _workloadPods = [];
+
+    private void RefreshWorkloadPods()
+    {
+        if (_podsLease is null || _podsLease.Watcher.Version == _podsVersion || _podMatch is null)
+        {
+            return;
+        }
+
+        _podsVersion = _podsLease.Watcher.Version;
+        var matching = _podsLease.Watcher.Snapshot()
+            .Where(p => p.DeletionTimestamp is null)
+            .Where(_podMatch)
+            .OrderBy(p => p.CreationTimestamp)
+            .ToList();
+
+        _workloadPods = matching.Take(MaxPods).ToList();
+        _note = matching.Count switch
+        {
+            0 => Item is null ? "No pods match yet; they'll join in as soon as one starts." : "No pods match this object's selector.",
+            > MaxPods => $"Showing logs from {MaxPods} of {matching.Count} pods.",
+            _ => $"Merged logs from {matching.Count} pod{(matching.Count == 1 ? "" : "s")}."
+        };
+
+        UpdateContainerChoices(_workloadPods.SelectMany(p => PodContainers(p, includeInit: false)).Distinct());
+        ApplyTargets();
+    }
+
+    private IEnumerable<LogTarget> WorkloadTargets() =>
+        _workloadPods.SelectMany(pod =>
+            (_container == AllContainers ? PodContainers(pod, includeInit: false) : PodContainers(pod).Where(c => c == _container))
+            .Select(c => new LogTarget(pod.Namespace ?? "default", pod.Name, c)));
+
+    private static IEnumerable<string> PodContainers(KubeObject pod, bool includeInit = true)
+    {
+        var names = pod.GetArray("spec", "containers").Select(c => c.GetProperty("name").GetString()!);
+        return includeInit
+            ? pod.GetArray("spec", "initContainers").Select(c => c.GetProperty("name").GetString()!).Concat(names)
+            : names;
+    }
+
+    private void UpdateContainerChoices(IEnumerable<string> containers)
+    {
+        var list = containers.Distinct().ToList();
+        _containerChoices = list.Count > 1 ? [AllContainers, .. list] : list;
+        if (!_containerChoices.Contains(_container))
+        {
+            _container = _containerChoices.FirstOrDefault() ?? AllContainers;
+        }
+    }
+
+    private void OnContainerChanged(string? container)
+    {
+        _container = container ?? AllContainers;
+        ApplyTargets();
+    }
+
+    private void SetOptions(int? tail = null, bool? previous = null)
+    {
+        _tail = tail ?? _tail;
+        _previous = previous ?? _previous;
+        ApplyTargets(); // new options clear the buffer and reopen the streams
+        _pinned = true;
+    }
+
+    private void Clear() => _session?.Clear();
+
+    // ---------- rendering ----------
+
+    private async Task RenderLoopAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                await InvokeAsync(() =>
+                {
+                    if (!_isPod)
+                    {
+                        RefreshWorkloadPods();
+                    }
+
+                    if (_session is null || _session.Version == _renderedVersion)
+                    {
+                        return;
+                    }
+
+                    _renderedVersion = _session.Version;
+                    _all = _session.Snapshot();
+                    _lineCount = _all.Count;
+                    _truncated = _session.Truncated;
+                    _problems = _session.Statuses
+                        .Where(s => s.Value.State is LogStreamState.Retrying or LogStreamState.Ended && s.Value.Message is not null)
+                        .Select(s => (s.Key, s.Value))
+                        .OrderBy(s => s.Key.Label)
+                        .ToList();
+                    Filter();
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // disposed
+        }
+    }
+
+    // FilterBox reports once typing pauses: filtering and re-highlighting every buffered line per keystroke made typing lag
+    private void OnSearchChanged(string text)
+    {
+        _search = text;
+        ApplyFilter();
+    }
+
+    private void ApplyFilter()
+    {
+        _regexError = null;
+        _pattern = null;
+        if (_regex && !string.IsNullOrEmpty(_search))
+        {
+            try
+            {
+                _pattern = new Regex(_search, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
+            }
+            catch (ArgumentException e)
+            {
+                _regexError = e.Message;
+            }
+        }
+
+        Filter();
+    }
+
+    private void Filter()
+    {
+        _visible = _onlyMatching && !string.IsNullOrEmpty(_search) && _regexError is null
+            ? _all.Where(l => Matches(l.Text)).ToList()
+            : _all as List<LogLine> ?? _all.ToList();
+    }
+
+    private bool Matches(string text)
+    {
+        try
+        {
+            return _pattern?.IsMatch(text) ?? text.Contains(_search, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
+
+    private RenderFragment Highlight(string text) => builder =>
+    {
+        if (string.IsNullOrEmpty(_search) || _regexError is not null)
+        {
+            builder.AddContent(0, text);
+            return;
+        }
+
+        var ranges = new List<(int Start, int Length)>();
+        try
+        {
+            if (_pattern is not null)
+            {
+                ranges.AddRange(_pattern.Matches(text).Where(m => m.Length > 0).Select(m => (m.Index, m.Length)));
+            }
+            else
+            {
+                for (var i = text.IndexOf(_search, StringComparison.OrdinalIgnoreCase); i >= 0;
+                     i = text.IndexOf(_search, i + _search.Length, StringComparison.OrdinalIgnoreCase))
+                {
+                    ranges.Add((i, _search.Length));
+                }
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            ranges.Clear();
+        }
+
+        var position = 0;
+        var seq = 0;
+        foreach (var (start, length) in ranges)
+        {
+            builder.AddContent(seq++, text[position..start]);
+            builder.OpenElement(seq++, "mark");
+            builder.AddContent(seq++, text.Substring(start, length));
+            builder.CloseElement();
+            position = start + length;
+        }
+
+        builder.AddContent(seq, text[position..]);
+    };
+
+    private string SourceLabel(LogTarget source) => _isPod ? source.Container : source.Label;
+
+    private static int SourceColour(LogTarget source) => (int)((uint)StringComparer.Ordinal.GetHashCode(source.Label) % 6);
+
+    private async Task CopyAsync()
+    {
+        var text = string.Join("\n", _visible.Select(l =>
+            (_multiSource ? $"[{SourceLabel(l.Source)}] " : "") + (_timestamps && l.TimestampText is not null ? l.TimestampText + " " : "") + l.Text));
+        await ClipboardService.ToClipboardAsync(text);
+    }
+
+    private async Task StopAsync()
+    {
+        _podsLease?.Dispose();
+        _podsLease = null;
+        _workloadPods = [];
+
+        if (_session is not null)
+        {
+            await _session.DisposeAsync();
+            _session = null;
+        }
+
+        _all = [];
+        _visible = [];
+        _lineCount = 0;
+        _problems = [];
+        _renderedVersion = -1;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _disposed.CancelAsync();
+        await StopAsync();
+        _self?.Dispose();
+        _disposed.Dispose();
+    }
+}

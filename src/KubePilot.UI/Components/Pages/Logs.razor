@@ -1,0 +1,144 @@
+@page "/logs"
+@using System.Text.RegularExpressions
+@implements IDisposable
+@inject IKubernetesClientService KubernetesClientService
+@inject StatusBarState StatusBar
+
+<div class="logs-page">
+    <div class="logs-head">
+        <h3>Logs</h3>
+        <FilterBox OnChanged="OnTypedChanged" Delay="TypingPause" Placeholder="Pod name contains… (e.g. myapi)" Style="width: 280px" />
+        <FluentSwitch Value="@_regex" ValueChanged="@(v => { _regex = v; Apply(); })" Label="Regex" />
+        <span class="logs-scope">
+            @(_namespace is null ? "in all namespaces" : $"in namespace {_namespace}") · pods that start later join in automatically
+        </span>
+    </div>
+
+    @if (_error is not null)
+    {
+        <div class="logs-error">@_error</div>
+    }
+
+    @if (_context is null)
+    {
+        <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">No cluster context is selected. Pick one on the Clusters page.</FluentMessageBar>
+    }
+    else if (string.IsNullOrWhiteSpace(_applied))
+    {
+        <div class="logs-hint">
+            Type part of a pod name to follow every matching pod's logs live, merged and colour-coded by pod.
+            It starts with new lines only; pick "Last 100" (or more) to load recent history too.
+        </div>
+    }
+    else
+    {
+        <div class="logs-viewer">
+            <LogViewer ContextName="@_context" PodMatch="_match" MatchKey="@($"{_applied}|{_regex}")" MatchNamespace="@_namespace" InitialTail="0" />
+        </div>
+    }
+</div>
+
+<style>
+    .logs-page { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - var(--kp-header) - var(--kp-status)); min-height: 0; }
+    .logs-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    /* the title sits in a row with the controls, so the row takes the top margin the other pages' titles have */
+    .logs-head { padding-top: 1.17em; }
+    .logs-head h3 { margin: 0 8px 0 0; }
+    .logs-scope, .logs-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .logs-error { font-size: 12px; color: var(--kp-bad); }
+    .logs-viewer { flex: 1; min-height: 0; }
+</style>
+
+@code {
+    private string _typed = string.Empty;
+    private string _applied = string.Empty;
+    private bool _regex;
+    private string? _error;
+    private Func<KubeObject, bool>? _match;
+    private string? _context;
+    private string? _namespace;
+
+    protected override void OnInitialized()
+    {
+        KubernetesClientService.ContextChanged += OnScopeChanged;
+        KubernetesClientService.NamespaceChanged += OnScopeChanged;
+        ReadScope();
+    }
+
+    private void ReadScope()
+    {
+        _context = NullIfEmpty(KubernetesClientService.GetCurrentContext());
+        _namespace = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
+    }
+
+    private void OnScopeChanged(object? sender, EventArgs e) => InvokeAsync(() =>
+    {
+        ReadScope();
+        StateHasChanged(); // the viewer restarts for the new namespace (it's part of what it follows)
+    });
+
+    // FilterBox waits for a pause in typing (longer here: each change restarts the log streams)
+    private static readonly TimeSpan TypingPause = TimeSpan.FromMilliseconds(500);
+
+    private void OnTypedChanged(string text)
+    {
+        _typed = text;
+        Apply();
+    }
+
+    private void Apply()
+    {
+        _error = null;
+        _applied = _typed.Trim();
+        if (_applied.Length == 0)
+        {
+            _match = null;
+            return;
+        }
+
+        if (_regex)
+        {
+            try
+            {
+                var pattern = new Regex(_applied, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
+                _match = p => SafeMatch(pattern, p.Name);
+            }
+            catch (ArgumentException e)
+            {
+                _error = $"Invalid regex: {e.Message}";
+                _applied = string.Empty;
+                _match = null;
+            }
+        }
+        else
+        {
+            var text = _applied;
+            _match = p => p.Name.Contains(text, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private static bool SafeMatch(Regex pattern, string name)
+    {
+        try
+        {
+            return pattern.IsMatch(name);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
+
+    protected override void OnAfterRender(bool firstRender) =>
+        StatusBar.SetPage(this, string.IsNullOrWhiteSpace(_applied) ? null
+            : new PageStatus($"Following pods matching \"{_applied}\"", PageStatusKind.Live, "Logs stream live; new matching pods join in"));
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+
+    public void Dispose()
+    {
+        StatusBar.SetPage(this, null);
+        KubernetesClientService.ContextChanged -= OnScopeChanged;
+        KubernetesClientService.NamespaceChanged -= OnScopeChanged;
+    }
+}

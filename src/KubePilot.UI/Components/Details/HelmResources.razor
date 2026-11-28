@@ -1,0 +1,140 @@
+@using KubePilot.Helm
+@inject IClusterManager ClusterManager
+@inject IApiDiscovery Discovery
+
+@* The objects a Helm release created, read live: each links to its list, with its health, or "missing" when the
+   release expects it but it's gone. *@
+<div class="helm-res-toolbar">
+    <span class="helm-res-note">@(_loading ? "Reading the release's objects…" : $"{_rows.Count} object{(_rows.Count == 1 ? "" : "s")} in revision {Release.Revision}'s manifest")</span>
+    <FluentButton Appearance="Appearance.Stealth" OnClick="LoadAsync" Disabled="@_loading" Title="Read them again">
+        <FluentIcon Value="@(new Icons.Regular.Size16.ArrowClockwise())" />
+    </FluentButton>
+</div>
+
+@if (_rows.Count > 0)
+{
+    <table class="mini helm-res">
+        <thead><tr><th></th><th>Kind</th><th>Name</th><th>Namespace</th><th>State</th></tr></thead>
+        <tbody>
+            @foreach (var row in _rows)
+            {
+                <tr>
+                    <td title="@row.Health?.Reason">
+                        @if (row.Missing || row.Health?.Level == HealthLevel.Problem)
+                        {
+                            <span class="bad">✗</span>
+                        }
+                        else if (row.Health?.Level == HealthLevel.Warning)
+                        {
+                            <span class="warn">⚠</span>
+                        }
+                    </td>
+                    <td>@row.Object.Kind</td>
+                    <td>
+                        @if (row.Link is not null && !row.Missing)
+                        {
+                            <a href="@row.Link">@row.Object.Name</a>
+                        }
+                        else
+                        {
+                            @row.Object.Name
+                        }
+                    </td>
+                    <td>@row.Namespace</td>
+                    <td class="@(row.Missing ? "bad" : row.Health?.Level == HealthLevel.Problem ? "bad" : row.Health?.Level == HealthLevel.Warning ? "warn" : "")">
+                        @(row.Missing ? "missing: the release expects it but it isn't in the cluster" : row.State)
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<style>
+    .helm-res-toolbar { display: flex; align-items: center; gap: 6px; }
+    .helm-res-note { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .helm-res { width: 100%; }
+    .helm-res .bad { color: var(--kp-bad); }
+    .helm-res .warn { color: var(--kp-warn); }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public HelmRelease Release { get; set; } = default!;
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    private sealed record Row(ManifestObject Object, string? Namespace, string? Link, bool Missing, Health? Health, string State);
+
+    private List<Row> _rows = [];
+    private bool _loading;
+    private string? _loadedFor;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = $"{ContextName}|{Release.StorageName}";
+        if (key != _loadedFor)
+        {
+            _loadedFor = key;
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        var release = Release;
+        try
+        {
+            var discovery = await Discovery.GetAsync(ContextName);
+            var api = ClusterManager.GetConnection(ContextName).Api;
+            using var throttle = new SemaphoreSlim(6);
+
+            var rows = await Task.WhenAll(HelmReleases.ManifestObjects(release.Manifest).Select(async obj =>
+            {
+                var type = discovery.FindKind(obj.ApiVersion, obj.Kind);
+                var ns = type is { Namespaced: true } ? obj.Namespace ?? release.Namespace : null;
+                if (type is null)
+                {
+                    return new Row(obj, ns, null, false, null, $"{obj.ApiVersion} isn't served by this cluster");
+                }
+
+                var link = $"{type.RoutePath}?select={Uri.EscapeDataString(KubeObject.KeyFor(ns, obj.Name))}";
+                await throttle.WaitAsync();
+                try
+                {
+                    var live = new KubeObject(await api.GetAsync(type.ObjectPath(ns, obj.Name)), type.Kind, type.GroupVersion);
+                    var health = ResourceHealth.Supports(type) ? ResourceHealth.Of(live, DateTimeOffset.UtcNow) : null;
+                    var state = health is { Level: not HealthLevel.Ok } h ? h.Reason ?? "" : $"created {live.Age} ago";
+                    return new Row(obj, ns, link, false, health, state);
+                }
+                catch (KubePilot.Api.KubeApiException e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound)
+                {
+                    return new Row(obj, ns, link, true, null, "");
+                }
+                catch (Exception e)
+                {
+                    return new Row(obj, ns, link, false, null, $"couldn't read it: {e.Message}");
+                }
+                finally
+                {
+                    throttle.Release();
+                }
+            }));
+
+            // problems first, then by kind and name
+            _rows = rows
+                .OrderBy(r => r.Missing || r.Health?.Level == HealthLevel.Problem ? 0 : r.Health?.Level == HealthLevel.Warning ? 1 : 2)
+                .ThenBy(r => r.Object.Kind, StringComparer.Ordinal)
+                .ThenBy(r => r.Object.Name, StringComparer.Ordinal)
+                .ToList();
+        }
+        catch (Exception e)
+        {
+            _rows = [];
+            Console.Error.WriteLine(e);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+}

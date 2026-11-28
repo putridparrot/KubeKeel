@@ -1,0 +1,145 @@
+@implements IAsyncDisposable
+@inject IApiDiscovery Discovery
+@inject IResourceWatcherPool WatcherPool
+
+@if (_error is not null)
+{
+    <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@_error</FluentMessageBar>
+}
+else if (_events.Count == 0)
+{
+    <div class="hint">@(_lease?.Watcher.Status == WatcherStatus.Synced ? "No events for this object (the cluster keeps them for about an hour)." : "Loading events…")</div>
+}
+else
+{
+    <div class="events">
+        <table class="mini">
+            <thead><tr><th>Type</th><th>Reason</th><th>Last Seen</th><th>Count</th><th>Message</th></tr></thead>
+            <tbody>
+                @foreach (var e in _events)
+                {
+                    var type = e.GetString("type");
+                    <tr class="@(ClusterEvents.Read(e).IsFailure ? "failure-row" : type == "Warning" ? "warning-row" : "")">
+                        <td>@type</td>
+                        <td>@e.GetString("reason")</td>
+                        <td>@(ResourceColumns.EventTime(e) is { } t ? ((DateTime?)t.UtcDateTime).ToAge() : "")</td>
+                        <td>@(e.GetInt64("count") ?? 1)</td>
+                        <td>@e.GetString("message")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<style>
+    .events { overflow: auto; height: 100%; }
+    .warning-row td { color: var(--kp-warn); }
+    .failure-row td { color: var(--kp-bad); }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    private string? _itemKey;
+    private WatcherLease? _lease;
+    private long _renderedVersion = -1;
+    private List<KubeObject> _events = [];
+    private string? _error;
+    private readonly CancellationTokenSource _disposed = new();
+
+    protected override void OnInitialized() => _ = RenderLoopAsync(_disposed.Token);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = $"{ContextName}|{Item.Uid}";
+        if (key == _itemKey)
+        {
+            return;
+        }
+
+        _itemKey = key;
+        _lease?.Dispose();
+        _lease = null;
+        _events = [];
+        _error = null;
+
+        try
+        {
+            var events = (await Discovery.GetAsync(ContextName)).Find("core", "v1", "events");
+            if (events is null)
+            {
+                _error = "This cluster doesn't serve events.";
+                return;
+            }
+
+            // events live in the object's namespace (cluster-scoped objects' events are usually in "default")
+            _lease = WatcherPool.Acquire(ContextName, events, Item.Namespace);
+            _renderedVersion = -1;
+            Refresh();
+        }
+        catch (Exception e)
+        {
+            _error = $"Couldn't load events: {e.Message}";
+        }
+    }
+
+    private void Refresh()
+    {
+        if (_lease is null || _lease.Watcher.Version == _renderedVersion)
+        {
+            return;
+        }
+
+        _renderedVersion = _lease.Watcher.Version;
+        _events = _lease.Watcher.Snapshot()
+            .Where(IsAboutItem)
+            .OrderByDescending(ResourceColumns.EventTime)
+            .ToList();
+    }
+
+    private bool IsAboutItem(KubeObject e)
+    {
+        var uid = e.GetString("involvedObject", "uid");
+        if (!string.IsNullOrEmpty(uid) && !string.IsNullOrEmpty(Item.Uid))
+        {
+            return uid == Item.Uid;
+        }
+
+        return e.GetString("involvedObject", "kind") == Item.Kind &&
+               e.GetString("involvedObject", "name") == Item.Name &&
+               e.GetString("involvedObject", "namespace") == Item.Namespace;
+    }
+
+    private async Task RenderLoopAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                await InvokeAsync(() =>
+                {
+                    var before = _renderedVersion;
+                    Refresh();
+                    if (before != _renderedVersion)
+                    {
+                        StateHasChanged();
+                    }
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // disposed
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _disposed.CancelAsync();
+        _lease?.Dispose();
+        _disposed.Dispose();
+    }
+}

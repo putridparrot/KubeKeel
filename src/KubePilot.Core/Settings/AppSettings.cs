@@ -1,0 +1,142 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace KubePilot.Settings;
+
+public enum ThemeMode
+{
+    /// <summary>Follow the operating system's light/dark setting.</summary>
+    System,
+    Light,
+    Dark
+}
+
+/// <summary>What the details drawer does when you switch to another resource type.</summary>
+public enum DrawerOnTypeChange
+{
+    Close,
+
+    /// <summary>Keep showing (live) the object last looked at, until it's closed or another object is picked.</summary>
+    KeepLast
+}
+
+/// <summary>User preferences. New settings need a default here so older settings files still load.</summary>
+public sealed record AppSettings
+{
+    public ThemeMode Theme { get; init; } = ThemeMode.System;
+
+    public DrawerOnTypeChange DrawerOnTypeChange { get; init; } = DrawerOnTypeChange.Close;
+
+    /// <summary>
+    /// Opening a resource list (from Search, a link, an event...) expands its group in the navigation and scrolls it
+    /// into view, like VS Code's "Auto Reveal".
+    /// </summary>
+    public bool RevealInNavigation { get; init; } = true;
+
+    /// <summary>Labels beside the header's page buttons (Overview, Events...); off: icons only, named on hover.</summary>
+    public bool ShowHeaderLabels { get; init; } = true;
+
+    /// <summary>The namespace last used with each kubeconfig context ("" = all namespaces), restored when it's used again.</summary>
+    public IReadOnlyDictionary<string, string> Namespaces { get; init; } = new Dictionary<string, string>();
+
+    // records compare dictionaries by reference; compare the namespaces by content so "no change" is detected
+    public bool Equals(AppSettings? other) =>
+        other is not null &&
+        Theme == other.Theme &&
+        DrawerOnTypeChange == other.DrawerOnTypeChange &&
+        RevealInNavigation == other.RevealInNavigation &&
+        ShowHeaderLabels == other.ShowHeaderLabels &&
+        Namespaces.Count == other.Namespaces.Count &&
+        Namespaces.All(p => other.Namespaces.TryGetValue(p.Key, out var value) && value == p.Value);
+
+    public override int GetHashCode() => HashCode.Combine(Theme, DrawerOnTypeChange, RevealInNavigation, ShowHeaderLabels, Namespaces.Count);
+}
+
+public interface ISettingsService
+{
+    AppSettings Current { get; }
+
+    /// <summary>Raised after <see cref="Update"/> changes the settings.</summary>
+    event EventHandler? Changed;
+
+    /// <summary>Applies a change (e.g. <c>s =&gt; s with { Theme = ThemeMode.Dark }</c>) and saves it.</summary>
+    void Update(Func<AppSettings, AppSettings> change);
+}
+
+/// <summary>
+/// Settings kept in a JSON file (enums as names, so the file is readable and survives reordering). With no
+/// file path the settings live in memory only. A missing or corrupt file gives the defaults.
+/// </summary>
+public sealed class SettingsService : ISettingsService
+{
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    private readonly string? _filePath;
+    private readonly Lock _lock = new();
+
+    public SettingsService(string? filePath = null)
+    {
+        _filePath = filePath;
+        Current = Load(filePath);
+    }
+
+    public AppSettings Current { get; private set; }
+
+    public event EventHandler? Changed;
+
+    public void Update(Func<AppSettings, AppSettings> change)
+    {
+        lock (_lock)
+        {
+            var updated = change(Current);
+            if (updated == Current)
+            {
+                return;
+            }
+
+            Current = updated;
+            Save();
+        }
+
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static AppSettings Load(string? filePath)
+    {
+        try
+        {
+            if (filePath is not null && File.Exists(filePath))
+            {
+                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(filePath), Json) ?? new AppSettings();
+            }
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        {
+            // fall back to defaults; the next change rewrites the file
+        }
+
+        return new AppSettings();
+    }
+
+    private void Save()
+    {
+        if (_filePath is null)
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_filePath)!);
+            File.WriteAllText(_filePath, JsonSerializer.Serialize(Current, Json));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // keep working with the in-memory settings
+        }
+    }
+}

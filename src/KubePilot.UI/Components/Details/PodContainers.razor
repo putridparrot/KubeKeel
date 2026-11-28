@@ -1,0 +1,111 @@
+@using System.Text.Json
+
+@foreach (var (title, specPath, statusPath) in Groups)
+{
+    var containers = Pod.GetArray("spec", specPath).ToList();
+    if (containers.Count == 0)
+    {
+        continue;
+    }
+
+    var statuses = Pod.GetArray("status", statusPath)
+        .Where(s => s.TryGetProperty("name", out _))
+        .ToDictionary(s => s.GetProperty("name").GetString() ?? "");
+
+    <section>
+        <h4>@title</h4>
+        <table class="mini">
+            <thead><tr><th>Name</th><th>Image</th><th>Ready</th><th>Restarts</th><th>State</th></tr></thead>
+            <tbody>
+                @foreach (var container in containers)
+                {
+                    var name = Str(container, "name") ?? "";
+                    statuses.TryGetValue(name, out var status);
+                    var (state, problem) = State(status);
+                    var ready = status.ValueKind == JsonValueKind.Object && status.TryGetProperty("ready", out var r) && r.ValueKind == JsonValueKind.True;
+                    <tr>
+                        <td>@name</td>
+                        <td class="mono" title="@Str(status, "imageID")">@Str(container, "image")</td>
+                        <td class="@(ready ? "ok" : "")">@(ready ? "Yes" : "No")</td>
+                        <td>@(Str(status, "restartCount") ?? "0")</td>
+                        <td class="@(problem ? "warn" : "")">@state</td>
+                    </tr>
+                    var ports = container.TryGetProperty("ports", out var p) && p.ValueKind == JsonValueKind.Array
+                        ? string.Join(", ", p.EnumerateArray().Select(x => $"{Str(x, "containerPort")}/{Str(x, "protocol") ?? "TCP"}{(Str(x, "name") is { } n ? $" ({n})" : "")}"))
+                        : null;
+                    var lastTerminated = status.ValueKind == JsonValueKind.Object && status.TryGetProperty("lastState", out var last) && last.TryGetProperty("terminated", out var t) ? t : default;
+                    @if (!string.IsNullOrEmpty(ports) || lastTerminated.ValueKind == JsonValueKind.Object)
+                    {
+                        <tr class="sub">
+                            <td></td>
+                            <td colspan="4">
+                                @if (!string.IsNullOrEmpty(ports))
+                                {
+                                    <div>Ports: @ports</div>
+                                }
+                                @if (lastTerminated.ValueKind == JsonValueKind.Object)
+                                {
+                                    <div class="warn">
+                                        Last terminated: @(Str(lastTerminated, "reason") ?? "Unknown") (exit code @Str(lastTerminated, "exitCode"))
+                                        @(Str(lastTerminated, "finishedAt") is { } finished ? $", {Since(finished)} ago" : "")
+                                    </div>
+                                }
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </section>
+}
+
+<style>
+    tr.sub td { border-top: none; padding-top: 0; font-size: 12px; color: var(--neutral-foreground-hint); }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Pod { get; set; } = default!;
+
+    private static readonly (string Title, string Spec, string Status)[] Groups =
+    [
+        ("Init containers", "initContainers", "initContainerStatuses"),
+        ("Containers", "containers", "containerStatuses"),
+        ("Ephemeral containers", "ephemeralContainers", "ephemeralContainerStatuses")
+    ];
+
+    private static (string Text, bool Problem) State(JsonElement status)
+    {
+        if (status.ValueKind != JsonValueKind.Object || !status.TryGetProperty("state", out var state))
+        {
+            return ("Not started", false);
+        }
+
+        if (state.TryGetProperty("running", out var running))
+        {
+            return ($"Running for {Since(Str(running, "startedAt"))}", false);
+        }
+
+        if (state.TryGetProperty("waiting", out var waiting))
+        {
+            var reason = Str(waiting, "reason") ?? "Waiting";
+            var message = Str(waiting, "message");
+            return (message is null ? reason : $"{reason}: {message}", reason != "ContainerCreating" && reason != "PodInitializing");
+        }
+
+        if (state.TryGetProperty("terminated", out var terminated))
+        {
+            var code = Str(terminated, "exitCode");
+            return ($"{Str(terminated, "reason") ?? "Terminated"} (exit code {code})", code != "0");
+        }
+
+        return ("Unknown", false);
+    }
+
+    private static string? Str(JsonElement element, string property) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var value)
+            ? value.ValueKind == JsonValueKind.String ? value.GetString() : value.GetRawText()
+            : null;
+
+    private static string Since(string? time) =>
+        DateTimeOffset.TryParse(time, out var t) ? ((DateTime?)t.UtcDateTime).ToAge() : string.Empty;
+}

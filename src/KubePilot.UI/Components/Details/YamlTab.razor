@@ -1,0 +1,228 @@
+@inject IClusterManager ClusterManager
+@inject IClipboardService ClipboardService
+
+<div class="yaml-tab">
+    <div class="yaml-toolbar">
+        @switch (_mode)
+        {
+            case Mode.View:
+                <FluentButton Appearance="Appearance.Accent" OnClick="StartEdit" Disabled="@(!CanEdit)"
+                              Title="@(CanEdit ? "Edit this object's YAML" : "This type can't be patched")">Edit</FluentButton>
+                <FluentButton OnClick="@(() => ClipboardService.ToClipboardAsync(_viewYaml))">Copy</FluentButton>
+                break;
+
+            case Mode.Edit:
+                <FluentButton Appearance="Appearance.Accent" OnClick="ReviewAsync">Review changes</FluentButton>
+                <FluentButton OnClick="Cancel">Cancel</FluentButton>
+                <span class="hint">Edits are lost if you leave this tab or select another object.</span>
+                break;
+
+            case Mode.Review:
+                <FluentButton Appearance="Appearance.Accent" OnClick="@(() => SaveAsync(dryRun: false))" Disabled="@(_busy || _plan?.HasChanges != true)">Save</FluentButton>
+                <FluentButton OnClick="@(() => SaveAsync(dryRun: true))" Disabled="@(_busy || _plan?.HasChanges != true)"
+                              Title="Ask the server to validate the change without saving it">Dry run</FluentButton>
+                <FluentButton OnClick="BackToEdit" Disabled="@_busy">Back to editing</FluentButton>
+                <FluentButton OnClick="Cancel" Disabled="@_busy">Discard</FluentButton>
+                break;
+        }
+    </div>
+
+    @if (_message is not null)
+    {
+        <FluentMessageBar Intent="@_messageIntent" AllowDismiss="true" OnDismissed="@(() => _message = null)">@_message</FluentMessageBar>
+    }
+
+    @if (_mode != Mode.View && _base is not null && Item.ResourceVersion != _base.ResourceVersion && !_saved)
+    {
+        <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">
+            This object has changed in the cluster since you started editing; saving will fail.
+            <FluentButton Appearance="Appearance.Lightweight" OnClick="ReloadLatest">Reload latest (discards your edits)</FluentButton>
+        </FluentMessageBar>
+    }
+
+    @if (_mode == Mode.Review && _plan is not null)
+    {
+        @if (_plan.Error is not null)
+        {
+            <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_plan.Error</FluentMessageBar>
+        }
+        else if (!_plan.HasChanges)
+        {
+            <FluentMessageBar Intent="MessageIntent.Info" AllowDismiss="false">There are no changes to save.</FluentMessageBar>
+        }
+
+        @foreach (var warning in _plan.Warnings)
+        {
+            <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@warning</FluentMessageBar>
+        }
+
+        @if (_plan.HasChanges)
+        {
+            <details class="patch-summary">
+                <summary>@_plan.Changes.Count() change@(_plan.Changes.Count() == 1 ? "" : "s") will be sent as a JSON Patch</summary>
+                <ul>
+                    @foreach (var change in _plan.Changes)
+                    {
+                        <li class="mono">@change</li>
+                    }
+                </ul>
+            </details>
+        }
+    }
+
+    <div class="yaml-body">
+        @switch (_mode)
+        {
+            case Mode.Review when _plan?.Error is null:
+                <YamlDiff Original="@_baseYaml" Modified="@_draft" />
+                break;
+            case Mode.Edit or Mode.Review:
+                <YamlEditor @ref="_editor" Value="@_draft" />
+                break;
+            default:
+                <YamlEditor Value="@_viewYaml" ReadOnly="true" />
+                break;
+        }
+    </div>
+</div>
+
+<style>
+    .yaml-tab { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 8px; }
+    .yaml-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .yaml-toolbar .hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .yaml-body { flex: 1; min-height: 0; }
+    .patch-summary { font-size: 12px; }
+    .patch-summary ul { margin: 4px 0; max-height: 120px; overflow: auto; }
+    .mono { font-family: Consolas, Menlo, monospace; }
+</style>
+
+@code {
+    private enum Mode { View, Edit, Review }
+
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+    [Parameter, EditorRequired] public ResourceType Type { get; set; } = default!;
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    private Mode _mode = Mode.View;
+    private string _viewYaml = string.Empty;
+    private string? _viewVersion;
+
+    private KubeObject? _base;       // the object as it was when editing started
+    private string _baseYaml = string.Empty;
+    private string _draft = string.Empty;
+    private EditPlan? _plan;
+    private YamlEditor? _editor;
+    private bool _busy;
+    private bool _saved;
+
+    private string? _message;
+    private MessageIntent _messageIntent;
+
+    private bool CanEdit => Type.Verbs.Contains("patch");
+
+    protected override void OnParametersSet()
+    {
+        // the read-only view follows the live object; an edit in progress keeps its own base
+        if (Item.ResourceVersion != _viewVersion || _viewYaml.Length == 0)
+        {
+            _viewVersion = Item.ResourceVersion;
+            _viewYaml = ObjectEditor.EditableYaml(Item);
+        }
+    }
+
+    private void StartEdit()
+    {
+        _base = Item;
+        _baseYaml = ObjectEditor.EditableYaml(Item);
+        _draft = _baseYaml;
+        _plan = null;
+        _saved = false;
+        _message = null;
+        _mode = Mode.Edit;
+    }
+
+    private async Task ReviewAsync()
+    {
+        if (_editor is not null)
+        {
+            _draft = await _editor.GetValueAsync();
+        }
+
+        _plan = ObjectEditor.Plan(_base!, _draft);
+        _message = null;
+        _mode = Mode.Review;
+    }
+
+    private void BackToEdit()
+    {
+        _message = null;
+        _mode = Mode.Edit;
+    }
+
+    private void Cancel()
+    {
+        _mode = Mode.View;
+        _base = null;
+        _plan = null;
+    }
+
+    private void ReloadLatest()
+    {
+        StartEdit(); // restart from the live object
+        Show(MessageIntent.Info, "Reloaded the latest version.");
+    }
+
+    private async Task SaveAsync(bool dryRun)
+    {
+        if (_base is null || _plan is null)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var api = ClusterManager.GetConnection(ContextName).Api;
+            var result = await ObjectEditor.ApplyAsync(api, Type, _base, _plan, dryRun);
+
+            if (!result.Success)
+            {
+                Show(MessageIntent.Error, result.Message);
+                return;
+            }
+
+            if (dryRun)
+            {
+                Show(MessageIntent.Success, result.Message);
+                return;
+            }
+
+            // saved: back to the (live) view; the list will deliver the new version momentarily
+            _saved = true;
+            _mode = Mode.View;
+            _base = null;
+            _plan = null;
+            if (result.Updated is { } updated)
+            {
+                _viewVersion = updated.ResourceVersion;
+                _viewYaml = ObjectEditor.EditableYaml(updated);
+            }
+
+            Show(MessageIntent.Success, $"Saved {Type.Kind} {Item.Name}.");
+        }
+        catch (Exception e)
+        {
+            Show(MessageIntent.Error, e.Message);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Show(MessageIntent intent, string message)
+    {
+        _messageIntent = intent;
+        _message = message;
+    }
+}

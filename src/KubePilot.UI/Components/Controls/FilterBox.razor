@@ -1,0 +1,91 @@
+@implements IDisposable
+
+@*
+    A search box that reports its text once typing pauses, for filtering lists. Every filter box uses this, so they
+    all get the two things that are easy to get wrong:
+    - Debounced: OnChanged fires after a pause (Delay), not per keystroke, so a big list isn't filtered and the page
+      re-rendered on every key. Enter, leaving the box and its clear button report straight away.
+    - Uncontrolled: the box keeps its own text; it's never written back from a property. A (debounced, so late)
+      re-render writing an older value back into the box while someone types loses or misplaces letters.
+    Clear() empties it from code (it's recreated, rather than written to).
+*@
+<FluentSearch @key="_key" @ref="_box" @oninput="OnInput" ValueChanged="@((string? v) => OnCommitted(v))"
+              Placeholder="@Placeholder" AutoComplete="off" @attributes="AdditionalAttributes" />
+
+@code {
+    /// <summary>Called with the text once typing pauses (or straight away on Enter, blur or clear).</summary>
+    [Parameter] public EventCallback<string> OnChanged { get; set; }
+
+    [Parameter] public string? Placeholder { get; set; }
+
+    /// <summary>The pause to wait for; longer for filters that are expensive to apply (e.g. restarting log streams).</summary>
+    [Parameter] public TimeSpan Delay { get; set; } = Debouncer.Typing;
+
+    /// <summary>Passed to the box: Style, title, and so on.</summary>
+    [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private Debouncer? _debounce;
+    private FluentSearch? _box;
+    private int _key;
+    private string _text = string.Empty;
+    private string _reported = string.Empty;
+    private bool _skipRender;
+
+    /// <summary>The text in the box (which may not have been reported yet).</summary>
+    public string Text => _text;
+
+    protected override void OnParametersSet()
+    {
+        if (_debounce?.Delay != Delay)
+        {
+            _debounce?.Dispose();
+            _debounce = new Debouncer(Delay);
+        }
+    }
+
+    // a keystroke changes nothing here worth re-rendering: the box shows its own text
+    protected override bool ShouldRender()
+    {
+        var render = !_skipRender;
+        _skipRender = false;
+        return render;
+    }
+
+    private void OnInput(ChangeEventArgs args)
+    {
+        _text = args.Value as string ?? string.Empty;
+        _skipRender = true;
+        _debounce!.Run(() => InvokeAsync(ReportAsync));
+    }
+
+    private Task OnCommitted(string? value)
+    {
+        _text = value ?? string.Empty;
+        _debounce!.Cancel();
+        return ReportAsync();
+    }
+
+    private Task ReportAsync()
+    {
+        if (_text == _reported)
+        {
+            return Task.CompletedTask; // e.g. Enter after the pause already reported it
+        }
+
+        _reported = _text;
+        return OnChanged.InvokeAsync(_text);
+    }
+
+    /// <summary>Empties the box without reporting it (the caller has already reset its filter).</summary>
+    public void Clear()
+    {
+        _debounce?.Cancel();
+        _text = _reported = string.Empty;
+        _key++; // a fresh, empty box
+        StateHasChanged();
+    }
+
+    public void Focus() => _box?.FocusAsync();
+
+    public void Dispose() => _debounce?.Dispose();
+}

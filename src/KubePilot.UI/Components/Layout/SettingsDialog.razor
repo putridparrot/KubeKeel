@@ -1,0 +1,68 @@
+@inject ISettingsService Settings
+
+<div class="action-backdrop" @onclick="Close">
+    <div class="action-dialog" role="dialog" aria-modal="true" aria-label="Settings" @onclick:stopPropagation="true"
+         @onkeydown="OnKeyDown" @onkeydown:stopPropagation="true" tabindex="-1">
+        <h3>Settings</h3>
+
+        <section class="setting">
+            <div class="setting-name">Theme</div>
+            <FluentRadioGroup TValue="ThemeMode" Value="@Current.Theme" ValueChanged="@(v => Settings.Update(s => s with { Theme = v }))"
+                              Orientation="Orientation.Horizontal" Name="theme">
+                <FluentRadio Value="ThemeMode.System">Follow the system</FluentRadio>
+                <FluentRadio Value="ThemeMode.Light">Light</FluentRadio>
+                <FluentRadio Value="ThemeMode.Dark">Dark</FluentRadio>
+            </FluentRadioGroup>
+        </section>
+
+        <section class="setting">
+            <FluentSwitch Value="@Current.ShowHeaderLabels" ValueChanged="@(v => Settings.Update(s => s with { ShowHeaderLabels = v }))"
+                          Label="Show labels on the header buttons" />
+            <div class="setting-hint">Overview, Events, Logs, Helm Releases and Apply YAML. Off: icons only (hover to see which is which).</div>
+        </section>
+
+        <section class="setting">
+            <FluentSwitch Value="@Current.RevealInNavigation" ValueChanged="@(v => Settings.Update(s => s with { RevealInNavigation = v }))"
+                          Label="Reveal the current page in the navigation" />
+            <div class="setting-hint">Opening a resource list (from Search, a link or an event) expands its group in the navigation and scrolls to it.</div>
+        </section>
+
+        <section class="setting">
+            <div class="setting-name">When switching to another resource type, the details panel</div>
+            <FluentRadioGroup TValue="DrawerOnTypeChange" Value="@Current.DrawerOnTypeChange"
+                              ValueChanged="@(v => Settings.Update(s => s with { DrawerOnTypeChange = v }))"
+                              Orientation="Orientation.Vertical" Name="drawer">
+                <FluentRadio Value="DrawerOnTypeChange.Close">Closes</FluentRadio>
+                <FluentRadio Value="DrawerOnTypeChange.KeepLast">Stays on the object you were looking at (until you pick another or close it)</FluentRadio>
+            </FluentRadioGroup>
+        </section>
+
+        <div class="setting-hint">Changes apply straight away and are saved in @AppIdentity.DisplayPath("settings.json").</div>
+
+        <div class="buttons">
+            <FluentButton Appearance="Appearance.Accent" OnClick="Close">Done</FluentButton>
+        </div>
+    </div>
+</div>
+
+<style>
+    .setting { display: flex; flex-direction: column; gap: 6px; }
+    .setting-name { font-weight: 600; }
+    .setting-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+</style>
+
+@code {
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private AppSettings Current => Settings.Current;
+
+    private Task Close() => OnClose.InvokeAsync();
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            await Close();
+        }
+    }
+}

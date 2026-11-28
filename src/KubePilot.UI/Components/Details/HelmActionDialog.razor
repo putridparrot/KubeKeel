@@ -1,0 +1,132 @@
+@using KubePilot.Helm
+@inject HelmCli Helm
+@inject StatusBarState StatusBar
+
+@* Confirms and runs a Helm release change through the helm CLI: roll back to a revision, or uninstall. *@
+<div class="action-backdrop" @onclick="CloseAsync">
+    <div class="action-dialog" role="dialog" aria-modal="true" aria-label="@Title" @onclick:stopPropagation="true"
+         @onkeydown="OnKeyDown" @onkeydown:stopPropagation="true" tabindex="-1">
+        <h3 class="@(IsUninstall ? "danger" : "")">@Title</h3>
+
+        @if (IsUninstall)
+        {
+            <p>Deletes every object the release created in <strong>@Release.Namespace</strong>, and its history. This can't be undone.</p>
+            <div class="confirm">
+                <span>Type <strong>@Release.Name</strong> to confirm:</span>
+                <FluentTextField @bind-Value="_confirmText" Immediate="true" Style="width: 100%" AutoComplete="off" />
+            </div>
+        }
+        else
+        {
+            <p>
+                Makes a new revision with revision @Revision's chart and values (@(Target?.ChartLabel ?? "its chart")),
+                and applies it. The current revision (@Release.Revision) stays in the history, so you can roll forward again.
+            </p>
+        }
+
+        <div class="dialog-command"><CommandButton Command="@HelmCli.Display(Args(dryRun: false))" /></div>
+
+        @if (_result is { NotInstalled: true })
+        {
+            <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@_result.Error</FluentMessageBar>
+        }
+        else if (_result is not null)
+        {
+            <FluentMessageBar Intent="@(_result.Success ? MessageIntent.Success : MessageIntent.Error)" AllowDismiss="false">
+                @(_result.Success ? (_dryRun ? "Dry run passed: helm would do this." : "Done.") : _result.Error)
+            </FluentMessageBar>
+            @if (!string.IsNullOrWhiteSpace(_result.Output))
+            {
+                <pre class="helm-output">@_result.Output</pre>
+            }
+        }
+
+        <div class="buttons">
+            <FluentButton OnClick="@(() => RunAsync(dryRun: true))" Disabled="@(!CanRun)" Title="Ask helm to check it without changing anything">Dry run</FluentButton>
+            <FluentButton Appearance="Appearance.Accent" Class="@(IsUninstall ? "danger-button" : "")" OnClick="@(() => RunAsync(dryRun: false))" Disabled="@(!CanRun)">
+                @(_busy ? "Working…" : IsUninstall ? "Uninstall" : $"Roll back to {Revision}")
+            </FluentButton>
+            <FluentButton OnClick="CloseAsync" Disabled="@_busy">Cancel</FluentButton>
+        </div>
+    </div>
+</div>
+
+<style>
+    .action-dialog h3.danger { color: var(--kp-bad); }
+    .action-dialog .confirm { display: flex; flex-direction: column; gap: 4px; }
+    .danger-button::part(control) { background: var(--kp-bad); }
+    .helm-output {
+        margin: 0; max-height: 200px; overflow: auto; white-space: pre-wrap; font-size: 12px;
+        font-family: Consolas, "Cascadia Mono", Menlo, monospace; background: var(--neutral-layer-2); padding: 8px; border-radius: 4px;
+    }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public HelmRelease Release { get; set; } = default!;
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    /// <summary>The revision to roll back to; null to uninstall.</summary>
+    [Parameter] public int? Revision { get; set; }
+
+    /// <summary>The revision being rolled back to, for its chart label.</summary>
+    [Parameter] public HelmRelease? Target { get; set; }
+
+    /// <summary>Raised when the dialog closes; true if the release changed (so the page reloads).</summary>
+    [Parameter] public EventCallback<bool> OnClose { get; set; }
+
+    private bool _busy;
+    private bool _dryRun;
+    private bool _changed;
+    private string _confirmText = string.Empty;
+    private HelmResult? _result;
+
+    private bool IsUninstall => Revision is null;
+    private string Title => IsUninstall ? $"Uninstall {Release.Name}" : $"Roll back {Release.Name} to revision {Revision}";
+    private bool CanRun => !_busy && (!IsUninstall || _confirmText == Release.Name);
+
+    private IReadOnlyList<string> Args(bool dryRun) => IsUninstall
+        ? HelmCli.UninstallArgs(ContextName, Release, dryRun)
+        : HelmCli.RollbackArgs(ContextName, Release, Revision!.Value, dryRun);
+
+    private async Task RunAsync(bool dryRun)
+    {
+        _busy = true;
+        _dryRun = dryRun;
+        _result = null;
+        try
+        {
+            _result = await Helm.RunAsync(Args(dryRun));
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        if (!dryRun && _result.Success)
+        {
+            _changed = true;
+            StatusBar.Post(IsUninstall ? $"Uninstalled {Release.Name}" : $"Rolled back {Release.Name} to revision {Revision}");
+            await CloseAsync();
+        }
+        else if (!dryRun)
+        {
+            StatusBar.Post(_result.NotInstalled ? "Helm isn't installed" : $"Helm: {_result.Error}", success: false);
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        if (!_busy)
+        {
+            await OnClose.InvokeAsync(_changed);
+        }
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            await CloseAsync();
+        }
+    }
+}

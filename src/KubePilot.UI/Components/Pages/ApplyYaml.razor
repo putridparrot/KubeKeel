@@ -1,0 +1,144 @@
+@page "/apply"
+@inject IKubernetesClientService KubernetesClientService
+@inject IClusterManager ClusterManager
+@inject IApiDiscovery Discovery
+
+<h3>Apply YAML</h3>
+
+<div class="apply-toolbar">
+    <FluentButton Appearance="Appearance.Accent" OnClick="@(() => ApplyAsync(dryRun: false))" Disabled="@(_busy || _context is null)">Apply</FluentButton>
+    <FluentButton OnClick="@(() => ApplyAsync(dryRun: true))" Disabled="@(_busy || _context is null)"
+                  Title="Ask the server to validate everything without saving">Dry run</FluentButton>
+
+    <FluentCombobox Autocomplete="ComboboxAutocomplete.Both" TOption="string" Items="@_namespaces" Height="200px"
+                    Placeholder="default" @bind-Value="_namespace" AriaLabel="Namespace for objects that don't specify one" />
+    <FluentSwitch @bind-Value="_force" Label="Force conflicts"
+                  title="Take ownership of fields another manager (e.g. kubectl, Helm, a controller) owns" />
+
+    <span class="hint">Server-side apply as "@YamlApplier.FieldManager" to @(_context ?? "no context selected"). Multiple documents (---) and kind: List are supported.</span>
+</div>
+
+@if (_error is not null)
+{
+    <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="true" OnDismissed="@(() => _error = null)">@_error</FluentMessageBar>
+}
+
+@if (_results is { Count: > 0 })
+{
+    <table class="mini apply-results">
+        <thead><tr><th>#</th><th>Kind</th><th>Name</th><th>Namespace</th><th>Result</th></tr></thead>
+        <tbody>
+            @foreach (var r in _results)
+            {
+                <tr class="@(r.Success ? "" : "failed")">
+                    <td>@r.Document</td>
+                    <td>@r.Kind</td>
+                    <td>
+                        @if (r is { Success: true, Type: { } type, Name: { } name, Outcome: not ApplyOutcome.Valid })
+                        {
+                            <a href="@($"{type.RoutePath}?select={Uri.EscapeDataString(KubeObject.KeyFor(r.Namespace, name))}")">@name</a>
+                        }
+                        else
+                        {
+                            @r.Name
+                        }
+                    </td>
+                    <td>@r.Namespace</td>
+                    <td>@r.Message</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+<div class="apply-editor">
+    <YamlEditor @ref="_editor" Value="@_initial" />
+</div>
+
+<style>
+    .apply-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+    .apply-toolbar .hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .apply-editor { height: calc(100vh - var(--kp-header) - var(--kp-status) - 170px); min-height: 300px; margin-top: 8px; }
+    .apply-results { margin: 8px 0; }
+    .apply-results tr.failed td { color: var(--kp-bad); }
+</style>
+
+@code {
+    private const string Example = """
+        # Paste or write Kubernetes YAML here, then Apply (or Dry run to validate first).
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: example
+        data:
+          greeting: hello
+        """;
+
+    // kept for the session, so leaving the page and coming back doesn't lose what you typed
+    private static string _lastText = Example;
+
+    private string _initial = _lastText;
+    private string? _context;
+    private string? _namespace;
+    private string[] _namespaces = [];
+    private bool _force;
+    private bool _busy;
+    private string? _error;
+    private IReadOnlyList<ApplyItemResult>? _results;
+    private YamlEditor? _editor;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _context = NullIfEmpty(KubernetesClientService.GetCurrentContext());
+        _namespace = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
+        if (_context is not null)
+        {
+            _namespaces = (await KubernetesClientService.GetNamespaceNamesAsync()).Where(n => n.Length > 0).ToArray();
+        }
+    }
+
+    private async Task ApplyAsync(bool dryRun)
+    {
+        if (_context is null || _editor is null)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            var text = await _editor.GetValueAsync();
+            _lastText = text;
+
+            var context = _context;
+            _results = await YamlApplier.ApplyAsync(
+                ClusterManager.GetConnection(context).Api,
+                refresh => Discovery.GetAsync(context, refresh),
+                text,
+                _namespace,
+                dryRun,
+                _force);
+
+            if (_results.Count == 0)
+            {
+                _error = "There's nothing to apply.";
+            }
+        }
+        catch (YamlParseException e)
+        {
+            _results = null;
+            _error = $"Invalid YAML, nothing was applied: {e.Message}";
+        }
+        catch (Exception e)
+        {
+            _error = e.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+}

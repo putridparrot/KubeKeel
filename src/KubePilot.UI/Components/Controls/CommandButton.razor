@@ -1,0 +1,31 @@
+@inject IClipboardService ClipboardService
+@inject StatusBarState StatusBar
+
+@* The equivalent kubectl/helm command, one hover away: a small button whose tooltip is the command; click to copy. *@
+<FluentButton Class="kp-command" Appearance="Appearance.Stealth" Title="@($"{Command}\n\nClick to copy")" aria-label="@($"Copy: {Command}")"
+              OnClick="CopyAsync" Disabled="@string.IsNullOrWhiteSpace(Command)">
+    <FluentIcon Value="@(new Icons.Regular.Size16.Code())" Slot="start" Color="Color.Custom" CustomColor="currentColor" />
+    @Label
+</FluentButton>
+
+<style>
+    .kp-command::part(control) { font-family: Consolas, "Cascadia Mono", Menlo, monospace; font-size: 12px; color: var(--neutral-foreground-hint); }
+    .kp-command:hover::part(control) { color: var(--neutral-foreground-rest); }
+</style>
+
+@code {
+    /// <summary>The full command, shown on hover and copied on click.</summary>
+    [Parameter, EditorRequired] public string Command { get; set; } = string.Empty;
+
+    /// <summary>A short label; defaults to the command's program ("kubectl", "helm").</summary>
+    [Parameter] public string? Label { get; set; }
+
+    protected override void OnParametersSet() =>
+        Label ??= Command.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "command";
+
+    private async Task CopyAsync()
+    {
+        await ClipboardService.ToClipboardAsync(Command);
+        StatusBar.Post($"Copied: {Command}");
+    }
+}

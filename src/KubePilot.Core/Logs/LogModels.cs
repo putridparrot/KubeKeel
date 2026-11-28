@@ -1,0 +1,83 @@
+using System.Globalization;
+
+namespace KubePilot.Logs;
+
+/// <summary>One container's log: the unit a log stream is opened for.</summary>
+public sealed record LogTarget(string Namespace, string Pod, string Container)
+{
+    public string Label => $"{Pod}/{Container}";
+}
+
+/// <param name="Sequence">Arrival order; breaks ties between lines with the same timestamp.</param>
+/// <param name="Timestamp">The kubelet's timestamp for the line (logs are always requested with timestamps).</param>
+/// <param name="TimestampText">The timestamp as sent, for display.</param>
+public sealed record LogLine(long Sequence, DateTimeOffset? Timestamp, string? TimestampText, string Text, LogTarget Source);
+
+public sealed record LogOptions
+{
+    /// <summary>How many existing lines to fetch per container when a stream first opens.</summary>
+    public int TailLines { get; init; } = 500;
+
+    /// <summary>Keep streaming new lines (kubectl -f).</summary>
+    public bool Follow { get; init; } = true;
+
+    /// <summary>The previous (crashed/restarted) container instance's logs (kubectl --previous). Never followed.</summary>
+    public bool Previous { get; init; }
+}
+
+public enum LogStreamState
+{
+    Connecting,
+    Streaming,
+
+    /// <summary>The stream finished and won't be reopened (not following, or previous logs).</summary>
+    Ended,
+
+    /// <summary>The stream failed or the container stopped; retrying.</summary>
+    Retrying
+}
+
+public sealed record LogStreamStatus(LogStreamState State, string? Message = null);
+
+/// <summary>Parsing of kubelet log lines with timestamps ("2025-01-02T03:04:05.123456789Z message").</summary>
+public static class LogLineParser
+{
+    public static (DateTimeOffset? Timestamp, string? TimestampText, string Text) Parse(string line)
+    {
+        var space = line.IndexOf(' ');
+        var candidate = space > 0 ? line[..space] : line;
+
+        if (candidate.Length >= 20 && candidate[4] == '-' && candidate[10] == 'T' && TryParseTimestamp(candidate, out var timestamp))
+        {
+            return (timestamp, candidate, space > 0 ? line[(space + 1)..] : string.Empty);
+        }
+
+        return (null, null, line);
+    }
+
+    // RFC 3339 with up to 9 fractional digits; .NET only parses 7, so trim the excess
+    public static bool TryParseTimestamp(string text, out DateTimeOffset timestamp)
+    {
+        var normalized = text;
+        var dot = text.IndexOf('.');
+        if (dot > 0)
+        {
+            var end = dot + 1;
+            while (end < text.Length && char.IsAsciiDigit(text[end]))
+            {
+                end++;
+            }
+
+            if (end - dot - 1 > 7)
+            {
+                normalized = text[..(dot + 8)] + text[end..];
+            }
+        }
+
+        return DateTimeOffset.TryParse(normalized, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out timestamp);
+    }
+
+    public static string Format(DateTimeOffset timestamp) =>
+        timestamp.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
+}

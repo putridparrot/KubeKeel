@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- the app name (title, splash) is also in AppIdentity.DisplayName (src/KubePilot.Core/AppIdentity.cs): keep them in step -->
+    <title>KubePilot</title>
+    <base href="/" />
+    <link rel="stylesheet" href="_content/KubePilot.UI/css/app.css" />
+    <!-- host bundle: @imports the (fingerprinted) scoped CSS of KubePilot.UI and FluentUI -->
+    <link rel="stylesheet" href="KubePilot.styles.css" />
+    <link rel="icon" type="image/svg+xml" href="_content/KubePilot.UI/img/kubepilot.svg">
+    <script src="_content/Microsoft.FluentUI.AspNetCore.Components/Microsoft.FluentUI.AspNetCore.Components.lib.module.js" type="module" async></script>
+    <script src="_content/KubePilot.UI/kubepilot.js"></script>
+    <!-- terminal (UMD): must load before Monaco's AMD loader, or it registers as an AMD module instead of a global -->
+    <link rel="stylesheet" href="_content/KubePilot.UI/lib/xterm/xterm.css" />
+    <script src="_content/KubePilot.UI/lib/xterm/xterm.js"></script>
+    <script src="_content/KubePilot.UI/lib/xterm/addon-fit.js"></script>
+</head>
+
+<body>
+    <div id="app"></div>
+
+    <!-- the splash: an overlay, not #app's content, so the app renders (and loads the active cluster's nav and
+         namespaces) underneath it. MainLayout fades it out once that's ready (kubePilot.splash.hide); the timeout
+         below is a fallback in case Blazor never gets that far. The bar only appears if it takes a moment. -->
+    <div id="kp-splash" class="kp-splash" role="status" aria-label="Loading KubePilot">
+        <img src="_content/KubePilot.UI/img/kubepilot.svg" alt="" width="112" height="112" />
+        <div class="kp-splash-name">KubePilot</div>
+        <div class="kp-splash-bar"><div></div></div>
+    </div>
+    <script>setTimeout(function () { window.kubePilot && window.kubePilot.splash && window.kubePilot.splash.hide(); }, 20000);</script>
+
+    <style>
+        /* before Blazor (and FluentUI's theme) load: plain colours following the OS light/dark setting */
+        .kp-splash {
+            position: fixed; inset: 0; z-index: 10000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+            background: #fafafa; color: #242424; font-family: "Segoe UI", system-ui, sans-serif;
+            transition: opacity 250ms ease-out;
+        }
+        .kp-splash.kp-splash-out { opacity: 0; pointer-events: none; }
+        #blazor-error-ui { z-index: 10001; } /* a startup failure shows above the splash */
+        .kp-splash img { animation: kp-splash-in 400ms ease-out both; }
+        .kp-splash-name { font-size: 22px; font-weight: 600; letter-spacing: 0.5px; animation: kp-splash-in 400ms 80ms ease-out both; }
+        .kp-splash-bar {
+            width: 160px; height: 3px; border-radius: 2px; overflow: hidden; background: rgba(50, 108, 229, 0.18);
+            opacity: 0; animation: kp-splash-show 200ms 300ms forwards;
+        }
+        .kp-splash-bar > div {
+            width: 40%; height: 100%; border-radius: 2px; background: #326CE5;
+            animation: kp-splash-slide 1.1s ease-in-out infinite;
+        }
+        @keyframes kp-splash-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+        @keyframes kp-splash-show { to { opacity: 1; } }
+        @keyframes kp-splash-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+        @media (prefers-color-scheme: dark) {
+            .kp-splash { background: #1f1f1f; color: #f0f0f0; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .kp-splash img, .kp-splash-name { animation: none; }
+            .kp-splash-bar > div { animation-duration: 3s; }
+        }
+    </style>
+
+    <div id="blazor-error-ui">
+        An unhandled error has occurred.
+        <a href="" class="reload">Reload</a>
+        <a class="dismiss">🗙</a>
+    </div>
+
+    <!-- Monaco editor (bundled in the BlazorMonaco package); must load before Blazor -->
+    <script src="_content/BlazorMonaco/jsInterop.js"></script>
+    <script src="_content/BlazorMonaco/lib/monaco-editor/min/vs/loader.js"></script>
+    <script src="_content/BlazorMonaco/lib/monaco-editor/min/vs/editor/editor.main.js"></script>
+
+    <script src="_framework/blazor.webview.js"></script>
+</body>
+
+</html>

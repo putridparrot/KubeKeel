@@ -1,0 +1,110 @@
+@* A Monaco YAML editor. Value is the initial text; read the current text with GetValueAsync. *@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject ThemeState Theme
+
+<StandaloneCodeEditor @ref="_editor" Id="@_id" CssClass="yaml-editor" ConstructionOptions="Options"
+                      OnDidChangeModelContent="OnContentChanged" />
+
+<style>
+    .yaml-editor {
+        height: 100%;
+        min-height: 200px;
+        border: 1px solid var(--neutral-stroke-rest);
+        border-radius: 4px;
+    }
+</style>
+
+@code {
+    [Parameter] public string Value { get; set; } = string.Empty;
+    [Parameter] public bool ReadOnly { get; set; }
+
+    /// <summary>Raised when the user edits the text (not for programmatic changes).</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private readonly string _id = $"yaml-{Guid.NewGuid():N}";
+    private StandaloneCodeEditor? _editor;
+    private string? _shownValue;
+    private bool? _shownReadOnly;
+    private bool _settingValue;
+
+    private StandaloneEditorConstructionOptions Options(StandaloneCodeEditor editor)
+    {
+        _shownValue = Value;
+        _shownReadOnly = ReadOnly;
+        return new StandaloneEditorConstructionOptions
+        {
+            Language = "yaml",
+            Theme = Theme.MonacoTheme,
+            Value = Value,
+            ReadOnly = ReadOnly,
+            AutomaticLayout = true,
+            Minimap = new EditorMinimapOptions { Enabled = false },
+            ScrollBeyondLastLine = false,
+            TabSize = 2,
+            InsertSpaces = true,
+            WordWrap = "off",
+            FontSize = 12,
+            RenderWhitespace = "selection"
+        };
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_editor is null)
+        {
+            return;
+        }
+
+        if (ReadOnly != _shownReadOnly)
+        {
+            _shownReadOnly = ReadOnly;
+            await _editor.UpdateOptions(new EditorUpdateOptions { ReadOnly = ReadOnly });
+        }
+
+        // only push new text in when the caller changes it, so typing isn't overwritten
+        if (Value != _shownValue)
+        {
+            _shownValue = Value;
+            _settingValue = true;
+            try
+            {
+                await _editor.SetValue(Value);
+            }
+            finally
+            {
+                _settingValue = false;
+            }
+        }
+    }
+
+    public async Task<string> GetValueAsync() => _editor is null ? Value : await _editor.GetValue();
+
+    private async Task OnContentChanged(ModelContentChangedEvent _)
+    {
+        if (!_settingValue)
+        {
+            await OnChanged.InvokeAsync();
+        }
+    }
+
+    // BlazorMonaco doesn't dispose the Monaco instance when the component goes away; without this every
+    // view/edit/diff switch would leave a dead editor (and its model) behind in the page
+    public async ValueTask DisposeAsync()
+    {
+        if (_editor is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _editor.DisposeEditor();
+            await JS.InvokeVoidAsync("kubePilot.monaco.forget", _id);
+        }
+        catch (Exception e) when (e is JSDisconnectedException or JSException or ObjectDisposedException or InvalidOperationException)
+        {
+            // the page is going away
+        }
+    }
+}

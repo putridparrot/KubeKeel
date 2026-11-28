@@ -1,0 +1,97 @@
+@* Why a Service has no ready pods: its selector, the workloads that should make its pods, and pods that nearly match. *@
+<div class="svc-diag">
+    <div class="svc-diag-summary @(Diagnosis.Severe ? "bad" : "warn")">@(Diagnosis.Severe ? "✗" : "⚠") @Capitalised(Diagnosis.Summary)</div>
+
+    <dl class="svc-diag-facts">
+        <dt>Selector</dt>
+        <dd class="mono">@Diagnosis.Selector</dd>
+        <dt>Pods</dt>
+        <dd>@Diagnosis.MatchingPods match@(Diagnosis.MatchingPods == 1 ? "es" : ""), @Diagnosis.ReadyPods ready</dd>
+
+        @if (Diagnosis.Backends.Count > 0)
+        {
+            <dt>Made by</dt>
+            <dd>
+                @foreach (var backend in Diagnosis.Backends)
+                {
+                    <div>
+                        <a href="@Link(backend.Workload)">@backend.Workload.Kind?.ToLowerInvariant()/@backend.Workload.Name</a>
+                        <span class="svc-diag-note">
+                            @(backend.Desired == 0 ? "scaled to 0" : $"{backend.Ready} of {backend.Desired} ready")
+                        </span>
+                    </div>
+                }
+            </dd>
+        }
+        else
+        {
+            <dt>Made by</dt>
+            <dd class="svc-diag-note">no Deployment, StatefulSet or DaemonSet here has a pod template with these labels</dd>
+        }
+
+        @if (Diagnosis.NearMisses.Count > 0)
+        {
+            <dt>Nearly match</dt>
+            <dd>
+                @foreach (var miss in Diagnosis.NearMisses)
+                {
+                    <div class="svc-diag-miss">
+                        <a href="@Link(miss.Pod)">@miss.Pod.Name</a>
+                        @foreach (var difference in miss.Differences)
+                        {
+                            <div class="svc-diag-note">@difference</div>
+                        }
+                    </div>
+                }
+            </dd>
+        }
+    </dl>
+
+    @if (Diagnosis.Fixes.Count > 0)
+    {
+        <div class="svc-diag-fix-title">How to fix</div>
+        <ol class="svc-diag-fixes">
+            @foreach (var fix in Diagnosis.Fixes)
+            {
+                <li>
+                    <span>@fix.Description</span>
+                    @if (fix.Command is not null)
+                    {
+                        <div class="dialog-command"><CommandButton Command="@fix.Command" /></div>
+                    }
+                </li>
+            }
+        </ol>
+    }
+</div>
+
+<style>
+    .svc-diag { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+    .svc-diag-summary { font-weight: 600; }
+    .svc-diag-summary.bad { color: var(--kp-bad); }
+    .svc-diag-summary.warn { color: var(--kp-warn); }
+    .svc-diag-facts { display: grid; grid-template-columns: minmax(100px, max-content) 1fr; gap: 4px 12px; margin: 0; }
+    .svc-diag-facts dt { color: var(--neutral-foreground-hint); }
+    .svc-diag-facts dd { margin: 0; overflow-wrap: anywhere; }
+    .svc-diag-note { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .svc-diag-miss + .svc-diag-miss { margin-top: 4px; }
+    .svc-diag-fix-title { font-weight: 600; margin-top: 4px; }
+    .svc-diag-fixes { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public ServiceDiagnosis Diagnosis { get; set; } = default!;
+
+    /// <summary>The Service (for the label-comparison command).</summary>
+    [Parameter] public KubeObject? Service { get; set; }
+
+    /// <summary>For links to the workloads and pods.</summary>
+    [Parameter] public DiscoveryResult? Discovery { get; set; }
+
+    private string Link(KubeObject item) =>
+        Discovery?.FindKind(item.ApiVersion, item.Kind) is { } type
+            ? $"{type.RoutePath}?select={Uri.EscapeDataString(item.Key)}"
+            : item.Kind == "Pod" ? $"/r/core/v1/pods?select={Uri.EscapeDataString(item.Key)}" : "/";
+
+    private static string Capitalised(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
+}
