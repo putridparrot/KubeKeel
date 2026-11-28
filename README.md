@@ -21,13 +21,13 @@ KubeKeel is a Blazor desktop app hosted in [Photino](https://www.tryphotino.io/)
 Requires the .NET 10 SDK (or later).
 
 ```
-dotnet run --project src/KubePilot.Desktop
+dotnet run --project src/KubeKeel.Desktop
 ```
 
 To produce a self-contained build for a platform, use one of `win-x64`, `linux-x64`, `osx-arm64` or `osx-x64`:
 
 ```
-dotnet publish src/KubePilot.Desktop -c Release -r linux-x64 --self-contained
+dotnet publish src/KubeKeel.Desktop -c Release -r linux-x64 --self-contained
 ```
 
 ## Packages and releases
@@ -53,10 +53,10 @@ The packages are then versioned `0.2.0` and attached to a new GitHub Release (a 
 
 Projects:
 
-<!-- the projects keep the app's first name, KubePilot -->
-- `src/KubePilot.Core` – Kubernetes access (no UI)
-- `src/KubePilot.UI` – Razor components, pages and static assets (FluentUI)
-- `src/KubePilot.Desktop` – the Photino desktop host
+<!-- the projects keep the app's first name, KubeKeel -->
+- `src/KubeKeel.Core` – Kubernetes access (no UI)
+- `src/KubeKeel.UI` – Razor components, pages and static assets (FluentUI)
+- `src/KubeKeel.Desktop` – the Photino desktop host
 
 # Resource views
 
@@ -65,13 +65,13 @@ There are no hand-written pages per resource type. KubeKeel discovers what each 
 
 - The list is kept up to date with Kubernetes watches (list, then watch; re-list when the watch expires),
   so changes appear without refreshing. Types that can't be watched (e.g. metrics) are polled.
-- Built-in kinds get kubectl-like columns (`src/KubePilot.Core/Resources/ResourceColumns.cs`);
+- Built-in kinds get kubectl-like columns (`src/KubeKeel.Core/Resources/ResourceColumns.cs`);
   custom resources use the `additionalPrinterColumns` from their CRD; anything else shows Name/Age.
 - The navigation is grouped into Workloads, Network, Config, Storage, Access Control, Cluster, and one
   section per custom resource API group (`ResourceCatalog.cs`).
 
 To give a built-in kind better columns, add an entry to `ResourceColumns` and a test in
-`tests/KubePilot.Core.Tests`.
+`tests/KubeKeel.Core.Tests`.
 
 # Port forwarding and shells
 
@@ -79,10 +79,10 @@ To give a built-in kind better columns, add an entry to `ResourceColumns` and a 
   like `kubectl port-forward`. For a Service or workload a ready pod is picked again for every connection, so a
   forward survives pod restarts. Running forwards are listed in the drawer and under **Port Forwards** in the
   navigation, and last until stopped or the app exits.
-- **Shell** (Pod drawer tab): an interactive terminal (xterm.js, vendored in `src/KubePilot.UI/wwwroot/lib/xterm`)
+- **Shell** (Pod drawer tab): an interactive terminal (xterm.js, vendored in `src/KubeKeel.UI/wwwroot/lib/xterm`)
   running bash if the image has it, otherwise sh. Ctrl+Shift+C copies the selection.
 
-The streaming logic is in `src/KubePilot.Core/Streaming` behind `IPodStreams`, so it's tested without a cluster.
+The streaming logic is in `src/KubeKeel.Core/Streaming` behind `IPodStreams`, so it's tested without a cluster.
 
 # Other views
 

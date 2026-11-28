@@ -1,0 +1,26 @@
+@implements IDisposable
+@inject HistoryService History
+
+@* Every page's title, with back/forward before it: after following a link (details → pod), ← returns to where you were.
+   Also the mouse's back/forward buttons and Alt+←/→ (see KubeKeel.shortcuts). *@
+<div class="kp-page-heading">
+    <span class="kp-history" role="group" aria-label="History">
+        <button type="button" class="kp-history-btn" disabled="@(!History.CanGoBack)" @onclick="History.Back" title="Back (Alt+←)" aria-label="Back">
+            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowLeft())" Color="Color.Custom" CustomColor="currentColor" />
+        </button>
+        <button type="button" class="kp-history-btn" disabled="@(!History.CanGoForward)" @onclick="History.Forward" title="Forward (Alt+→)" aria-label="Forward">
+            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowRight())" Color="Color.Custom" CustomColor="currentColor" />
+        </button>
+    </span>
+    <h3>@ChildContent</h3>
+</div>
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    protected override void OnInitialized() => History.Changed += OnChanged;
+
+    private void OnChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => History.Changed -= OnChanged;
+}

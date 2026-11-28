@@ -1,9 +1,9 @@
 using System.Diagnostics;
-using KubePilot;
-using KubePilot.Components;
-using KubePilot.Screenshots;
-using KubePilot.Services;
-using KubePilot.Settings;
+using KubeKeel;
+using KubeKeel.Components;
+using KubeKeel.Screenshots;
+using KubeKeel.Services;
+using KubeKeel.Settings;
 
 // Hosts the app's UI (the same components the desktop app shows) as a local Blazor Server site, then opens pages in
 // headless Edge/Chrome and saves screenshots. Usage (see run.ps1):
@@ -25,7 +25,7 @@ builder.WebHost.UseStaticWebAssets();
 builder.WebHost.UseUrls($"http://127.0.0.1:{options.Port}");
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
-builder.Services.AddKubePilotUI();
+builder.Services.AddKubeKeelUI();
 builder.Services.AddSingleton<ISettingsService>(settings);
 builder.Services.AddSingleton<IExternalBrowser, NoBrowser>();
 builder.Services.AddSingleton<ITerminalLauncher, NoTerminal>();

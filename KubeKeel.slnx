@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/KubeKeel.Core/KubeKeel.Core.csproj" />
+    <Project Path="src/KubeKeel.Desktop/KubeKeel.Desktop.csproj" />
+    <Project Path="src/KubeKeel.UI/KubeKeel.UI.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/KubeKeel.Core.Tests/KubeKeel.Core.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace KubePilot.Screenshots;
+namespace KubeKeel.Screenshots;
 
 /// <summary>
 /// One picture: the page to open, what to do there (pick a row, type a filter), and how long to let it settle. Saved

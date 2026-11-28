@@ -38,7 +38,7 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     env:
-      Solution_Name: KubePilot.slnx
+      Solution_Name: KubeKeel.slnx
 
     defaults:
       run:
@@ -62,7 +62,7 @@ jobs:
         if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
           version="${GITHUB_REF#refs/tags/v}"
         else
-          base=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/KubePilot.Desktop/KubePilot.Desktop.csproj)
+          base=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/KubeKeel.Desktop/KubeKeel.Desktop.csproj)
           version="${base}-ci.${GITHUB_RUN_NUMBER}"
         fi
         echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -78,7 +78,7 @@ jobs:
 
     - name: Publish
       run: >
-        dotnet publish src/KubePilot.Desktop -c Release -r ${{ matrix.rid }} --self-contained
+        dotnet publish src/KubeKeel.Desktop -c Release -r ${{ matrix.rid }} --self-contained
         -p:Version=${{ steps.version.outputs.version }}
         -o ./publish/${{ matrix.rid }}
 
@@ -111,10 +111,10 @@ jobs:
         iconset="$RUNNER_TEMP/AppIcon.iconset"
         mkdir -p "$iconset"
         for size in 16 32 64 128 256; do
-          sips -z $size $size src/KubePilot.Desktop/appicon.png --out "$iconset/icon_${size}x${size}.png" > /dev/null
+          sips -z $size $size src/KubeKeel.Desktop/appicon.png --out "$iconset/icon_${size}x${size}.png" > /dev/null
         done
         for size in 16 32 64 128; do
-          sips -z $((size * 2)) $((size * 2)) src/KubePilot.Desktop/appicon.png --out "$iconset/icon_${size}x${size}@2x.png" > /dev/null
+          sips -z $((size * 2)) $((size * 2)) src/KubeKeel.Desktop/appicon.png --out "$iconset/icon_${size}x${size}@2x.png" > /dev/null
         done
         iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
