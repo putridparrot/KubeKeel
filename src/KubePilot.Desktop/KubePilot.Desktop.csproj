@@ -6,8 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>KubePilot.Desktop</RootNamespace>
-    <AssemblyName>KubePilot</AssemblyName>
-    <ApplicationTitle>KubePilot</ApplicationTitle>
+    <AssemblyName>KubeKeel</AssemblyName>
+    <ApplicationTitle>KubeKeel</ApplicationTitle>
     <Version>0.1.0</Version>
     <!-- generated from appicon.svg by tools/icons; the build doesn't need them -->
     <ApplicationIcon Condition="Exists('appicon.ico')">appicon.ico</ApplicationIcon>

@@ -4,7 +4,7 @@ using Photino.NET;
 namespace KubePilot.Desktop;
 
 /// <summary>
-/// Persists the main window's size/position to ~/.kubepilot/window.json (<see cref="AppIdentity.DataFolder"/>) between runs.
+/// Persists the main window's size/position to ~/.kubekeel/window.json (<see cref="AppIdentity.DataFolder"/>) between runs.
 /// </summary>
 internal sealed record WindowSettings
 {

@@ -7,6 +7,8 @@
 @inject StartupPreloader Preloader
 @inject IKubernetesClientService KubernetesClientService
 @inject IClusterManager ClusterManager
+@* injected here, at startup, so the history includes the first page *@
+@inject HistoryService History
 
 <FluentDesignTheme Mode="@ThemeMode" OnLuminanceChanged="OnLuminanceChangedAsync" />
 
@@ -113,6 +115,14 @@
             // closing
         }
     }
+
+    /// <summary>Alt+← or the mouse's back button.</summary>
+    [JSInvokable]
+    public void GoBack() => History.Back();
+
+    /// <summary>Alt+→ or the mouse's forward button.</summary>
+    [JSInvokable]
+    public void GoForward() => History.Forward();
 
     /// <summary>Ctrl+K: go to Search, or focus its box when already there.</summary>
     [JSInvokable]

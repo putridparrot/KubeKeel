@@ -84,7 +84,7 @@ public class ResourceActionsTests
 
         Assert.True(result.Success);
         var request = Assert.Single(api.Requests);
-        Assert.Equal("PATCH /apis/apps/v1/namespaces/shop/deployments/web/scale?fieldManager=kubepilot", request.ToString());
+        Assert.Equal("PATCH /apis/apps/v1/namespaces/shop/deployments/web/scale?fieldManager=kubekeel", request.ToString());
         Assert.Equal(PatchTypes.MergePatch, request.ContentType);
         Assert.Equal(5, request.BodyJson.GetProperty("spec").GetProperty("replicas").GetInt32());
     }
@@ -173,7 +173,7 @@ public class ResourceActionsTests
 
         var request = api.Requests.Single();
         Assert.Equal("POST", request.Method);
-        Assert.Equal("/apis/batch/v1/namespaces/ops/jobs?fieldManager=kubepilot", request.Path);
+        Assert.Equal("/apis/batch/v1/namespaces/ops/jobs?fieldManager=kubekeel", request.Path);
         var job = request.BodyJson;
         var metadata = job.GetProperty("metadata");
         Assert.StartsWith("nightly-manual-", metadata.GetProperty("name").GetString());
@@ -255,7 +255,7 @@ public class ResourceActionsTests
         var result = await Run("drain", Nodes, node, api);
 
         var requests = api.Requests.ToList();
-        Assert.Equal("PATCH /api/v1/nodes/n1?fieldManager=kubepilot", requests[0].ToString()); // cordon first
+        Assert.Equal("PATCH /api/v1/nodes/n1?fieldManager=kubekeel", requests[0].ToString()); // cordon first
         Assert.True(requests[0].BodyJson.GetProperty("spec").GetProperty("unschedulable").GetBoolean());
         Assert.Equal("/api/v1/pods?fieldSelector=spec.nodeName%3Dn1", api.Gets.Single());
         Assert.Equal(

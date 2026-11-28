@@ -43,7 +43,7 @@ public class UpdateCheckerTests
 
         Assert.Equal(("0.3.0", "https://github.com/putridparrot/KubePilot/releases/tag/v0.3.0"), (update!.Version, update.Url));
         Assert.Equal("https://api.github.com/repos/putridparrot/KubePilot/releases/latest", handler.Request!.RequestUri!.ToString());
-        Assert.Equal("KubePilot-update-check/1", handler.Request.Headers.UserAgent.ToString());
+        Assert.Equal("KubeKeel-update-check/1", handler.Request.Headers.UserAgent.ToString());
     }
 
     [Fact]

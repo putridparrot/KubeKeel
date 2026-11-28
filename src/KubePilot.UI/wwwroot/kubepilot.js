@@ -224,6 +224,32 @@ window.kubePilot.shortcuts = {
             e.preventDefault();
             dotNet.invokeMethodAsync("OpenSearch");
         });
+
+        // back/forward: Alt+←/→ (not in the shell, where Alt+arrow moves by word, nor in Monaco or text boxes) and
+        // the mouse's back/forward buttons. The WebView's own history is bypassed: the app keeps its own (HistoryService).
+        document.addEventListener("keydown", function (e) {
+            if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) {
+                return;
+            }
+            const target = e.target instanceof Element ? e.target : null;
+            if (target && target.closest(".xterm, .monaco-editor, input, textarea, select")) {
+                return;
+            }
+            e.preventDefault();
+            dotNet.invokeMethodAsync(e.key === "ArrowLeft" ? "GoBack" : "GoForward");
+        });
+        // the browser goes back/forward as these buttons are released; cancel both halves so it doesn't as well
+        document.addEventListener("mousedown", function (e) {
+            if (e.button === 3 || e.button === 4) {
+                e.preventDefault();
+            }
+        });
+        document.addEventListener("mouseup", function (e) {
+            if (e.button === 3 || e.button === 4) {
+                e.preventDefault();
+                dotNet.invokeMethodAsync(e.button === 3 ? "GoBack" : "GoForward");
+            }
+        });
     },
     focusSearch: function () {
         const box = document.querySelector(".search-toolbar fluent-search");

@@ -20,7 +20,7 @@ public sealed class UpdateChecker(HttpClient http, string repository, string cur
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repository}/releases/latest");
-            request.Headers.UserAgent.Add(new ProductInfoHeaderValue("KubePilot-update-check", "1"));
+            request.Headers.UserAgent.Add(new ProductInfoHeaderValue($"{AppIdentity.DisplayName}-update-check", "1"));
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
             using var response = await http.SendAsync(request, cancellationToken);

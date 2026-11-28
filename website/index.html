@@ -1,19 +1,24 @@
 <!doctype html>
 <!--
-  KubePilot website: static, no build step.
+  KubeKeel website: static, no build step.
   The name and repository are set ONCE, in site.js (SITE.name, SITE.repo); every [data-name], [data-repo] and the
   title/meta tags are filled from there. The text below is only the default (what shows without scripts), so a
-  rename is: SITE.name in site.js, data-default-name below, and the domain in CNAME.
+  rename is: SITE.name in site.js, data-default-name below, and the domain in CNAME (and in og:image below).
+  The screenshots in img/screens are the real app: retake them with tools/screenshots/run.ps1.
 -->
-<html lang="en" data-default-name="KubePilot" data-accent="amber">
+<html lang="en" data-default-name="KubeKeel" data-accent="amber">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>KubePilot · a desktop cockpit for Kubernetes</title>
-    <meta name="description" content="KubePilot is a fast, open-source desktop app for Kubernetes: live views of every resource, problems surfaced and explained, logs, shells, port-forwards and Helm, with the kubectl behind every click.">
-    <meta property="og:title" content="KubePilot · a desktop cockpit for Kubernetes">
+    <title>KubeKeel · a desktop cockpit for Kubernetes</title>
+    <meta name="description" content="KubeKeel is a fast, open-source desktop app for Kubernetes: live views of every resource, problems surfaced and explained, logs, shells, port-forwards and Helm, with the kubectl behind every click.">
+    <meta property="og:title" content="KubeKeel · a desktop cockpit for Kubernetes">
     <meta property="og:description" content="See what's wrong with your cluster, why, and how to fix it. Open source, for Windows, macOS and Linux.">
-    <meta property="og:image" content="img/appicon.png">
+    <!-- link previews need an absolute URL: the domain here is the one in CNAME -->
+    <meta property="og:image" content="https://kubepilot.co.uk/img/screens/social.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
     <meta name="theme-color" content="#08090b">
     <link rel="icon" type="image/svg+xml" href="img/kubepilot.svg">
     <link rel="stylesheet" href="styles.css">
@@ -48,11 +53,12 @@
     <header class="site-nav">
         <a class="brand" href="#top">
             <svg class="logo" width="30" height="30" aria-hidden="true"><use href="#logo"/></svg>
-            <span data-name>KubePilot</span>
+            <span data-name>KubeKeel</span>
         </a>
         <nav aria-label="Sections">
             <a href="#features">Features</a>
-            <a href="#different">Why <span data-name>KubePilot</span></a>
+            <a href="#tour">Tour</a>
+            <a href="#different">Why <span data-name>KubeKeel</span></a>
             <a href="#install">Install</a>
             <a class="nav-gh" data-repo="" href="https://github.com/putridparrot/KubePilot">GitHub ↗</a>
         </nav>
@@ -65,7 +71,7 @@
                 <p class="eyebrow"><span class="dot"></span> open source · windows · macos · linux</p>
                 <h1>Your cluster at a glance.<br><span class="accent">The kubectl behind every click.</span></h1>
                 <p class="lead">
-                    <span data-name>KubePilot</span> is a fast desktop cockpit for Kubernetes. It watches every
+                    <span data-name>KubeKeel</span> is a fast desktop cockpit for Kubernetes. It watches every
                     resource live, puts what's broken up front, explains <em>why</em>, and shows you the exact command
                     to fix it.
                 </p>
@@ -76,61 +82,40 @@
                 <p class="fine">Free and MIT licensed. Uses your existing kubeconfig; nothing to install in the cluster.</p>
             </div>
 
-            <div class="terminal" role="img" aria-label="A terminal showing kubectl commands the app runs for you">
-                <div class="term-bar"><span></span><span></span><span></span><em>what you click → what runs</em></div>
-                <pre class="term-body"><code><span class="t-line"><span class="t-c"># open Pods in the shop namespace</span></span>
-<span class="t-line"><span class="t-p">$</span> kubectl get pods -n shop --watch</span>
-<span class="t-line"><span class="t-c"># a Service with no pods? see why</span></span>
-<span class="t-line"><span class="t-p">$</span> kubectl get pods -n shop --show-labels</span>
-<span class="t-line t-bad">✗ svc/web: closest pod has tier=frontend, wants tier=api</span>
-<span class="t-line"><span class="t-c"># the suggested fix, one click to copy</span></span>
-<span class="t-line"><span class="t-p">$</span> kubectl patch service/web -n shop --type merge \</span>
-<span class="t-line">    -p '{"spec":{"selector":{"tier":"frontend"}}}'</span>
-<span class="t-line t-ok">✓ service/web patched · 2 pods ready</span><span class="cursor"></span></code></pre>
+            <!-- the same story as the demo the screenshots are taken from (tools/screenshots/demo.yaml): a Service whose
+                 selector wants tier=backend while its pods say tier=api. The ✗ lines are the app's own words; the rest is
+                 the kubectl it shows for each step. -->
+            <div class="terminal" role="img" aria-label="A terminal: the kubectl for opening Services, the app's explanation of why a Service reaches no pods, and the kubectl patch it suggests to fix it">
+                <div class="term-bar"><span></span><span></span><span></span><em>what you click → the kubectl behind it</em></div>
+                <pre class="term-body"><code><span class="t-line"><span class="t-c"># open Services in kubekeel-demo</span></span>
+<span class="t-line"><span class="t-p">$</span> kubectl get services -n kubekeel-demo</span>
+<span class="t-line"><span class="t-c"># svc/recommendations reaches no pods. <span data-name>KubeKeel</span> says why:</span></span>
+<span class="t-line t-bad">✗ no pods have all its selector's labels</span>
+<span class="t-line t-note">  closest: recommendations-75d6784c5-cdx96</span>
+<span class="t-line t-note">  tier: the pod has "api", the Service wants "backend"</span>
+<span class="t-line"><span class="t-c"># its suggested fix, one click to copy</span></span>
+<span class="t-line"><span class="t-p">$</span> kubectl patch service/recommendations -n kubekeel-demo \</span>
+<span class="t-line">    --type merge -p \</span>
+<span class="t-line">    '{"spec":{"selector":{"app":"recommendations","tier":"api"}}}'</span>
+<span class="t-line t-ok">✓ service/recommendations patched</span><span class="cursor"></span></code></pre>
             </div>
         </section>
 
-        <!-- ======================================= app mock ======================================= -->
-        <!-- the app's own colours (it's a picture of the app), not the site's accent -->
+        <!-- ======================================= showcase ======================================= -->
+        <!-- real screenshots, retaken with tools/screenshots/run.ps1 (a demo namespace on a local cluster) -->
         <section class="showcase" aria-label="What the app looks like">
             <div class="window">
-                <div class="win-header">
-                    <span class="win-brand"><img src="img/kubepilot.svg" alt="" width="18" height="18"> <span data-name>KubePilot</span></span>
-                    <span class="win-scope">aks-prod <i>/</i> <span class="win-select">contract ▾</span></span>
-                    <span class="win-links"><b>Overview</b><span>Events</span><span>Logs</span><span>Helm</span><span>Apply YAML</span></span>
-                    <span class="win-search">⌕ Search <kbd>Ctrl K</kbd></span>
-                </div>
-                <div class="win-body">
-                    <aside class="win-nav">
-                        <span class="win-filter">Filter resource types…</span>
-                        <b>▾ Workloads</b>
-                        <span>Pods</span><span>Deployments</span><span>StatefulSets</span><span>CronJobs</span>
-                        <b>▸ Network</b><b>▸ Config</b><b>▸ Storage</b><b>▸ Cluster</b>
-                    </aside>
-                    <div class="win-main">
-                        <div class="tiles">
-                            <div class="tile"><small>NODES</small><strong>3 <i>/ 3 ready</i></strong><em class="ok">✓ all ready</em></div>
-                            <div class="tile"><small>PODS</small><strong>41 <i>/ 43 running</i></strong><em class="bad">✗ 2 failing</em></div>
-                            <div class="tile"><small>WORKLOADS</small><strong>17 <i>/ 18 available</i></strong><em class="warn">⚠ 1 not fully ready</em></div>
-                            <div class="tile"><small>CAPACITY</small>
-                                <div class="meter"><span style="width: 62%"></span></div>
-                                <em>CPU 62% requested · memory 48%</em>
-                            </div>
-                        </div>
-                        <div class="problems">
-                            <div class="prob-title">Pods needing attention <span>2</span></div>
-                            <div class="prob bad"><span>✗</span><b>payments-api-7d9f</b><i>CrashLoopBackOff</i><em>14 restarts, the last 2m ago</em></div>
-                            <div class="prob warn"><span>⚠</span><b>orders-worker-55c1</b><i>Running</i><em>not ready</em></div>
-                            <div class="prob-title">Other problems <span>1</span></div>
-                            <div class="prob bad"><span>✗</span><b>svc/contracts-web</b><i>Service</i><em class="link">no pods have all its selector's labels</em></div>
-                        </div>
-                    </div>
-                </div>
-                <div class="win-status">
-                    <span><i class="led"></i> Connected v1.31.2 · 38 ms</span><span>Live · 43 pods</span><span class="right">⇄ 1 forward · metrics: on</span>
-                </div>
+                <div class="win-bar"><span></span><span></span><span></span><em><span data-name>KubeKeel</span> · Overview</em></div>
+                <a id="showcase-link" href="img/screens/overview.webp" target="_blank" rel="noopener">
+                    <img id="showcase-img" src="img/screens/overview.webp" width="3360" height="2100" fetchpriority="high"
+                         alt="The Overview page: node, pod and workload counts, capacity bars, and lists of failing pods, unready workloads and other problems such as a Service that matches no pods">
+                </a>
             </div>
-            <p class="caption">An illustration of the Overview: problems first, each one a click away from why.</p>
+            <div class="theme-switch" role="group" aria-label="Theme in the picture">
+                <button type="button" data-shot="overview" aria-pressed="true">Light</button>
+                <button type="button" data-shot="overview-dark" aria-pressed="false">Dark</button>
+            </div>
+            <p class="caption">The Overview on a demo namespace: what's failing, why, and one click to the details.</p>
         </section>
 
         <!-- ======================================= features ======================================= -->
@@ -181,13 +166,62 @@
             </div>
         </section>
 
+        <!-- ======================================= tour ======================================= -->
+        <section id="tour" class="section">
+            <p class="kicker">// tour</p>
+            <h2>The real app, on a real cluster.</h2>
+            <div class="tour">
+                <div class="tour-tabs" role="tablist" aria-label="Screens">
+                    <button type="button" role="tab" aria-selected="true" aria-controls="tour-view" data-shot="deployments" data-title="Deployments"
+                            data-alt="The Deployments list with two unhealthy rows flagged, and the details panel for storefront showing its actions, details, labels and conditions">
+                        <b>Workloads</b><span>Every list live, with problems flagged. Pick a row for details and actions: scale, restart, port-forward.</span>
+                    </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="pod" data-title="Pods"
+                            data-alt="The Pods list with a crash-looping and an image-pull-failing pod highlighted, and a pod's details: owner, node, conditions and containers">
+                        <b>Pods</b><span>Status, restarts, owner, conditions and containers. Logs and a shell are a tab away.</span>
+                    </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="service-diagnosis" data-title="Services"
+                            data-alt="A Service's details: it reaches no pods, the closest pod differs in its tier label, and the fix is to patch the selector, with the kubectl for it">
+                        <b>Problems, explained</b><span>A Service that reaches no pods: the label that differs, and the kubectl patch that fixes it.</span>
+                    </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="logs" data-title="Logs"
+                            data-alt="Logs from two checkout pods merged into one live view, each line prefixed with its pod">
+                        <b>Logs</b><span>Follow every pod matching a name, merged and colour-coded, live.</span>
+                    </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="helm" data-title="Helm Releases"
+                            data-alt="A Helm release at revision 2 with a roll back button, tabs for resources, values, manifest, changes and history, and the chart's notes">
+                        <b>Helm</b><span>Releases with history, values, manifests and diffs between revisions. Roll back in a click.</span>
+                    </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="secret" data-title="Secrets"
+                            data-alt="A Secret's data with each value hidden behind Reveal and Copy buttons, and the pod that uses it">
+                        <b>Secrets &amp; ConfigMaps</b><span>Values decoded but hidden until you ask, and which pods use them.</span>
+                    </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="search" data-title="Search"
+                            data-alt="Search results for 'store' across ConfigMaps, Deployments, Endpoints, Pods, ReplicaSets and Services">
+                        <b>Search</b><span><kbd>Ctrl K</kbd> finds any object by name, across every type.</span>
+                    </button>
+                </div>
+                <div id="tour-view" role="tabpanel">
+                    <div class="window">
+                        <div class="win-bar"><span></span><span></span><span></span><em id="tour-title"><span data-name>KubeKeel</span> · Deployments</em></div>
+                        <a id="tour-link" href="img/screens/deployments.webp" target="_blank" rel="noopener">
+                            <img id="tour-img" src="img/screens/deployments.webp" width="3360" height="2100" loading="lazy"
+                                 alt="The Deployments list with two unhealthy rows flagged, and the details panel for storefront showing its actions, details, labels and conditions">
+                        </a>
+                    </div>
+                    <p class="tour-caption" id="tour-caption" aria-live="polite"></p>
+                </div>
+            </div>
+            <p class="caption">Screenshots of the app itself, on a demo namespace. Click one to see it full size.</p>
+        </section>
+
         <!-- ======================================= why ======================================= -->
         <section id="different" class="section split">
             <div>
-                <p class="kicker">// why <span data-name class="lower">KubePilot</span></p>
+                <p class="kicker">// why <span data-name class="lower">KubeKeel</span></p>
                 <h2>A cockpit, not a black box.</h2>
                 <p class="lead small">
-                    <span data-name>KubePilot</span> doesn't hide Kubernetes behind its own concepts. It shows you the
+                    <span data-name>KubeKeel</span> doesn't hide Kubernetes behind its own concepts. It shows you the
                     real objects, the real state and the real commands, and helps you read them faster.
                 </p>
             </div>
@@ -204,7 +238,7 @@
         <section id="install" class="section">
             <p class="kicker">// install</p>
             <h2>Up and running in a minute.</h2>
-            <p class="lead small">Download the package for your system from the <a data-repo="/releases/latest" href="https://github.com/putridparrot/KubePilot/releases/latest">latest release</a>. <span data-name>KubePilot</span> reads <code>~/.kube/config</code>, so if kubectl works, it does too.</p>
+            <p class="lead small">Download the package for your system from the <a data-repo="/releases/latest" href="https://github.com/putridparrot/KubePilot/releases/latest">latest release</a>. <span data-name>KubeKeel</span> reads <code>~/.kube/config</code>, so if kubectl works, it does too.</p>
             <div class="installs">
                 <article>
                     <h3><span class="os">⊞</span> Windows</h3>
@@ -212,7 +246,7 @@
                 </article>
                 <article>
                     <h3><span class="os">⌘</span> macOS</h3>
-                    <p>Unzip the <code>osx-arm64.zip</code> package (<code>osx-x64</code> for Intel) and move the app to Applications. The first time, right-click → Open.</p>
+                    <p>Unzip the <code>osx-arm64.zip</code> package (<code>osx-x64</code> for Intel) and move the app to Applications. It isn't notarized by Apple yet, so the first time: open it, then System Settings → Privacy &amp; Security → <b>Open Anyway</b>.</p>
                 </article>
                 <article>
                     <h3><span class="os">🐧</span> Linux</h3>
@@ -226,16 +260,16 @@
         <section class="cta-band">
             <h2>Take the controls.</h2>
             <div class="ctas">
-                <a class="btn primary" data-repo="/releases/latest" href="https://github.com/putridparrot/KubePilot/releases/latest">Download <span data-name>KubePilot</span></a>
+                <a class="btn primary" data-repo="/releases/latest" href="https://github.com/putridparrot/KubePilot/releases/latest">Download <span data-name>KubeKeel</span></a>
                 <a class="btn ghost" data-repo="" href="https://github.com/putridparrot/KubePilot">Star it on GitHub</a>
             </div>
         </section>
     </main>
 
     <footer class="site-footer">
-        <span class="brand small"><svg class="logo" width="20" height="20" aria-hidden="true"><use href="#logo"/></svg> <span data-name>KubePilot</span></span>
+        <span class="brand small"><svg class="logo" width="20" height="20" aria-hidden="true"><use href="#logo"/></svg> <span data-name>KubeKeel</span></span>
         <span>MIT licensed · <a data-repo="" href="https://github.com/putridparrot/KubePilot" data-repo-text>github.com/putridparrot/KubePilot</a></span>
-        <span class="muted">Kubernetes is a trademark of the Linux Foundation. <span data-name>KubePilot</span> is an independent project.</span>
+        <span class="muted">Kubernetes is a trademark of the Linux Foundation. <span data-name>KubeKeel</span> is an independent project.</span>
     </footer>
 </body>
 </html>

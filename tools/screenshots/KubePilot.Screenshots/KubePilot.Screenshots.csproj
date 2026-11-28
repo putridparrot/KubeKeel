@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- Website screenshots: hosts the app's UI as a Blazor Server site and captures pages with headless Edge/Chrome.
+       Not part of the app or its solution; run it with tools/screenshots/run.ps1. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>KubePilot.Screenshots</RootNamespace>
+    <AssemblyName>KubePilot.Screenshots</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\KubePilot.UI\KubePilot.UI.csproj" />
+  </ItemGroup>
+
+</Project>

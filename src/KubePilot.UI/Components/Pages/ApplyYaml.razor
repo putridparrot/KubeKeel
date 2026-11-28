@@ -3,7 +3,7 @@
 @inject IClusterManager ClusterManager
 @inject IApiDiscovery Discovery
 
-<h3>Apply YAML</h3>
+<PageHeading>Apply YAML</PageHeading>
 
 <div class="apply-toolbar">
     <FluentButton Appearance="Appearance.Accent" OnClick="@(() => ApplyAsync(dryRun: false))" Disabled="@(_busy || _context is null)">Apply</FluentButton>

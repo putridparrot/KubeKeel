@@ -10,7 +10,7 @@
 @* a full-height column, like the resource lists, so the grid and details panel reach the status bar *@
 <div class="helm-page">
 <div class="helm-header">
-    <h3>Helm Releases</h3>
+    <PageHeading>Helm Releases</PageHeading>
     <FluentButton OnClick="LoadAsync" Disabled="@_loading" Title="Reload">
         <FluentIcon Value="@(new Icons.Regular.Size16.ArrowClockwise())" />
     </FluentButton>
@@ -34,10 +34,17 @@ else
     <div class="helm-split">
         <div class="helm-list">
             @* the same grid as Clusters and the resource lists, so every list looks alike *@
-            <FluentDataGrid TGridItem="HelmReleaseHistory" Items="@_releaseItems" ItemKey="@(h => h.Latest.Key)"
+            @* sized like the resource lists (see GridWidths): with the details panel open it scrolls sideways rather than
+               cutting the columns short; no Namespace column when one namespace is shown (keyed, so the grid is
+               rebuilt when that changes) *@
+            <FluentDataGrid @key="@(_namespace ?? "*")" TGridItem="HelmReleaseHistory" Items="@_releaseItems" ItemKey="@(h => h.Latest.Key)"
+                            GridTemplateColumns="@_gridTemplate" ResizableColumns="true"
                             OnRowClick="@(row => { if (row.Item is { } h) Select(h); })" RowClass="@ReleaseRowClass">
                 <PropertyColumn Title="Name" Property="@(h => h.Latest.Name)" Sortable="true" IsDefaultSortColumn="true" />
-                <PropertyColumn Title="Namespace" Property="@(h => h.Latest.Namespace)" Sortable="true" />
+                @if (_namespace is null)
+                {
+                    <PropertyColumn Title="Namespace" Property="@(h => h.Latest.Namespace)" Sortable="true" />
+                }
                 <PropertyColumn Title="Revision" Property="@(h => h.Latest.Revision)" Sortable="true" />
                 <TemplateColumn Title="Status" Sortable="true" SortBy="@(GridSort<HelmReleaseHistory>.ByAscending(h => h.Latest.Status))">
                     <span class="@StatusClass(context.Latest)">@(context.Latest.IsFailed ? "✗ " : context.Latest.IsPending ? "⚠ " : "")@context.Latest.Status</span>
@@ -184,7 +191,7 @@ else
 
 <style>
     .helm-header { display: flex; align-items: center; gap: 8px; }
-    .helm-header h3 { margin-right: 8px; }
+    .helm-header .kp-page-heading { margin-right: 8px; }
     .helm-kind { font-size: 12px; color: var(--neutral-foreground-hint); }
     .helm-empty { color: var(--neutral-foreground-hint); margin-top: 8px; }
     .helm-page { height: calc(100vh - var(--kp-header) - var(--kp-status)); display: flex; flex-direction: column; min-height: 0; }
@@ -220,6 +227,23 @@ else
 
     // the grid's rows: a new IQueryable only when the releases change (a new one makes the grid re-sort)
     private IQueryable<HelmReleaseHistory> _releaseItems = Enumerable.Empty<HelmReleaseHistory>().AsQueryable();
+
+    // the grid's column sizes (see GridWidths), from the releases shown
+    private string? _gridTemplate;
+
+    private void ShowReleases()
+    {
+        _releaseItems = _releases.AsQueryable();
+        var latest = _releases.Select(h => h.Latest).ToList();
+        _gridTemplate = GridWidths.Template(
+            GridWidths.Track("Name", latest.Select(r => r.Name), wide: true),
+            _namespace is null ? GridWidths.Track("Namespace", latest.Select(r => r.Namespace)) : null,
+            GridWidths.Track("Revision", latest.Select(r => r.Revision.ToString())),
+            GridWidths.Track("Status", latest.Select(r => (r.IsFailed || r.IsPending ? "✗ " : "") + r.Status)),
+            GridWidths.Track("Chart", latest.Select(r => r.ChartLabel)),
+            GridWidths.Track("App Version", latest.Select(r => r.AppVersion)),
+            GridWidths.Track("Updated", latest.Select(r => Ago(r.LastDeployed))));
+    }
 
     private string? ReleaseRowClass(HelmReleaseHistory h) => _selected?.Latest.Key == h.Latest.Key ? "selected-row" : null;
     private HelmReleaseHistory? _selected;
@@ -270,7 +294,7 @@ else
         {
             _error = "No cluster context is selected. Pick one on the Clusters page.";
             _releases = [];
-            _releaseItems = _releases.AsQueryable();
+            ShowReleases();
             return;
         }
 
@@ -279,7 +303,7 @@ else
         try
         {
             _releases = await HelmReleases.ListAsync(ClusterManager.GetConnection(_context).Api, _namespace, load.Token);
-            _releaseItems = _releases.AsQueryable();
+            ShowReleases();
 
             // keep the open release (and revision) across a reload, on its fresh data
             _selected = _selected is null ? null : _releases.FirstOrDefault(r => r.Latest.Key == _selected.Latest.Key);
@@ -293,7 +317,7 @@ else
         {
             _error = $"Couldn't read Helm releases: {e.Message}";
             _releases = [];
-            _releaseItems = _releases.AsQueryable();
+            ShowReleases();
         }
 
         _loading = false;

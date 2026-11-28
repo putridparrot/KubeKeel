@@ -5,7 +5,7 @@
 @inject IResourceWatcherPool WatcherPool
 @inject StatusBarState StatusBar
 
-<h3>Events</h3>
+<PageHeading>Events</PageHeading>
 
 <div class="events-toolbar">
     <FluentSwitch Value="@_warningsOnly" ValueChanged="@(v => { _warningsOnly = v; Filter(); })" Label="Warnings only" />

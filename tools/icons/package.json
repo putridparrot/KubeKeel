@@ -1,8 +1,8 @@
 {
-  "name": "kubepilot-icons",
+  "name": "kubekeel-icons",
   "private": true,
   "type": "module",
-  "description": "Generates KubePilot's .ico/.png app icons from the SVG sources",
+  "description": "Generates KubeKeel's .ico/.png app icons from the SVG sources",
   "scripts": {
     "icons": "node make-icons.mjs"
   },

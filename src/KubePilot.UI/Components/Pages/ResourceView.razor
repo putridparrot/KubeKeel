@@ -7,13 +7,15 @@
 @inject IJSRuntime JS
 @inject ISettingsService Settings
 @inject StatusBarState StatusBar
+@inject NavigationManager Navigation
+@inject HistoryService History
 
 @* a full-height column of its own, so the list and its details panel reach the status bar (the page area can't be a
    flex container: FluentDataGrid has flex: 1 and would stretch its rows) *@
 <div class="resource-page">
 @if (_error is not null)
 {
-    <h3>@(_type?.Title ?? Plural)</h3>
+    <PageHeading>@(_type?.Title ?? Plural)</PageHeading>
     <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
 }
 else if (_type is null || _lease is null)
@@ -83,13 +85,13 @@ else
                 <div class="resource-grid">
                     <FluentDataGrid @key="@GridKey" TGridItem="KubeObject" Items="@_items" ItemKey="@(o => o.Key)"
                                     Virtualize="true" ItemSize="34" GenerateHeader="GenerateHeaderOption.Sticky"
-                                    ResizableColumns="true" OnRowClick="OnRowClick" RowClass="@RowClass">
+                                    ResizableColumns="true" GridTemplateColumns="@GridTemplate" OnRowClick="OnRowClick" RowClass="@RowClass">
                         <EmptyContent>
                             <div>@(_problemsOnly && string.IsNullOrEmpty(_filter) ? "✓ No problems" : string.IsNullOrEmpty(_filter) ? Consts.NoDataToShow : "Nothing matches the filter")</div>
                         </EmptyContent>
                         <ChildContent>
                             @* tick rows to act on several at once (the click doesn't open the row's details) *@
-                            <TemplateColumn TGridItem="KubeObject" Title="" Width="34px">
+                            <TemplateColumn TGridItem="KubeObject" Title="">
                                 <input type="checkbox" class="bulk-check" aria-label="@($"Select {context.Name}")"
                                        checked="@_checked.Contains(context.Key)" @onchange="@(e => ToggleChecked(context, e.Value is true))"
                                        @onclick:stopPropagation="true" />
@@ -97,7 +99,7 @@ else
                             @if (_showHealth)
                             {
                                 @* icon + reason, so state is never colour alone; sorts problems first *@
-                                <TemplateColumn TGridItem="KubeObject" Title="" Width="34px" Sortable="true"
+                                <TemplateColumn TGridItem="KubeObject" Title="" Sortable="true"
                                                 SortBy="@(GridSort<KubeObject>.ByDescending(o => (int)HealthOf(o).Level))">
                                     @{ var health = HealthOf(context); }
                                     @if (health.Level != HealthLevel.Ok)
@@ -106,7 +108,7 @@ else
                                     }
                                 </TemplateColumn>
                             }
-                            @foreach (var column in _columns)
+                            @foreach (var column in GridColumns)
                             {
                                 <TemplateColumn TGridItem="KubeObject" Title="@column.Title" Sortable="true"
                                                 SortBy="@SortFor(column)" IsDefaultSortColumn="@(column == _defaultSortColumn)">
@@ -256,6 +258,24 @@ else
 
     private string GridKey => $"{_context}|{_type?.RoutePath}|{_namespace}";
 
+    // In one namespace every row's Namespace is the same (and it's in the header), so the column only takes space
+    // from the others; the details panel still lists it. GridKey includes the namespace, so the grid is rebuilt
+    // with the new columns when it changes.
+    private IEnumerable<ResourceColumn> GridColumns =>
+        _namespace is null ? _columns : _columns.Where(c => c != ResourceColumns.Namespace && c.Title != "Namespace");
+
+    // Column sizes (see GridWidths): never squeezed below what the title and values need, so with the details panel
+    // open the grid scrolls sideways rather than cutting every column to "N…". Built from the data in UpdateItems, so
+    // it changes only when the objects do.
+    private string? _gridTemplate;
+    private string GridTemplate => _gridTemplate ?? BuildGridTemplate();
+
+    private string BuildGridTemplate() => GridWidths.Template(
+        [
+            "34px", _showHealth ? "40px" : null,
+            .. GridColumns.Select(c => GridWidths.Track(c.Title, _snapshot.Select(c.Value), wide: c.Title == "Name"))
+        ]);
+
     private string KubectlHint => _type is null
         ? string.Empty
         : $"kubectl get {_type.KubectlName}{(_type.Namespaced ? " " + _namespace.NamespaceParameter() : "")}";
@@ -322,6 +342,7 @@ else
         }
 
         _items = items.AsQueryable();
+        _gridTemplate = BuildGridTemplate();
     }
 
     // ---------- health (pods, workloads, nodes, jobs, claims, events) ----------
@@ -705,8 +726,12 @@ else
             Unpin(); // a row of this list replaces a pinned object
             _selected = !wasPinned && _selected?.Key == item.Key ? null : item;
             _selectedDeleted = false;
+            RememberSelection();
         }
     }
+
+    // back/forward: coming back to this page reopens the object picked here (it's not a navigation of its own)
+    private void RememberSelection() => History.ReplaceCurrent(Navigation.GetUriWithQueryParameter("select", _selected?.Key));
 
     private void OnKeyDown(KeyboardEventArgs args)
     {
@@ -721,6 +746,7 @@ else
         Unpin();
         _selected = null;
         _selectedDeleted = false;
+        RememberSelection();
     }
 
     private string? RowClass(KubeObject item)

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 256 256">
-  <!-- KubePilot app icon: the mark (src/KubePilot.UI/wwwroot/img/kubepilot.svg) in white on a blue tile.
+  <!-- KubeKeel app icon: the mark (src/KubePilot.UI/wwwroot/img/kubepilot.svg) in white on a blue tile.
        appicon.ico / appicon.png are generated from this file: see tools/icons/README.md. -->
   <defs>
     <g id="spoke">

@@ -59,7 +59,7 @@ public class YamlApplierTests
 
         Assert.All(results, r => Assert.Equal(ApplyOutcome.Created, r.Outcome));
         Assert.Equal(
-            ["/api/v1/namespaces/shop?fieldManager=kubepilot&fieldValidation=Strict", "/api/v1/namespaces/shop/configmaps/settings?fieldManager=kubepilot&fieldValidation=Strict"],
+            ["/api/v1/namespaces/shop?fieldManager=kubekeel&fieldValidation=Strict", "/api/v1/namespaces/shop/configmaps/settings?fieldManager=kubekeel&fieldValidation=Strict"],
             api.Patches.Select(p => p.Path));
         Assert.All(api.Patches, p => Assert.Equal(PatchTypes.Apply, p.ContentType));
     }
@@ -115,7 +115,7 @@ public class YamlApplierTests
             """, defaultNamespace: null, dryRun: true, force: true);
 
         Assert.Equal(ApplyOutcome.Valid, results.Single().Outcome);
-        Assert.Equal("/api/v1/namespaces/default/configmaps/a?fieldManager=kubepilot&fieldValidation=Strict&force=true&dryRun=All", api.Patches.Single().Path);
+        Assert.Equal("/api/v1/namespaces/default/configmaps/a?fieldManager=kubekeel&fieldValidation=Strict&force=true&dryRun=All", api.Patches.Single().Path);
     }
 
     [Fact]

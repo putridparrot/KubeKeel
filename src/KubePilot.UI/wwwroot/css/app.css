@@ -261,3 +261,18 @@ table.mini tbody tr:first-child td { border-top: none; }
 a[data-kp-href] { cursor: pointer; }
 .kp-header-links.icons-only .kp-header-link span { display: none; } /* the "labels on header buttons" setting, off */
 .kp-update { font: inherit; background: none; border: none; cursor: pointer; color: var(--accent-foreground-rest); font-weight: 600; }
+
+/* page title with back/forward before it (PageHeading) */
+/* the h3's usual margins (1em of its 1.17em) move to the row, so the buttons centre on the text, not on text + margin */
+.kp-page-heading { display: flex; align-items: center; gap: 8px; min-width: 0; margin-block: 1.17em; }
+.kp-page-heading h3 { margin: 0; overflow-wrap: anywhere; }
+.kp-history { display: inline-flex; gap: 2px; flex-shrink: 0; }
+.kp-history-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 26px; height: 26px; padding: 0;
+    border: 1px solid transparent; border-radius: 4px;
+    background: transparent; color: var(--neutral-foreground-rest); cursor: pointer;
+}
+.kp-history-btn:hover:not(:disabled) { background: var(--neutral-fill-stealth-hover); }
+.kp-history-btn:focus-visible { outline: none; border-color: var(--accent-fill-rest); }
+.kp-history-btn:disabled { color: var(--neutral-foreground-hint); opacity: 0.45; cursor: default; }
