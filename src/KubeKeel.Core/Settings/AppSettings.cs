@@ -48,6 +48,12 @@ public sealed record AppSettings
     /// <summary>The namespace last used with each kubeconfig context ("" = all namespaces), restored when it's used again.</summary>
     public IReadOnlyDictionary<string, string> Namespaces { get; init; } = new Dictionary<string, string>();
 
+    /// <summary>
+    /// The context last made active in the app, opened again at start-up (when it still exists). KubeKeel keeps its
+    /// own choice and never writes the kubeconfig's current-context, so the user's kubectl isn't affected.
+    /// </summary>
+    public string? LastContext { get; init; }
+
     // records compare dictionaries by reference; compare the namespaces by content so "no change" is detected
     public bool Equals(AppSettings? other) =>
         other is not null &&
@@ -58,6 +64,7 @@ public sealed record AppSettings
         CheckForUpdates == other.CheckForUpdates &&
         Terminal == other.Terminal &&
         TerminalCommand == other.TerminalCommand &&
+        LastContext == other.LastContext &&
         Namespaces.Count == other.Namespaces.Count &&
         Namespaces.All(p => other.Namespaces.TryGetValue(p.Key, out var value) && value == p.Value);
 

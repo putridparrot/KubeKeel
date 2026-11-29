@@ -28,7 +28,11 @@ public class KubernetesClientService : IKubernetesClientService
             _remembered[context] = NullIfEmpty(ns);
         }
 
-        _contextName = clusterManager.CurrentContextName;
+        // the context last used in the app, else the kubeconfig's current-context (which the app never changes)
+        var last = settings?.Current.LastContext;
+        _contextName = !string.IsNullOrEmpty(last) && Contexts().Any(c => c.Name == last)
+            ? last
+            : clusterManager.CurrentContextName;
         _namespace = _contextName is null ? null : NullIfEmpty(GetNamespaceFor(_contextName));
     }
 
@@ -47,6 +51,7 @@ public class KubernetesClientService : IKubernetesClientService
         _contextName = contextName;
         _namespace = NullIfEmpty(ns);
         Remember();
+        _settings?.Update(s => s with { LastContext = contextName });
 
         if (changed)
         {

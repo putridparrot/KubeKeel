@@ -163,6 +163,46 @@ public class KubernetesClientServiceTests
     }
 
     [Fact]
+    public void ActiveContext_SurvivesARestart_ViaSettings_WithoutTouchingTheKubeConfig()
+    {
+        using var temp = new TempKubeConfig();
+        var a = temp.Write("a", TempKubeConfig.SingleContext("a", "ca", "ua"));
+        var b = temp.Write("b", TempKubeConfig.SingleContext("b", "cb", "ub", setCurrent: false));
+        var settingsFile = Path.Combine(temp.Directory, "settings.json");
+        var kubeConfigBefore = File.ReadAllText(a);
+
+        using (var manager = new ClusterManager([a, b]))
+        {
+            var service = new KubernetesClientService(manager, new Settings.SettingsService(settingsFile));
+            service.UseContext("b", "ops");
+        }
+
+        Assert.Equal(kubeConfigBefore, File.ReadAllText(a)); // current-context is still a
+
+        using (var manager = new ClusterManager([a, b]))
+        {
+            var restarted = new KubernetesClientService(manager, new Settings.SettingsService(settingsFile));
+
+            Assert.Equal("b", restarted.GetCurrentContext());
+            Assert.Equal("ops", restarted.GetCurrentNamespace());
+        }
+    }
+
+    [Fact]
+    public void LastContext_ThatNoLongerExists_FallsBackToTheKubeConfigCurrentContext()
+    {
+        using var temp = new TempKubeConfig();
+        var a = temp.Write("a", TempKubeConfig.SingleContext("a", "ca", "ua"));
+        var settings = new Settings.SettingsService();
+        settings.Update(s => s with { LastContext = "gone" });
+        using var manager = new ClusterManager([a]);
+
+        var service = new KubernetesClientService(manager, settings);
+
+        Assert.Equal("a", service.GetCurrentContext());
+    }
+
+    [Fact]
     public void SetNamespaceFor_AppliesToTheActiveContextOnly()
     {
         using var temp = new TempKubeConfig();
