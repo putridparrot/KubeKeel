@@ -2,16 +2,9 @@
 @implements IDisposable
 @inject IKubernetesClientService KubernetesClientService
 @inject IClusterManager ClusterManager
-@inject NavigationManager Navigation
 
-<ListComponent Title="Clusters" IsLoading="@_loading" Selected="@_selected?.Context" IsCluster="true" OnRefresh="ReloadAsync">
-    <Actions>
-        <FluentButton Id="UseCluster" OnClick="UseSelected" Disabled="@(_selected is null || _selected.Context.Name == _activeContext && (_selected.Namespace ?? "") == _activeNamespace)">
-            <FluentIcon Icon="Icons.Filled.Size16.SelectAllOn"></FluentIcon>
-        </FluentButton>
-        <FluentTooltip Anchor="UseCluster">Use selected context</FluentTooltip>
-    </Actions>
-
+@* busy while the selected (just switched-to) cluster connects: a missing one can take a while to fail *@
+<ListComponent Title="Clusters" IsLoading="@_loading" IsBusy="@Connecting" Selected="@_selected?.Context" IsCluster="true" OnRefresh="ReloadAsync">
     <ChildContent>
         @foreach (var error in ClusterManager.LastLoad.Errors)
         {
@@ -74,6 +67,8 @@
     private bool _loading;
     private IQueryable<Selectable<ClusterViewModel>>? _list;
     private ClusterViewModel? _selected;
+
+    private bool Connecting => _selected is { Namespaces: null, NamespacesError: null };
     private string _activeContext = string.Empty;
     private string _activeNamespace = string.Empty;
 
@@ -165,10 +160,19 @@
 
     // Must stay synchronous: FluentDataGrid awaits OnSelect while enumerating its columns, so awaiting
     // a slow call here lets a re-render modify that collection ("Collection was modified").
+    // Picking a row makes it the active context straight away (in its remembered namespace). This is the app's
+    // own choice: the kubeconfig's current-context, and so the user's kubectl, is never changed.
     private void Select(Selectable<ClusterViewModel> row, bool selected)
     {
         row.Selected = selected;
         _selected = selected ? row.Item : null;
+
+        if (selected && row.Item.Context.Name != _activeContext)
+        {
+            KubernetesClientService.UseContext(row.Item.Context.Name, row.Item.Namespace);
+            _activeContext = KubernetesClientService.GetCurrentContext();
+            _activeNamespace = KubernetesClientService.GetCurrentNamespace();
+        }
 
         if (selected && row.Item.Namespaces is null && row.Item.NamespacesError is null)
         {
@@ -210,19 +214,6 @@
             item.Namespaces = null;
             item.NamespacesError = result is IFailure failure ? failure.FailureMessage() : "Unable to list namespaces";
         }
-    }
-
-    private void UseSelected()
-    {
-        if (_selected is null)
-        {
-            return;
-        }
-
-        KubernetesClientService.UseContext(_selected.Context.Name, _selected.Namespace);
-        _activeContext = KubernetesClientService.GetCurrentContext();
-        _activeNamespace = KubernetesClientService.GetCurrentNamespace();
-        Navigation.NavigateTo("/overview"); // like opening a cluster in Lens: start on its overview
     }
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;

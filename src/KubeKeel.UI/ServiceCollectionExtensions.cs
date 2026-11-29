@@ -22,7 +22,11 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IClipboardService, ClipboardService>();
         services.AddScoped<ITooltipService, TooltipService>();
         // one kubeconfig + connection pool for the whole app; the typed service tracks the "active" context
-        services.AddSingleton<IClusterManager>(_ => new ClusterManager());
+        services.AddSingleton<IClusterManager>(sp =>
+        {
+            var settings = sp.GetRequiredService<ISettingsService>();
+            return new ClusterManager(connectTimeout: () => settings.Current.ConnectTimeout);
+        });
         services.AddScoped<IKubernetesClientService, KubernetesClientService>();
 
         // generic, live resource views: discovery per context, and watchers shared between views

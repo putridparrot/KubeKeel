@@ -44,7 +44,9 @@ public sealed class StartupPreloader(IClusterManager clusters, IApiDiscovery dis
         try
         {
             // reading the kubeconfig happens here, off the UI thread, on first use
-            var context = clusters.CurrentContextName;
+            // the context and namespace the app will open in (the last used, from settings, else the kubeconfig's)
+            var active = new KubernetesClientService(clusters, settings);
+            var context = active.GetCurrentContext();
             if (string.IsNullOrEmpty(context) || clusters.Contexts.All(c => c.Name != context))
             {
                 return; // the app opens on Clusters: nothing cluster-specific to load
@@ -53,8 +55,7 @@ public sealed class StartupPreloader(IClusterManager clusters, IApiDiscovery dis
             // discovery is cached per context, so the nav's own request picks this one up
             var types = OverviewTypes.From(await discovery.GetAsync(context));
 
-            // the namespace the app will open in (remembered per context in settings)
-            var ns = new KubernetesClientService(clusters, settings).GetCurrentNamespace();
+            var ns = active.GetCurrentNamespace();
             ns = string.IsNullOrEmpty(ns) ? null : ns;
 
             // Start the overview's watchers and wait for their first list. Released straight after: the pool keeps an

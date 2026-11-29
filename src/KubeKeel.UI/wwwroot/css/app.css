@@ -89,10 +89,6 @@ h1:focus {
 }
 
 /*New items*/
-.bold-nav-link {
-    font-weight: bold;
-}
-
 .normal-nav-link {
     font-weight: normal;
 }
@@ -234,6 +230,10 @@ input.kp-select { cursor: text; }
 .kp-select:hover { border-color: var(--neutral-stroke-hover, var(--neutral-stroke-rest)); }
 .kp-select:focus-visible { border-color: var(--accent-fill-rest); box-shadow: 0 0 0 1px var(--accent-fill-rest); }
 .cluster-ns { min-width: 180px; }
+
+/* a progress indicator that only appears if the wait goes past a moment, so quick loads don't flicker */
+.kp-delayed { opacity: 0; animation: kp-delayed-show 0s linear 150ms forwards; }
+@keyframes kp-delayed-show { to { opacity: 1; } }
 
 /* every list looks like the Clusters grid. Sticky headers (kept while scrolling) get the page's colour rather than
    FluentUI's filled bar */

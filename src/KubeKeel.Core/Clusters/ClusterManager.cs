@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Text.Json;
 using k8s;
 using k8s.KubeConfigModels;
@@ -12,9 +13,19 @@ public sealed class ClusterManager : IClusterManager, IDisposable
     private KubeConfigLoadResult _lastLoad;
     private Dictionary<string, string> _fingerprints = new(StringComparer.Ordinal);
 
+    /// <summary>Used when none is given: long enough for a slow VPN, short enough that a missing cluster fails promptly.</summary>
+    public static readonly TimeSpan DefaultConnectTimeout = TimeSpan.FromSeconds(10);
+
+    private readonly Func<TimeSpan> _connectTimeout;
+
     /// <param name="kubeConfigPaths">The kubeconfig files to merge; defaults to KUBECONFIG or ~/.kube/config.</param>
-    public ClusterManager(IReadOnlyList<string>? kubeConfigPaths = null)
+    /// <param name="connectTimeout">
+    /// How long to wait to reach an API server, read at each new connection attempt (so a changed setting applies
+    /// straight away, to open connections too).
+    /// </param>
+    public ClusterManager(IReadOnlyList<string>? kubeConfigPaths = null, Func<TimeSpan>? connectTimeout = null)
     {
+        _connectTimeout = connectTimeout ?? (() => DefaultConnectTimeout);
         KubeConfigPaths = kubeConfigPaths ?? KubeConfigLoader.DefaultPaths();
         _lastLoad = KubeConfigLoader.Load(KubeConfigPaths);
         _fingerprints = Fingerprint(_lastLoad);
@@ -77,21 +88,85 @@ public sealed class ClusterManager : IClusterManager, IDisposable
 
     public IClusterConnection GetConnection(string contextName)
     {
-        lock (_lock)
+        while (true)
         {
-            if (_connections.TryGetValue(contextName, out var existing))
+            KubeConfigLoadResult load;
+            lock (_lock)
             {
-                return existing;
+                if (_connections.TryGetValue(contextName, out var existing))
+                {
+                    return existing;
+                }
+
+                load = _lastLoad;
             }
 
-            var context = _lastLoad.Contexts.FirstOrDefault(c => c.Name == contextName)
+            var context = load.Contexts.FirstOrDefault(c => c.Name == contextName)
                 ?? throw new KeyNotFoundException($"No kubeconfig context named '{contextName}'.");
 
-            var configuration = KubernetesClientConfiguration.BuildConfigFromConfigObject(_lastLoad.Configuration, contextName);
+            // Built outside the lock: it can be slow (an exec auth plugin), and holding the lock would stall every
+            // other context's callers, the UI thread included
+            var configuration = KubernetesClientConfiguration.BuildConfigFromConfigObject(load.Configuration, contextName);
+            var setup = configuration.FirstMessageHandlerSetup;
+            configuration.FirstMessageHandlerSetup = handler =>
+            {
+                setup?.Invoke(handler);
+                LimitConnectTime(handler, _connectTimeout);
+            };
             var connection = new Connection(context, configuration);
-            _connections[contextName] = connection;
-            return connection;
+
+            lock (_lock)
+            {
+                if (_connections.TryGetValue(contextName, out var raced))
+                {
+                    connection.Dispose(); // another caller opened it meanwhile: share theirs
+                    return raced;
+                }
+
+                if (ReferenceEquals(load, _lastLoad))
+                {
+                    _connections[contextName] = connection;
+                    return connection;
+                }
+            }
+
+            connection.Dispose(); // the kubeconfig was reloaded meanwhile: build from the new one
         }
+    }
+
+    // A missing or switched-off cluster otherwise takes the OS's TCP timeout (often 20s or more) to fail. This bounds
+    // just the connect; requests and watches on a connected cluster keep their own (longer) limits.
+    private static void LimitConnectTime(HttpMessageHandler handler, Func<TimeSpan> connectTimeout)
+    {
+        if (handler is not SocketsHttpHandler sockets)
+        {
+            return;
+        }
+
+        sockets.ConnectCallback = async (context, cancellationToken) =>
+        {
+            var limit = connectTimeout();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(limit);
+
+            var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(context.DnsEndPoint, timeout.Token);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                socket.Dispose();
+                throw new TimeoutException(
+                    $"Couldn't reach {context.DnsEndPoint.Host}:{context.DnsEndPoint.Port} within {limit.TotalSeconds:0}s (the connect timeout in Settings)");
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        };
     }
 
     public bool TryGetConnection(string contextName, out IClusterConnection? connection)

@@ -28,7 +28,11 @@ public class KubernetesClientService : IKubernetesClientService
             _remembered[context] = NullIfEmpty(ns);
         }
 
-        _contextName = clusterManager.CurrentContextName;
+        // the context last used in the app, else the kubeconfig's current-context (which the app never changes)
+        var last = settings?.Current.LastContext;
+        _contextName = !string.IsNullOrEmpty(last) && Contexts().Any(c => c.Name == last)
+            ? last
+            : clusterManager.CurrentContextName;
         _namespace = _contextName is null ? null : NullIfEmpty(GetNamespaceFor(_contextName));
     }
 
@@ -47,6 +51,7 @@ public class KubernetesClientService : IKubernetesClientService
         _contextName = contextName;
         _namespace = NullIfEmpty(ns);
         Remember();
+        _settings?.Update(s => s with { LastContext = contextName });
 
         if (changed)
         {
@@ -150,8 +155,10 @@ public class KubernetesClientService : IKubernetesClientService
 
     public async Task<IResult<V1NamespaceList>> GetNamespacesAsync(string? contextName = null)
     {
-        return await GetOrDefault(contextName is null ? Client : ClientFor(contextName),
-            k => k.CoreV1.ListNamespaceAsync(), () => new V1NamespaceList { Items = [] });
+        // the client is resolved off the caller's (often the UI's) thread: opening a connection can be slow
+        var name = contextName ?? _contextName;
+        var client = await Task.Run(() => ClientFor(name));
+        return await GetOrDefault(client, k => k.CoreV1.ListNamespaceAsync(), () => new V1NamespaceList { Items = [] });
     }
 
     private static async Task<IResult<T>> GetOrDefault<T>(IKubernetes? k, Func<IKubernetes, Task<T>> getter, Func<T> defaultResult)
