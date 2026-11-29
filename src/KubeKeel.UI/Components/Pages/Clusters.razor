@@ -2,6 +2,8 @@
 @implements IDisposable
 @inject IKubernetesClientService KubernetesClientService
 @inject IClusterManager ClusterManager
+@inject ISettingsService Settings
+@inject ISettingsService Settings
 
 @* busy while the selected (just switched-to) cluster connects: a missing one can take a while to fail *@
 <ListComponent Title="Clusters" IsLoading="@_loading" IsBusy="@Connecting" Selected="@_selected?.Context" IsCluster="true" OnRefresh="ReloadAsync">
@@ -52,18 +54,35 @@
                         <span>@(context.Item.Namespace ?? "All namespaces")</span>
                     }
                 </TemplateColumn>
-            </ChildContent>
-        </FluentDataGrid>
+                <TemplateColumn Title="Protected" Align="Align.Center">
+                    @{ var name = context.Item.Context.Name; var isProtected = Settings.Current.ProtectedContexts.Contains(name); }
+                    @* KubeKeel makes no changes to a protected context until they're allowed for a while from the header *@
+                    <button class="cluster-protect @(isProtected ? "on" : "")" @onclick="@(() => ToggleProtected(name))" @onclick:stopPropagation="true"
+                            aria-pressed="@isProtected"
+                            title="@(isProtected ? $"{name} is protected: KubeKeel won't change anything there until you allow it (header). Click to unprotect." : $"Protect {name} (production, say): KubeKeel won't change anything there until you allow it for a while.")">
+                        @(isProtected ? "🔒" : "🔓")
+                    </button>
+                </TemplateColumn>
+            </ChildContent>        </FluentDataGrid>
     </ChildContent>
 </ListComponent>
 
 <style>
+    .cluster-protect { border: 0; background: none; cursor: pointer; font-size: 14px; opacity: .45; }
+    .cluster-protect.on { opacity: 1; }
     .highlight-row {
         font-weight: bold;
     }
 </style>
 
 @code {
+    private void ToggleProtected(string context) =>
+        Settings.Update(s => s with
+        {
+            ProtectedContexts = s.ProtectedContexts.Contains(context)
+                ? s.ProtectedContexts.Where(c => c != context).ToList()
+                : s.ProtectedContexts.Append(context).Order(StringComparer.Ordinal).ToList()
+        });
     private bool _loading;
     private IQueryable<Selectable<ClusterViewModel>>? _list;
     private ClusterViewModel? _selected;

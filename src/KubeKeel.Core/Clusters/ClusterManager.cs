@@ -17,14 +17,18 @@ public sealed class ClusterManager : IClusterManager, IDisposable
     public static readonly TimeSpan DefaultConnectTimeout = TimeSpan.FromSeconds(10);
 
     private readonly Func<TimeSpan> _connectTimeout;
+    private readonly Func<string, IKubeApi, IKubeApi> _wrapApi;
 
     /// <param name="kubeConfigPaths">The kubeconfig files to merge; defaults to KUBECONFIG or ~/.kube/config.</param>
     /// <param name="connectTimeout">
     /// How long to wait to reach an API server, read at each new connection attempt (so a changed setting applies
     /// straight away, to open connections too).
     /// </param>
-    public ClusterManager(IReadOnlyList<string>? kubeConfigPaths = null, Func<TimeSpan>? connectTimeout = null)
+    /// <param name="wrapApi">Wraps each context's API client (the app guards and logs changes this way).</param>
+    public ClusterManager(IReadOnlyList<string>? kubeConfigPaths = null, Func<TimeSpan>? connectTimeout = null,
+        Func<string, IKubeApi, IKubeApi>? wrapApi = null)
     {
+        _wrapApi = wrapApi ?? ((_, api) => api);
         _connectTimeout = connectTimeout ?? (() => DefaultConnectTimeout);
         KubeConfigPaths = kubeConfigPaths ?? KubeConfigLoader.DefaultPaths();
         _lastLoad = KubeConfigLoader.Load(KubeConfigPaths);
@@ -106,14 +110,25 @@ public sealed class ClusterManager : IClusterManager, IDisposable
 
             // Built outside the lock: it can be slow (an exec auth plugin), and holding the lock would stall every
             // other context's callers, the UI thread included
-            var configuration = KubernetesClientConfiguration.BuildConfigFromConfigObject(load.Configuration, contextName);
+            // a credential plugin (kubelogin, aws eks get-token...) runs here: when it fails, say why
+            var exec = CredentialPlugins.For(load.Configuration, context.UserName);
+            KubernetesClientConfiguration configuration;
+            try
+            {
+                configuration = KubernetesClientConfiguration.BuildConfigFromConfigObject(load.Configuration, contextName);
+            }
+            catch (Exception e) when (exec is not null && CredentialPlugins.IsPluginFailure(e))
+            {
+                throw CredentialPlugins.ExplainAsync(contextName, exec, e).GetAwaiter().GetResult();
+            }
+
             var setup = configuration.FirstMessageHandlerSetup;
             configuration.FirstMessageHandlerSetup = handler =>
             {
                 setup?.Invoke(handler);
                 LimitConnectTime(handler, _connectTimeout);
             };
-            var connection = new Connection(context, configuration);
+            var connection = new Connection(context, configuration, _wrapApi, exec);
 
             lock (_lock)
             {
@@ -245,16 +260,18 @@ public sealed class ClusterManager : IClusterManager, IDisposable
 
     private sealed record FingerprintParts(Context Context, Cluster? Cluster, User? User);
 
-    private sealed class Connection(KubeContext context, KubernetesClientConfiguration configuration)
+    private sealed class Connection(KubeContext context, KubernetesClientConfiguration configuration, Func<string, IKubeApi, IKubeApi> wrapApi,
+        ExternalExecution? exec)
         : IClusterConnection, IDisposable
     {
         private readonly Kubernetes _client = new(configuration);
-        private KubeApi? _api;
+        private IKubeApi? _api;
 
         public KubeContext Context { get; } = context;
         public KubernetesClientConfiguration Configuration { get; } = configuration;
         public IKubernetes Client => _client;
-        public IKubeApi Api => _api ??= new KubeApi(_client);
+        public IKubeApi Api => _api ??= wrapApi(Context.Name,
+            exec is null ? new KubeApi(_client) : new SignInExplainingKubeApi(Context.Name, new KubeApi(_client), exec));
 
         public void Dispose() => _client.Dispose();
     }

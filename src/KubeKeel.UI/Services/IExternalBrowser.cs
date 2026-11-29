@@ -4,4 +4,7 @@ namespace KubeKeel.Services;
 public interface IExternalBrowser
 {
     void Open(string url);
+
+    /// <summary>Shows a folder in the system's file manager (the log folder).</summary>
+    void OpenFolder(string path) => throw new NotSupportedException();
 }

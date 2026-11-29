@@ -13,6 +13,11 @@ internal static class Program
         // settings and window position from the app's previous name (~/.KubeKeel) carry over
         AppIdentity.MoveDataFolderFromPreviousName();
 
+        // the app's own log (Settings → Copy diagnostics shows the recent part)
+        var log = KubeKeel.Logging.AppLog.Configure(AppIdentity.DataFile("logs"));
+        log.Info("App", $"{AppIdentity.DisplayName} {AppIdentity.Version} starting on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}");
+        TaskScheduler.UnobservedTaskException += (_, e) => log.Warn("App", "A background task failed unobserved", e.Exception);
+
         // Serve _content/* from the static web assets manifest when running from a build output
         var fileProvider = StaticWebAssetsFileProvider.Create(WebRoot());
         var builder = PhotinoBlazorAppBuilder.CreateDefault(fileProvider, args);
@@ -68,6 +73,7 @@ internal static class Program
 
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
+            log.Error("App", "Unhandled exception", e.ExceptionObject as Exception);
             window.ShowMessage($"{AppIdentity.DisplayName} - unexpected error", e.ExceptionObject.ToString());
         };
 

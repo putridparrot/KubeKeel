@@ -69,6 +69,9 @@ public sealed record AppSettings
     /// <summary>With DebugImage = "custom": the image reference (e.g. from your own registry, ideally pinned by @sha256: digest).</summary>
     public string? DebugImageCustom { get; init; }
 
+    /// <summary>Contexts KubeKeel won't change (production, say) unless changes are allowed for a while from the header.</summary>
+    public IReadOnlyList<string> ProtectedContexts { get; init; } = [];
+
     /// <summary>Insight rules (by id) the user has turned off.</summary>
     public IReadOnlyList<string> DisabledInsights { get; init; } = [];
 
@@ -95,6 +98,7 @@ public sealed record AppSettings
         DebugImageCustom == other.DebugImageCustom &&
         InsightsIncludeSystem == other.InsightsIncludeSystem &&
         DisabledInsights.SequenceEqual(other.DisabledInsights) &&
+        ProtectedContexts.SequenceEqual(other.ProtectedContexts) &&
         Namespaces.Count == other.Namespaces.Count &&
         Namespaces.All(p => other.Namespaces.TryGetValue(p.Key, out var value) && value == p.Value);
 

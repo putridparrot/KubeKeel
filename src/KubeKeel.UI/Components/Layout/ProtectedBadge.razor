@@ -1,0 +1,70 @@
+@implements IDisposable
+@inject KubeKeel.Clusters.ChangeGuard Guard
+@inject ISettingsService Settings
+@inject StatusBarState StatusBar
+
+@*
+    Beside the context in the header, for a protected one: locked (KubeKeel makes no changes there), or changes
+    allowed for a while (with the minutes left). Clicking switches between them. Protect a context on the Clusters page.
+*@
+
+@if (Guard.IsProtected(ContextName))
+{
+    if (Guard.UnlockedUntil(ContextName) is { } until)
+    {
+        <button class="kp-protect unlocked" @onclick="Lock"
+                title="@($"Changes to {ContextName} are allowed until {until.ToLocalTime():HH:mm}. Click to lock it again now.")">
+            🔓 Changes allowed · @Math.Max(1, (int)Math.Ceiling((until - DateTimeOffset.UtcNow).TotalMinutes))m
+        </button>
+    }
+    else
+    {
+        <button class="kp-protect locked" @onclick="Unlock"
+                title="@($"{ContextName} is protected: KubeKeel won't change, create or delete anything there (dry runs, shells and port-forwards still work). Click to allow changes for {ChangeGuard.UnlockFor.TotalMinutes:0} minutes.")">
+            🔒 Protected
+        </button>
+    }
+}
+
+<style>
+    .kp-protect { border-radius: 10px; padding: 1px 8px; font: inherit; font-size: 12px; cursor: pointer; margin-left: 8px; white-space: nowrap; }
+    .kp-protect.locked { border: 1px solid var(--kp-bad); color: var(--kp-bad); background: transparent; font-weight: 600; }
+    .kp-protect.unlocked { border: 1px solid var(--kp-warn); color: var(--neutral-foreground-rest); background: var(--kp-warn); }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public string ContextName { get; set; } = "";
+
+    private Timer? _tick;
+
+    protected override void OnInitialized()
+    {
+        Guard.Changed += OnChanged;
+        Settings.Changed += OnSettingsChanged;
+
+        // the minutes left, and locking itself again when they're up
+        _tick = new Timer(_ => InvokeAsync(StateHasChanged), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+    }
+
+    private void Unlock()
+    {
+        Guard.Unlock(ContextName);
+        StatusBar.Post($"Changes to {ContextName} allowed for {ChangeGuard.UnlockFor.TotalMinutes:0} minutes. Everything KubeKeel changes is in the change log.");
+    }
+
+    private void Lock()
+    {
+        Guard.Lock(ContextName);
+        StatusBar.Post($"{ContextName} locked again.");
+    }
+
+    private void OnChanged(object? sender, string context) => InvokeAsync(StateHasChanged);
+    private void OnSettingsChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Guard.Changed -= OnChanged;
+        Settings.Changed -= OnSettingsChanged;
+        _tick?.Dispose();
+    }
+}
