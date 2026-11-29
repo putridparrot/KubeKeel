@@ -1,0 +1,428 @@
+@page "/insights"
+@implements IDisposable
+@inject IKubernetesClientService KubernetesClientService
+@inject IApiDiscovery Discovery
+@inject IClusterManager ClusterManager
+@inject InsightRulesService Rules
+@inject ISettingsService Settings
+@inject StatusBarState StatusBar
+@using KubeKeel.Insights
+
+@*
+    Insights: rules (built-in and the user's) run over a snapshot of the cluster, or the current namespace. Grouped
+    by rule, most severe first; each finding shows the values it's based on, and each rule why it matters and what
+    to do. A scan is a one-off read (nothing is watched or changed); Scan again refreshes it.
+*@
+
+<PageHeading>Insights</PageHeading>
+
+<div class="in-toolbar">
+    <FluentButton Appearance="Appearance.Accent" OnClick="ScanAsync" Disabled="@(_scanning || _context is null)">@(_scanning ? "Scanning…" : "Scan again")</FluentButton>
+
+    @foreach (var severity in Severities)
+    {
+        var count = Visible(ignoreSeverity: true).Count(f => f.Severity == severity);
+        <button class="in-chip sev-@severity.ToString().ToLowerInvariant() @(_severities.Contains(severity) ? "on" : "")" @onclick="@(() => Toggle(severity))"
+                aria-pressed="@_severities.Contains(severity)" title="@($"Show {severity} findings")">
+            <span class="in-dot"></span>@severity <strong>@count</strong>
+        </button>
+    }
+
+    <select class="kp-select in-category" @bind="_category" aria-label="Category">
+        <option value="">Every category</option>
+        @foreach (var category in Enum.GetValues<InsightCategory>())
+        {
+            <option value="@category">@category</option>
+        }
+    </select>
+
+    <FilterBox @ref="_box" Placeholder="Filter by rule, object or message" OnChanged="@(q => { _filter = q; StateHasChanged(); })" />
+
+    <FluentSwitch Value="@Settings.Current.InsightsIncludeSystem" ValueChanged="@(v => Settings.Update(s => s with { InsightsIncludeSystem = v }))"
+                  Label="System namespaces" title="Include kube-system and other *-system namespaces (add-ons there often need privileges by design)" />
+
+    <span class="in-scope">@ScopeText</span>
+</div>
+
+@if (_scanning)
+{
+    <FluentProgress />
+    <div class="in-hint">@_progress</div>
+}
+
+@if (_error is not null)
+{
+    <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
+}
+
+@if (_scan is { Problems.Count: > 0 })
+{
+    <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="true">
+        Some kinds couldn't be checked fully, so their rules may miss things:
+        @string.Join("; ", _scan.Problems.Select(p => $"{p.Kind}: {p.Problem}"))
+    </FluentMessageBar>
+}
+
+@if (Rules.Errors.Count > 0)
+{
+    <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="true">
+        Some of your rules (@InsightRulesService.DisplayFolder) couldn't be read: @string.Join("; ", Rules.Errors)
+    </FluentMessageBar>
+}
+
+@if (_scan is not null && !_scanning)
+{
+    var groups = Groups();
+    @if (groups.Count == 0)
+    {
+        <div class="in-empty">✓ Nothing to report@(_findings.Count > 0 ? " with these filters" : "").</div>
+    }
+
+    <div class="in-groups">
+        @foreach (var group in groups)
+        {
+            var open = _open.Contains(group.Rule.Id);
+            <section class="in-group sev-@group.Severity.ToString().ToLowerInvariant()">
+                <button class="in-group-head" @onclick="@(() => ToggleOpen(group.Rule.Id))" aria-expanded="@open">
+                    <span class="in-chevron">@(open ? "▾" : "▸")</span>
+                    <span class="in-dot"></span>
+                    <span class="in-title">@group.Rule.Title</span>
+                    <span class="in-category">@group.Rule.Category</span>
+                    <span class="in-count">@group.Findings.Count</span>
+                </button>
+
+                @if (open)
+                {
+                    <div class="in-group-body">
+                        @if (group.Rule.Why.Length > 0)
+                        {
+                            <p class="in-why"><strong>Why it matters.</strong> @group.Rule.Why</p>
+                        }
+                        @if (group.Rule.Fix.Length > 0)
+                        {
+                            @* a snippet (several lines) as code; a sentence as text *@
+                            @if (group.Rule.Fix.TrimEnd().Contains('\n'))
+                            {
+                                <div class="in-fix"><strong>What to do.</strong><pre>@group.Rule.Fix.TrimEnd()</pre></div>
+                            }
+                            else
+                            {
+                                <p class="in-why"><strong>What to do.</strong> @group.Rule.Fix</p>
+                            }
+                        }
+
+                        <table class="mini in-findings">
+                            <tbody>
+                                @foreach (var finding in group.Findings.Take(MaxRows(group.Rule.Id)))
+                                {
+                                    var expanded = _evidence.Contains(finding.Key);
+                                    <tr>
+                                        <td class="in-object">
+                                            @if (LinkTo(finding.Object) is { } href)
+                                            {
+                                                <a href="@href" title="Open it">@finding.Object.Kind @Name(finding.Object)</a>
+                                            }
+                                            else
+                                            {
+                                                @($"{finding.Object.Kind} {Name(finding.Object)}")
+                                            }
+                                        </td>
+                                        <td class="in-message">
+                                            <span class="@(finding.Severity != group.Rule.Severity ? $"sev-text-{finding.Severity.ToString().ToLowerInvariant()}" : "")">@finding.Message</span>
+                                            <button class="in-link" @onclick="@(() => ToggleEvidence(finding.Key))">@(expanded ? "hide why" : "why?")</button>
+                                            @if (expanded)
+                                            {
+                                                <dl class="in-evidence">
+                                                    @foreach (var e in finding.Evidence)
+                                                    {
+                                                        <dt>@e.Label</dt><dd>@e.Value</dd>
+                                                    }
+                                                </dl>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+
+                        @if (group.Findings.Count > MaxRows(group.Rule.Id))
+                        {
+                            <button class="in-link" @onclick="@(() => _all.Add(group.Rule.Id))">Show all @group.Findings.Count</button>
+                        }
+
+                        <div class="in-rule-foot">
+                            <span>@(group.Rule.Source == "built-in" ? "Built-in rule" : $"Your rule ({Path.GetFileName(group.Rule.Source)})") <code>@group.Rule.Id</code></span>
+                            <button class="in-link" @onclick="@(() => TurnOff(group.Rule))" title="Stop checking this (turn it back on below)">Turn off this rule</button>
+                        </div>
+                    </div>
+                }
+            </section>
+        }
+    </div>
+}
+
+<div class="in-footer">
+    @{ var off = Rules.All.Where(r => !Rules.IsEnabled(r.Id)).ToList(); }
+    @if (off.Count > 0)
+    {
+        <div>
+            Turned off:
+            @foreach (var rule in off)
+            {
+                <button class="in-link in-off" @onclick="@(() => TurnOn(rule))" title="Turn it back on">@rule.Title ✕</button>
+            }
+        </div>
+    }
+    <div>
+        @Rules.Enabled.Count rules (@Rules.All.Count(r => r.Source != "built-in") yours). Add your own as .yaml files in
+        <code>@InsightRulesService.DisplayFolder</code> (see docs/insights-rules.md).
+        <button class="in-link" @onclick="ReloadRulesAsync">Reload rules</button>
+    </div>
+    @if (_scan is not null)
+    {
+        <div>Scanned @_scan.Objects.Count objects at @_scan.At.ToLocalTime().ToString("HH:mm:ss")@(_scan.PodMetrics.Count > 0 ? ", with pod metrics" : " (no metrics-server: rules on memory use are skipped)").</div>
+    }
+</div>
+
+<style>
+    .in-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+    .in-scope, .in-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .in-category { width: 160px; }
+    .in-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 12px; cursor: pointer;
+               border: 1px solid var(--neutral-stroke-rest); background: transparent; color: var(--neutral-foreground-rest); font: inherit; opacity: .55; }
+    .in-chip.on { opacity: 1; background: var(--neutral-fill-secondary-rest); }
+    .in-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--neutral-foreground-hint); }
+    .sev-critical .in-dot, .in-chip.sev-critical .in-dot { background: var(--kp-bad); }
+    .sev-warning .in-dot, .in-chip.sev-warning .in-dot { background: var(--kp-warn); }
+    .sev-info .in-dot, .in-chip.sev-info .in-dot { background: var(--accent-fill-rest); }
+    .sev-text-critical { color: var(--kp-bad); font-weight: 600; }
+    .in-empty { padding: 16px 0; color: var(--kp-ok); }
+    .in-groups { display: flex; flex-direction: column; gap: 6px; }
+    .in-group { border: 1px solid var(--neutral-stroke-rest); border-radius: 6px; }
+    .in-group-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; background: transparent;
+                     color: inherit; font: inherit; cursor: pointer; text-align: left; }
+    .in-group-head:hover { background: var(--neutral-fill-stealth-hover); }
+    .in-chevron { width: 12px; color: var(--neutral-foreground-hint); }
+    .in-title { font-weight: 600; flex: 1; min-width: 0; }
+    .in-category { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .in-count { min-width: 28px; text-align: right; font-variant-numeric: tabular-nums; }
+    .in-group-body { padding: 0 12px 10px 32px; }
+    .in-why { margin: 0 0 8px; }
+    .in-fix pre { margin: 4px 0 10px; padding: 8px; white-space: pre-wrap; background: var(--neutral-fill-secondary-rest); border-radius: 4px; font-size: 12px; }
+    .in-findings { width: 100%; }
+    .in-findings td { vertical-align: top; }
+    .in-object { white-space: nowrap; padding-right: 12px; }
+    .in-link { border: 0; background: none; padding: 0 0 0 8px; color: var(--accent-foreground-rest); cursor: pointer; font: inherit; font-size: 12px; }
+    .in-evidence { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 6px 0 4px; font-size: 12px; }
+    .in-evidence dt { color: var(--neutral-foreground-hint); font-family: var(--kp-mono, monospace); }
+    .in-evidence dd { margin: 0; word-break: break-word; }
+    .in-rule-foot { display: flex; justify-content: space-between; margin-top: 8px; font-size: 12px; color: var(--neutral-foreground-hint); }
+    .in-footer { margin-top: 16px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--neutral-foreground-hint); }
+    .in-off { padding-left: 6px; }
+</style>
+
+@code {
+    private static readonly InsightSeverity[] Severities = [InsightSeverity.Critical, InsightSeverity.Warning, InsightSeverity.Info];
+    private const int Rows = 50;
+
+    /// <summary>/insights?q=web: starts filtered (the drawer's "See all").</summary>
+    [SupplyParameterFromQuery(Name = "q")] public string? Query { get; set; }
+
+    private string? _context;
+    private string? _namespace;
+    private DiscoveryResult? _discovery;
+    private InsightScanResult? _scan;
+    private IReadOnlyList<InsightFinding> _findings = [];
+    private bool _scanning;
+    private string? _progress;
+    private string? _error;
+    private CancellationTokenSource? _cts;
+
+    private readonly HashSet<InsightSeverity> _severities = [.. Severities];
+    private string _category = "";
+    private string _filter = "";
+    private readonly HashSet<string> _open = [];
+    private readonly HashSet<string> _evidence = [];
+    private readonly HashSet<string> _all = [];
+
+    private FilterBox? _box;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && _box is not null && !string.IsNullOrEmpty(Query))
+        {
+            await _box.SetTextAsync(Query);
+        }
+    }
+
+    private string ScopeText => _context is null ? "No context selected" : _namespace is null ? $"{_context}, all namespaces" : $"{_context}, namespace {_namespace}";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _filter = Query ?? "";
+        KubernetesClientService.NamespaceChanged += OnScopeChanged;
+        KubernetesClientService.ContextChanged += OnScopeChanged;
+        Rules.Changed += OnRulesChanged;
+        await ScanAsync();
+    }
+
+    private void OnScopeChanged(object? sender, EventArgs e) => InvokeAsync(ScanAsync);
+
+    // turned a rule off or on, or reloaded: evaluate again (a new kind a user rule needs takes a Scan again)
+    private void OnRulesChanged(object? sender, EventArgs e) => InvokeAsync(() =>
+    {
+        Evaluate();
+        StateHasChanged();
+    });
+
+    private async Task ScanAsync()
+    {
+        _cts?.Cancel();
+        var cts = _cts = new CancellationTokenSource();
+
+        _context = string.IsNullOrEmpty(KubernetesClientService.GetCurrentContext()) ? null : KubernetesClientService.GetCurrentContext();
+        _namespace = string.IsNullOrEmpty(KubernetesClientService.GetCurrentNamespace()) ? null : KubernetesClientService.GetCurrentNamespace();
+        _error = null;
+        if (_context is null)
+        {
+            _error = "No cluster context is selected. Pick one on the Clusters page.";
+            return;
+        }
+
+        _scanning = true;
+        _progress = "Finding what to check…";
+        ReportStatus();
+        StateHasChanged();
+        try
+        {
+            var context = _context;
+            _discovery = await Discovery.GetAsync(context, cancellationToken: cts.Token);
+            var progress = new Progress<string>(p =>
+            {
+                _progress = p;
+                StateHasChanged();
+            });
+
+            // the kinds every rule needs, on or off: turning one back on then needs no new scan
+            var scan = await Task.Run(() => InsightScan.RunAsync(ClusterManager.GetConnection(context).Api, _discovery, Rules.All, _namespace, progress,
+                cancellationToken: cts.Token), cts.Token);
+            if (!cts.IsCancellationRequested)
+            {
+                _scan = scan;
+                Evaluate();
+            }
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            return; // superseded
+        }
+        catch (Exception e)
+        {
+            _error = $"Couldn't scan the cluster: {e.Message}";
+        }
+        finally
+        {
+            if (cts == _cts)
+            {
+                _scanning = false;
+                ReportStatus();
+                StateHasChanged();
+            }
+        }
+    }
+
+    private void Evaluate()
+    {
+        if (_scan is null)
+        {
+            return;
+        }
+
+        var input = new InsightInput(_scan.Objects, _scan.At) { PodMetrics = _scan.PodMetrics };
+        _findings = InsightEngine.Evaluate(Rules.Enabled, input);
+    }
+
+    private IEnumerable<InsightFinding> Visible(bool ignoreSeverity = false)
+    {
+        var includeSystem = Settings.Current.InsightsIncludeSystem;
+        return _findings.Where(f =>
+            (includeSystem || !InsightScan.IsSystemNamespace(InsightScan.NamespaceOf(f))) &&
+            (ignoreSeverity || _severities.Contains(f.Severity)) &&
+            (_category.Length == 0 || f.Rule.Category.ToString() == _category) &&
+            (_filter.Length == 0 || Matches(f, _filter)));
+    }
+
+    private static bool Matches(InsightFinding f, string filter) =>
+        filter.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(term =>
+            f.Rule.Title.Contains(term, StringComparison.OrdinalIgnoreCase) || f.Rule.Id.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+            f.Object.Name.Contains(term, StringComparison.OrdinalIgnoreCase) || (f.Object.Namespace?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+            (f.Object.Kind?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) || f.Message.Contains(term, StringComparison.OrdinalIgnoreCase));
+
+    private sealed record Group(InsightRule Rule, InsightSeverity Severity, IReadOnlyList<InsightFinding> Findings);
+
+    private List<Group> Groups() =>
+        Visible().GroupBy(f => f.Rule.Id)
+            .Select(g => new Group(g.First().Rule, g.Max(f => f.Severity),
+                g.OrderBy(f => f.Object.Namespace).ThenBy(f => f.Object.Name).ThenBy(f => f.Part).ToList()))
+            .OrderByDescending(g => g.Severity).ThenBy(g => g.Rule.Category).ThenByDescending(g => g.Findings.Count)
+            .ToList();
+
+    private int MaxRows(string ruleId) => _all.Contains(ruleId) ? int.MaxValue : Rows;
+
+    private static string Name(KubeObject o) => o.Namespace is null ? o.Name : $"{o.Namespace}/{o.Name}";
+
+    private string? LinkTo(KubeObject o) =>
+        o.Kind is { } kind && _scan?.Types.GetValueOrDefault(kind) is { } type
+            ? $"{type.RoutePath}?select={Uri.EscapeDataString(o.Key)}"
+            : null;
+
+    private void Toggle(InsightSeverity severity)
+    {
+        if (!_severities.Remove(severity))
+        {
+            _severities.Add(severity);
+        }
+    }
+
+    private void ToggleOpen(string id)
+    {
+        if (!_open.Remove(id))
+        {
+            _open.Add(id);
+        }
+    }
+
+    private void ToggleEvidence(string key)
+    {
+        if (!_evidence.Remove(key))
+        {
+            _evidence.Add(key);
+        }
+    }
+
+    private void TurnOff(InsightRule rule)
+    {
+        Rules.SetEnabled(rule.Id, false);
+        StatusBar.Post($"Turned off \"{rule.Title}\"; turn it back on at the bottom of the page.");
+    }
+
+    private void TurnOn(InsightRule rule) => Rules.SetEnabled(rule.Id, true);
+
+    private async Task ReloadRulesAsync()
+    {
+        Rules.Reload();
+        await ScanAsync(); // a new rule may need a kind that wasn't listed
+    }
+
+    private void ReportStatus() =>
+        StatusBar.SetPage(this, _scanning ? new PageStatus("Scanning for insights…", PageStatusKind.Loading) : null);
+
+    public void Dispose()
+    {
+        _cts?.Cancel();
+        KubernetesClientService.NamespaceChanged -= OnScopeChanged;
+        KubernetesClientService.ContextChanged -= OnScopeChanged;
+        Rules.Changed -= OnRulesChanged;
+        StatusBar.SetPage(this, null);
+    }
+}

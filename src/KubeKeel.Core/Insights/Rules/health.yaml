@@ -1,0 +1,165 @@
+# Things that are broken now: crashing containers, images that won't pull, nodes that aren't ready.
+rules:
+  - id: crash-looping
+    title: Container keeps crashing
+    category: health
+    severity: critical
+    kinds: [ Pod ]
+    each: status.containerStatuses[*]
+    when:
+      - path: state.waiting.reason
+        equals: CrashLoopBackOff
+    show: [ lastState.terminated.exitCode, lastState.terminated.reason, restartCount ]
+    message: "{name} keeps crashing; Kubernetes waits longer before each restart ({restartCount} so far)"
+    why: >-
+      The container exits soon after it starts, so Kubernetes restarts it with an ever longer back-off (up to five
+      minutes). While it's down, it isn't serving.
+    fix: >-
+      Read its previous logs (Logs tab, with "previous") for why it exits, and look at the exit code: 137 is usually
+      the memory limit (see "Killed for running out of memory"), 1 an error at start-up such as missing configuration.
+
+  - id: image-pull-failing
+    title: Image can't be pulled
+    category: health
+    severity: critical
+    kinds: [ Pod ]
+    each: [ "status.containerStatuses[*]", "status.initContainerStatuses[*]" ]
+    when:
+      - path: state.waiting.reason
+        in: [ ErrImagePull, ImagePullBackOff, InvalidImageName ]
+    show: [ state.waiting.message ]
+    message: "{name} can't pull {image} ({state.waiting.reason})"
+    why: The container can't start until its image is pulled.
+    fix: >-
+      Check the image name and tag exist, and that the node can reach the registry. For a private registry, the pod
+      (or its ServiceAccount) needs imagePullSecrets with valid credentials.
+
+  - id: many-restarts
+    title: Container restarts a lot
+    category: health
+    severity: warning
+    kinds: [ Pod ]
+    each: status.containerStatuses[*]
+    when:
+      - path: restartCount
+        above: 5
+      - path: state.waiting.reason
+        notEquals: CrashLoopBackOff        # that's "keeps crashing"
+    show: [ lastState.terminated.reason, lastState.terminated.exitCode, lastState.terminated.finishedAt ]
+    message: "{name} has restarted {restartCount} times"
+    why: >-
+      Each restart drops what the container was doing. Repeated restarts usually mean a failing liveness probe, a
+      memory limit that's too low, or an app that crashes now and then.
+    fix: >-
+      Look at its last state (reason, exit code) and its previous logs. OOMKilled means the memory limit; a liveness
+      probe failure shows in the pod's events.
+
+  - id: pod-pending
+    title: Pod stuck pending
+    category: health
+    severity: warning
+    kinds: [ Pod ]
+    when:
+      - path: status.phase
+        equals: Pending
+      - path: metadata.creationTimestamp
+        olderThan: 5m
+    show: [ "status.conditions[?(@.type=='PodScheduled')].message" ]
+    message: Pending for more than 5 minutes
+    why: >-
+      Usually no node can take it: not enough CPU or memory for its requests, a node selector or affinity nothing
+      matches, a taint it doesn't tolerate, or a volume that can't be bound.
+    fix: The PodScheduled condition's message above (and the pod's events) say which.
+
+  - id: workload-unavailable
+    title: Replicas unavailable
+    category: health
+    severity: warning
+    kinds: [ Deployment ]
+    when:
+      - path: status.unavailableReplicas
+        above: 0
+    show: [ spec.replicas, status.readyReplicas ]
+    message: "{status.unavailableReplicas} of {spec.replicas} replicas aren't available"
+    why: Fewer pods than asked for are serving, so there's less capacity (and less room for another failure).
+    fix: Look at its pods (the Pods section of its overview) for the ones that aren't ready, and why.
+
+  - id: job-failed
+    title: Job failed
+    category: health
+    severity: warning
+    kinds: [ Job ]
+    each: status.conditions[*]
+    when:
+      - path: type
+        equals: Failed
+      - path: status
+        equals: "True"
+    show: [ message ]
+    message: "Failed: {reason}"
+    why: It gave up after its retries (backoffLimit) or ran past its deadline.
+    fix: Read the logs of its last pod; a Job's pods are kept until it's deleted (or its ttlSecondsAfterFinished).
+
+  - id: pvc-pending
+    title: Volume claim not bound
+    category: health
+    severity: warning
+    kinds: [ PersistentVolumeClaim ]
+    when:
+      - path: status.phase
+        equals: Pending
+      - path: metadata.creationTimestamp
+        olderThan: 5m
+    show: [ spec.storageClassName ]
+    message: Not bound to storage after 5 minutes
+    why: Pods that mount it can't start.
+    fix: >-
+      Check its StorageClass exists and can provision volumes (kubectl get storageclass), or that a matching
+      PersistentVolume exists. With volumeBindingMode WaitForFirstConsumer it waits for a pod that uses it.
+
+  - id: node-not-ready
+    title: Node not ready
+    category: health
+    severity: critical
+    kinds: [ Node ]
+    each: status.conditions[*]
+    when:
+      - path: type
+        equals: Ready
+      - path: status
+        notEquals: "True"
+    show: [ message, lastTransitionTime ]
+    message: "Not ready: {reason}"
+    why: New pods aren't scheduled on it, and after a few minutes its pods are evicted to other nodes.
+    fix: Check the node itself (kubelet, container runtime, disk, network); its conditions and events usually say which.
+
+  - id: node-pressure
+    title: Node under pressure
+    category: health
+    severity: warning
+    kinds: [ Node ]
+    each: status.conditions[*]
+    when:
+      - path: type
+        in: [ MemoryPressure, DiskPressure, PIDPressure ]
+      - path: status
+        equals: "True"
+    show: [ message ]
+    message: "{type}"
+    why: The kubelet is short of memory, disk or process ids, and evicts pods (lowest priority first) to recover.
+    fix: Free up the resource, or move work off the node; set requests and limits so the scheduler doesn't overfill it.
+
+  - id: oom-killed
+    title: Killed for running out of memory
+    category: health
+    severity: warning
+    analyzer: oom-killed
+    message: (from the analyzer)
+    why: >-
+      The container went over its memory limit (or the node ran out), so the kernel killed it. Raising replicas doesn't
+      help: each pod still has the same limit. Common causes are a limit set below what the app needs at its busiest,
+      a leak, and runtimes that size their heap from the node rather than the limit.
+    fix: >-
+      Compare its usage (Metrics in the pod's overview) with the limit, and raise the limit (and request) to what it
+      needs at its peak, plus headroom. .NET honours container limits; tune it with DOTNET_GCHeapHardLimitPercent. For
+      Java, -XX:MaxRAMPercentage. A heap dump (the Diagnostics tab) shows what's using the memory.

@@ -1,0 +1,218 @@
+# Pod security (much as Kubernetes' Pod Security Standards judge it), secrets, images and RBAC.
+rules:
+  - id: privileged
+    title: Privileged container
+    category: security
+    severity: critical
+    target: podSpec
+    each: [ "containers[*]", "initContainers[*]" ]
+    when:
+      - path: securityContext.privileged
+        equals: true
+    message: "{name} runs privileged: it has full access to the node"
+    why: >-
+      A privileged container can do anything root on the node can: read every other pod's data, load kernel modules,
+      escape the container. If the app is compromised, so is the node.
+    fix: >-
+      Remove privileged: true, and add only the capabilities it actually needs (securityContext.capabilities.add).
+      Node agents that really need it belong in their own locked-down namespace.
+
+  - id: may-run-as-root
+    title: May run as root
+    category: security
+    severity: warning
+    target: podSpec
+    each: containers[*]
+    when:
+      - path: securityContext.runAsNonRoot
+        notEquals: true
+      - path: $.securityContext.runAsNonRoot
+        notEquals: true
+      - not:
+          any:
+            - path: securityContext.runAsUser
+              above: 0
+            - path: $.securityContext.runAsUser
+              above: 0
+    message: "Nothing stops {name} running as root (its image's USER decides)"
+    why: >-
+      Root in a container is root on the node's kernel, separated only by namespaces. A flaw in the app, or in the
+      container runtime, is much more serious when it runs as root.
+    fix: |
+      Run as a non-root user, and have Kubernetes refuse to start it as root:
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+
+  - id: privilege-escalation
+    title: Privilege escalation allowed
+    category: security
+    severity: info
+    target: podSpec
+    each: containers[*]
+    when:
+      - path: securityContext.allowPrivilegeEscalation
+        notEquals: false
+      - path: securityContext.privileged
+        notEquals: true                   # that's already "privileged"
+    message: "{name} can gain more privileges than it starts with (setuid binaries)"
+    why: Without allowPrivilegeEscalation false, a process can gain privileges through setuid programs in the image.
+    fix: |
+      securityContext:
+        allowPrivilegeEscalation: false
+
+  - id: dangerous-capabilities
+    title: Powerful capabilities added
+    category: security
+    severity: warning
+    target: podSpec
+    each: [ "containers[*]", "initContainers[*]" ]
+    when:
+      - path: securityContext.capabilities.add
+        containsAny: [ ALL, SYS_ADMIN, NET_ADMIN, SYS_PTRACE, SYS_MODULE, SYS_RAWIO, DAC_READ_SEARCH, BPF ]
+    message: "{name} adds {securityContext.capabilities.add}"
+    why: >-
+      These capabilities give much of root's power (SYS_ADMIN nearly all of it): reading other processes' memory,
+      changing the network, loading kernel code.
+    fix: Drop the ones it doesn't need; start from capabilities.drop [ ALL ] and add back only what it needs.
+
+  - id: writable-root-filesystem
+    title: Writable root filesystem
+    category: security
+    severity: info
+    target: podSpec
+    each: containers[*]
+    when:
+      - path: securityContext.readOnlyRootFilesystem
+        notEquals: true
+    message: "{name} can write to its image's files"
+    why: >-
+      An attacker who gets in can change the app's own files or drop tools into it. A read-only root filesystem
+      stops that; the app writes only to the volumes it's given.
+    fix: |
+      securityContext:
+        readOnlyRootFilesystem: true
+      (with an emptyDir volume mounted wherever it needs to write, such as /tmp)
+
+  - id: host-namespaces
+    title: Shares the node's namespaces
+    category: security
+    severity: warning
+    target: podSpec
+    when:
+      any:
+        - path: hostNetwork
+          equals: true
+        - path: hostPID
+          equals: true
+        - path: hostIPC
+          equals: true
+    message: Shares the node's network, processes or IPC
+    why: >-
+      hostNetwork sees (and can listen on) the node's network; hostPID sees every process on the node; hostIPC its
+      shared memory. Each breaks the isolation between the pod and the node.
+    fix: Remove hostNetwork, hostPID and hostIPC unless it's a node agent that needs them.
+
+  - id: host-path-volume
+    title: Mounts a path from the node
+    category: security
+    severity: warning
+    target: podSpec
+    each: volumes[*]
+    when:
+      - path: hostPath
+        exists: true
+    message: "Mounts {hostPath.path} from the node (volume {name})"
+    why: >-
+      A hostPath volume gives the pod the node's own files. Writable, or of the wrong path (/, /var/run, /etc), it's
+      a way out of the container.
+    fix: Use a PersistentVolumeClaim, a ConfigMap or an emptyDir instead; if it must stay, mount it readOnly.
+
+  - id: image-not-pinned
+    title: Image not pinned
+    category: security
+    severity: warning
+    target: podSpec
+    each: [ "containers[*]", "initContainers[*]" ]
+    when:
+      - path: image
+        matches: '^(?!.*@)(?:.*/)?[^/:]+(?::latest)?$'
+    message: "{name} uses {image}, which can change under it"
+    why: >-
+      With no tag, or :latest, a restart can pull a different image than the one tested: a surprise upgrade, or a
+      compromised image. Rollbacks don't roll the image back either.
+    fix: Use a version tag (nginx:1.27.3), or better a digest (nginx@sha256:...), which can't change.
+
+  - id: secret-in-env
+    title: Secret in a plain environment variable
+    category: security
+    severity: warning
+    target: podSpec
+    each: [ "containers[*].env[*]" ]
+    when:
+      - path: name
+        matches: '(?i)(passw|secret|token|api_?key|private_?key|credential|connection_?string)'
+      - path: value
+        exists: true
+    message: "{name} is set in the pod spec itself"
+    why: >-
+      A value written into the spec is readable by anyone who can read the Deployment (and is in your YAML files and
+      git history). A Secret can be locked down separately, and changed without editing the workload.
+    fix: |
+      Move it into a Secret and refer to it:
+        env:
+          - name: DATABASE_PASSWORD
+            valueFrom:
+              secretKeyRef: { name: my-app-secret, key: DATABASE_PASSWORD }
+
+  - id: cluster-admin-binding
+    title: Cluster admin granted
+    category: security
+    severity: warning
+    kinds: [ ClusterRoleBinding ]
+    when:
+      - path: roleRef.name
+        equals: cluster-admin
+      - path: metadata.name
+        notMatches: '^(system:|cluster-admin$)'
+    show: [ "subjects[*].kind" ]
+    message: "Gives cluster-admin to {subjects[*].name}"
+    why: cluster-admin can do anything in every namespace. A compromised subject with it is a compromised cluster.
+    fix: Bind a narrower ClusterRole (or a Role, in the namespaces it needs), with only the verbs and resources needed.
+
+  - id: wildcard-rbac
+    title: Role allows everything
+    category: security
+    severity: warning
+    kinds: [ ClusterRole, Role ]
+    each: rules[*]
+    when:
+      - path: verbs
+        containsAny: [ "*" ]
+      - path: resources
+        containsAny: [ "*" ]
+      - path: $object.metadata.name
+        notMatches: '^(system:|cluster-admin$)'
+    show: [ apiGroups ]
+    message: "Allows every verb on every resource (apiGroups {apiGroups})"
+    why: Wildcards grant whatever is added to the API later too, including Secrets and RBAC itself.
+    fix: List the resources and verbs it needs instead of "*".
+
+  - id: no-network-policy
+    title: No NetworkPolicy
+    category: security
+    severity: info
+    analyzer: no-network-policy
+    message: (from the analyzer)
+    why: >-
+      Without a NetworkPolicy, every pod in the cluster can reach every pod in the namespace. If one app is
+      compromised, nothing stops it from reaching the rest. (Policies only work with a network plugin that enforces
+      them, such as Calico or Cilium.)
+    fix: |
+      Start with a default deny for incoming traffic, then allow what's needed (Apply YAML has a template):
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata: { name: default-deny-ingress }
+        spec:
+          podSelector: {}
+          policyTypes: [ Ingress ]

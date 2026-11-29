@@ -57,6 +57,11 @@
         <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">This object has been deleted; showing its last known state.</FluentMessageBar>
     }
 
+    @if (!Deleted)
+    {
+        <InsightStrip Item="Item" Metrics="Metrics" />
+    }
+
     @if (_openAction is not null)
     {
         <ActionDialog Action="_openAction" Item="Item" Type="Type" ContextName="@ContextName" OnClose="OnActionClosed" />
