@@ -23,6 +23,8 @@ public abstract class UiTest : BunitContext
         Services.AddSingleton<InsightRulesService>();
         Services.AddSingleton<IKubernetesClientService>(new FakeClientService());
         Services.AddScoped<HistoryService>(); // page headings' back/forward
+        Services.AddSingleton<IExternalBrowser, NoBrowser>();
+        Services.AddSingleton<IClipboardService, NoClipboard>();
     }
 
     protected SettingsService Settings { get; } = new();
@@ -37,4 +39,21 @@ public abstract class UiTest : BunitContext
 
     protected void UseCluster(string context = "test") =>
         Services.AddSingleton<IClusterManager>(new FakeClusterManager(new KubeKeel.Api.GuardedKubeApi(context, Api, Guard, Log), context));
+}
+
+internal sealed class NoBrowser : IExternalBrowser
+{
+    public void Open(string url) { }
+    public void OpenFolder(string path) { }
+}
+
+internal sealed class NoClipboard : IClipboardService
+{
+    public string? Last { get; private set; }
+
+    public Task ToClipboardAsync(string value)
+    {
+        Last = value;
+        return Task.CompletedTask;
+    }
 }

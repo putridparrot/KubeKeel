@@ -55,6 +55,12 @@ public static class AppIdentity
         }
     }
 
+    /// <summary>
+    /// Installed from the Microsoft Store (an MSIX package): the Store keeps it up to date, so the app doesn't check
+    /// GitHub for releases. Set by the desktop host at start-up.
+    /// </summary>
+    public static bool IsStoreInstall { get; set; }
+
     /// <summary>The folder (in the user's home) for settings and window state.</summary>
     public const string DataFolderName = ".kubekeel";
 
@@ -89,6 +95,11 @@ public static class AppIdentity
         }
     }
 
-    /// <summary>"~/.kubekeel/settings.json", for telling users where something is kept.</summary>
-    public static string DisplayPath(string fileName) => $"~/{DataFolderName}/{fileName}";
+    /// <summary>
+    /// Where something is kept, as people on this system write it: "%USERPROFILE%\.kubekeel\settings.json" on
+    /// Windows (it can be pasted into Explorer), "~/.kubekeel/settings.json" elsewhere.
+    /// </summary>
+    public static string DisplayPath(string fileName) => OperatingSystem.IsWindows()
+        ? $@"%USERPROFILE%\{DataFolderName}\{fileName.Replace('/', '\\')}"
+        : $"~/{DataFolderName}/{fileName}";
 }

@@ -213,6 +213,9 @@
                 <section id="events">
                     <h2>Events</h2>
                     <p>The cluster's events, live: warnings only by default, each linking to the object it's about. Filter by reason, message or object.</p>
+                    <figure>
+                        <div class="window"><img src="img/screens/events.webp" width="3360" height="2100" loading="lazy" alt="The Events page: recent warnings with their reason, object and message"></div>
+                    </figure>
                 </section>
 
                 <!-- ============================================================================================ -->
@@ -253,6 +256,9 @@
                     <p><b>Port forward</b> on a pod, Service or workload listens on <code>127.0.0.1</code> and tunnels to it, like
                         <code>kubectl port-forward</code>. For a Service or workload, a ready pod is picked for each connection, so a forward survives restarts.
                         <b>Port Forwards</b> in the header lists the running ones (its badge counts them), with open and stop.</p>
+                    <figure>
+                        <div class="window"><img src="img/screens/port-forwards.webp" width="3360" height="2100" loading="lazy" alt="The Port Forwards page with a forward to a Service running"></div>
+                    </figure>
                 </section>
 
                 <!-- ============================================================================================ -->
@@ -303,7 +309,10 @@
                     <h2>Settings and troubleshooting</h2>
                     <p>Settings (⚙ in the header): theme; labels on the header buttons; revealing the current list in the navigation; what the details
                         panel does when you change type; checking for updates (asks GitHub for the latest release; nothing about you is sent); the connect
-                        timeout; which terminal the terminal button opens.</p>
+                        timeout; which terminal the terminal button opens; and which page opens at start-up (the Overview, or the one you were last on).</p>
+                    <figure>
+                        <div class="window"><img src="img/screens/settings.webp" width="3360" height="2100" loading="lazy" alt="The Settings dialog"></div>
+                    </figure>
                     <h3>Something's wrong?</h3>
                     <ul>
                         <li><b>A cluster won't connect:</b> the Clusters page says why. For cloud clusters, see <a href="#clusters">signing in</a>.</li>
@@ -348,7 +357,7 @@
 
     <footer class="site-footer">
         <span class="brand small"><svg class="logo" width="20" height="20" aria-hidden="true"><use href="#logo"/></svg> <span data-name>KubeKeel</span></span>
-        <span><a href="index.html">Home</a> · MIT licensed · <a data-repo="" href="https://github.com/putridparrot/KubeKeel" data-repo-text>github.com/putridparrot/KubeKeel</a></span>
+        <span><a href="index.html">Home</a> · <a href="privacy.html">Privacy</a> · MIT licensed · <a data-repo="" href="https://github.com/putridparrot/KubeKeel" data-repo-text>github.com/putridparrot/KubeKeel</a></span>
         <span class="muted">Kubernetes is a trademark of the Linux Foundation. <span data-name>KubeKeel</span> is an independent project.</span>
     </footer>
 </body>

@@ -84,6 +84,29 @@ internal static class Shots
             await p.ClickAsync(".ch-table tbody tr", "orders-worker");
         }),
 
+        // live events, warnings by default
+        new("events", "/events", p => p.WaitForAsync("document.querySelector('.content tbody tr, .content tr td')", "the events"), Settle: 2000),
+
+        // a forward to the storefront Service, then the page that lists it
+        new("port-forwards", "/r/core/v1/services", async p =>
+        {
+            await p.PickRowAsync("storefront");
+            await p.ClickAsync(".drawer-actions fluent-button", "Port forward");
+            await p.WaitForAsync("document.querySelector('.action-dialog')", "the port-forward dialog");
+            await p.ClickAsync(".action-dialog fluent-button", "Start");
+            await p.WaitForAsync("(document.querySelector('.action-dialog')?.textContent || '').includes('Forwarding')", "the forward to start");
+            await p.OpenAsync("/port-forwards");
+            await p.WaitForAsync("document.querySelector('.content table')", "the forwards list");
+        }),
+
+        // Settings, over the Overview
+        new("settings", "/overview", async p =>
+        {
+            await p.WaitForAsync("document.querySelector('.ov h4')", "the overview");
+            await p.EvalAsync("[...document.querySelectorAll('fluent-button')].find(b => b.getAttribute('title') === 'Settings').click()");
+            await p.WaitForAsync("document.querySelector('.action-dialog .setting')", "the settings");
+        }, Settle: 1200),
+
         // a template's values asked for before it's inserted
         new("templates", "/apply?template=deployment", p => p.WaitForAsync("document.querySelector('.action-dialog fluent-text-field')", "the template form"), Settle: 2500),
     ];
@@ -105,6 +128,8 @@ internal sealed class Page(Cdp cdp, string baseUrl)
     }
 
     public Task WaitForAsync(string condition, string what) => cdp.WaitForAsync(condition, Wait, what);
+
+    public Task EvalAsync(string expression) => cdp.EvalAsync(expression);
 
     /// <summary>Clicks the first element matching <paramref name="selector"/> whose text contains <paramref name="text"/>.</summary>
     public async Task ClickAsync(string selector, string text)

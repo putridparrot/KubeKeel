@@ -69,6 +69,12 @@ public sealed record AppSettings
     /// <summary>With DebugImage = "custom": the image reference (e.g. from your own registry, ideally pinned by @sha256: digest).</summary>
     public string? DebugImageCustom { get; init; }
 
+    /// <summary>On start-up, open the page last shown (when it's on the same cluster) instead of the Overview.</summary>
+    public bool OpenLastPage { get; init; }
+
+    /// <summary>The page last shown (its path and query), kept while <see cref="OpenLastPage"/> is on.</summary>
+    public string? LastPage { get; init; }
+
     /// <summary>Contexts KubeKeel won't change (production, say) unless changes are allowed for a while from the header.</summary>
     public IReadOnlyList<string> ProtectedContexts { get; init; } = [];
 
@@ -99,6 +105,8 @@ public sealed record AppSettings
         InsightsIncludeSystem == other.InsightsIncludeSystem &&
         DisabledInsights.SequenceEqual(other.DisabledInsights) &&
         ProtectedContexts.SequenceEqual(other.ProtectedContexts) &&
+        OpenLastPage == other.OpenLastPage &&
+        LastPage == other.LastPage &&
         Namespaces.Count == other.Namespaces.Count &&
         Namespaces.All(p => other.Namespaces.TryGetValue(p.Key, out var value) && value == p.Value);
 

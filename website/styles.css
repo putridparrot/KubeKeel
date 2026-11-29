@@ -168,21 +168,24 @@ h1 .accent {
 
 .caption { text-align: center; color: var(--muted); font-size: 13px; margin: 16px 0 0; }
 
-/* the tour: a list of screens beside the selected one */
-.tour { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 24px; align-items: start; }
-.tour-tabs { display: flex; flex-direction: column; gap: 8px; }
+/* the tour: a row of screen names above the selected one (13 screens beside it would push the picture off screen),
+   with the selected one's description between them */
+.tour { display: flex; flex-direction: column; gap: 18px; }
+.tour-tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .tour-tabs button {
-    text-align: left; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px;
     background: var(--panel); color: var(--muted); font: 13.5px/1.45 var(--sans); cursor: pointer;
     transition: border-color 0.15s, background 0.15s;
 }
-.tour-tabs button b { display: block; color: var(--text); font-size: 15px; margin-bottom: 2px; }
+.tour-tabs button b { color: var(--text); font-size: 14px; font-weight: 600; }
+.tour-tabs button span { display: none; } /* shown as the caption instead */
+#tour-view { display: flex; flex-direction: column; }
 .tour-tabs button:hover { border-color: color-mix(in srgb, var(--accent-hi) 55%, transparent); }
 .tour-tabs button[aria-selected="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
 .tour-tabs button[aria-selected="true"] b { color: var(--accent-hi); }
 .tour-tabs button:focus-visible, .theme-switch button:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 2px; }
 .tour .window { box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px color-mix(in srgb, var(--accent-hi) 12%, transparent); }
-.tour-caption { display: none; margin: 12px 0 0; color: var(--muted); font-size: 14px; }
+.tour-caption { order: -1; margin: 0 auto 14px; max-width: 46em; min-height: 1.5em; text-align: center; color: var(--muted); font-size: 15px; }
 
 /* ---------- sections ---------- */
 
@@ -241,13 +244,8 @@ h2 { font-size: clamp(26px, 3.4vw, 38px); line-height: 1.15; margin: 0 0 28px; l
     .hero, .split { grid-template-columns: minmax(0, 1fr); }
     .features { grid-template-columns: repeat(2, 1fr); }
     .installs { grid-template-columns: 1fr; }
-    /* the screen list becomes a row of names above the picture, with the selected one's text under it */
-    .tour { grid-template-columns: minmax(0, 1fr); }
-    .tour-tabs { flex-direction: row; flex-wrap: wrap; }
-    .tour-tabs button { padding: 7px 12px; }
-    .tour-tabs button b { font-size: 13.5px; margin: 0; }
-    .tour-tabs button span { display: none; }
-    .tour-caption { display: block; }
+    .tour-tabs button { padding: 6px 12px; }
+
 }
 
 @media (max-width: 620px) {

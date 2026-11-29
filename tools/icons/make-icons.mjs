@@ -39,6 +39,28 @@ images.forEach(({ size, png }, i) => {
 writeFileSync(join(desktop, "appicon.ico"), Buffer.concat([header, ...images.map(i => i.png)]));
 writeFileSync(join(desktop, "appicon.png"), images.at(-1).png);
 
+// the Microsoft Store package's logos (tools/packaging/msix): square ones, plus the wide tile with the icon centred
+const assets = join(root, "tools", "packaging", "msix", "Assets");
+mkdirSync(assets, { recursive: true });
+const centred = (width, height, size) => {
+    const icon = render(appIcon, size).toString("base64");
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
+        `<image x="${(width - size) / 2}" y="${(height - size) / 2}" width="${size}" height="${size}" href="data:image/png;base64,${icon}"/></svg>`;
+    return new Resvg(svg).render().asPng();
+};
+const store = {
+    "StoreLogo.png": render(appIcon, 50),
+    "Square44x44Logo.png": render(appIcon, 44),
+    "Square150x150Logo.png": render(appIcon, 150),
+    "Wide310x150Logo.png": centred(310, 150, 120),
+    // the taskbar and Start menu use these without a tile behind them ("unplated"), at each size Windows asks for
+    ...Object.fromEntries([16, 24, 32, 48, 256].map(size =>
+        [`Square44x44Logo.targetsize-${size}_altform-unplated.png`, render(appIcon, size)]))
+};
+for (const [name, png] of Object.entries(store)) {
+    writeFileSync(join(assets, name), png);
+}
+
 // previews (not committed): the mark and the icon at a few sizes, to check how they read when small
 const previews = join(here, "preview");
 mkdirSync(previews, { recursive: true });

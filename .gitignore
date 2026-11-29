@@ -401,3 +401,6 @@ FodyWeavers.xsd
 /CodeGenerator/CodeGenerator/.Generated
 /.idea
 /BACKLOG.md
+
+# packages built locally (tools/packaging)
+dist/

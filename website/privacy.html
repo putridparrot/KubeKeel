@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- KubeKeel's privacy policy (the Microsoft Store listing links here). Keep it true to what the app does. -->
+<html lang="en" data-default-name="KubeKeel" data-accent="amber">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>KubeKeel · Privacy</title>
+    <meta name="description" content="KubeKeel's privacy policy: it collects nothing, and talks only to your clusters and, optionally, GitHub for updates.">
+    <meta name="theme-color" content="#08090b">
+    <link rel="icon" type="image/svg+xml" href="img/kubekeel.svg">
+    <link rel="stylesheet" href="styles.css">
+    <script src="site.js" defer></script>
+</head>
+<body>
+    <div class="grid-bg" aria-hidden="true"></div>
+
+    <header class="site-nav">
+        <a class="brand" href="index.html"><img src="img/kubekeel.svg" width="30" height="30" alt=""> <span data-name>KubeKeel</span></a>
+        <nav aria-label="Site">
+            <a href="index.html#features">Features</a>
+            <a href="guide.html">Guide</a>
+            <a class="nav-gh" data-repo="" href="https://github.com/putridparrot/KubeKeel">GitHub ↗</a>
+        </nav>
+    </header>
+
+    <main>
+        <div class="guide" style="grid-template-columns: minmax(0, 1fr); max-width: 820px">
+            <div class="guide-body">
+                <p class="kicker">// privacy</p>
+                <h1>Privacy</h1>
+                <p class="lead small"><span data-name>KubeKeel</span> collects nothing about you. There are no accounts, analytics, telemetry or ads.</p>
+
+                <section>
+                    <h2>What it connects to</h2>
+                    <ul>
+                        <li><b>Your Kubernetes clusters</b>, the ones in your kubeconfig, with your own credentials, when you use them. Nothing goes anywhere else.</li>
+                        <li><b>Sign-in tools your kubeconfig names</b> (such as <code>kubelogin</code> or <code>aws</code>), which it runs as kubectl would. They talk to your cloud provider, as they do for kubectl.</li>
+                        <li><b>GitHub</b>, to check for a newer release, every 12 hours, if that's turned on in Settings (it's off in the Microsoft Store version, which the Store keeps up to date). That request carries no information about you or your clusters.</li>
+                    </ul>
+                </section>
+
+                <section>
+                    <h2>What it keeps, on your computer only</h2>
+                    <p>In <code>~/.kubekeel</code> in your home folder: its settings, a log of the changes it has made to your clusters (never the
+                        contents of Secrets), its own log file (a week's worth, with tokens and passwords blanked out), and any rules, templates or
+                        recipes you add. None of it is sent anywhere. <b>Copy diagnostics</b> in Settings puts a report on your clipboard, for you to
+                        share if you choose; it leaves out cluster names, servers and credentials.</p>
+                </section>
+
+                <section>
+                    <h2>Contact</h2>
+                    <p>Questions about this policy: open an issue on <a data-repo="/issues" href="https://github.com/putridparrot/KubeKeel/issues">GitHub</a>.</p>
+                    <p class="fine">Last updated: 29 November 2026.</p>
+                </section>
+            </div>
+        </div>
+    </main>
+
+    <footer class="site-footer">
+        <span><a href="index.html">Home</a> · <a href="guide.html">User guide</a> · MIT licensed</span>
+        <span class="muted">Kubernetes is a trademark of the Linux Foundation. <span data-name>KubeKeel</span> is an independent project.</span>
+    </footer>
+</body>
+</html>

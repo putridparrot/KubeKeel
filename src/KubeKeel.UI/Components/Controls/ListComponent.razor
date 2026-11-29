@@ -1,4 +1,4 @@
-﻿@using KubeKeel.Utils
+@using KubeKeel.Utils
 @inject IDialogService DialogService
 @inject IClipboardService ClipboardService
 
@@ -8,7 +8,7 @@
     <FluentButton Id="RefreshButton" OnClick="@OnRefresh">
         <FluentIcon Icon="Icons.Regular.Size16.ArrowClockwise"></FluentIcon>
     </FluentButton>
-    <FluentTooltip Anchor="RefreshButton">Refresh</FluentTooltip>
+    <FluentTooltip Anchor="RefreshButton">@RefreshTitle</FluentTooltip>
 
     @Actions
 
@@ -47,6 +47,9 @@
     [Parameter] public bool IsCluster { get; set; } = false;
     [Parameter] public RenderFragment? Actions { get; set; }
     [Parameter] public EventCallback OnRefresh { get; set; }
+
+    /// <summary>What Refresh does here (resource lists are live, so it isn't "load the latest").</summary>
+    [Parameter] public string RefreshTitle { get; set; } = "Refresh";
 
     /// <summary>Show the "view as YAML" button (views with a details drawer have a YAML tab instead).</summary>
     [Parameter] public bool ShowYaml { get; set; } = true;

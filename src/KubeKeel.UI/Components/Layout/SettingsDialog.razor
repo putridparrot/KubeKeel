@@ -1,3 +1,4 @@
+@inject NavigationManager Navigation
 @inject ISettingsService Settings
 @inject ITerminalLauncher Terminals
 
@@ -13,6 +14,16 @@
                 <FluentRadio Value="ThemeMode.System">Follow the system</FluentRadio>
                 <FluentRadio Value="ThemeMode.Light">Light</FluentRadio>
                 <FluentRadio Value="ThemeMode.Dark">Dark</FluentRadio>
+            </FluentRadioGroup>
+        </section>
+
+        <section class="setting">
+            <div class="setting-name">On start, open</div>
+            <FluentRadioGroup TValue="bool" Value="@Current.OpenLastPage"
+                              ValueChanged="@(v => Settings.Update(s => s with { OpenLastPage = v, LastPage = v ? "/" + Navigation.ToBaseRelativePath(Navigation.Uri) : null }))"
+                              Orientation="Orientation.Horizontal" Name="start-page">
+                <FluentRadio Value="false">The Overview</FluentRadio>
+                <FluentRadio Value="true">The page I was last on</FluentRadio>
             </FluentRadioGroup>
         </section>
 
@@ -39,9 +50,17 @@
         </section>
 
         <section class="setting">
-            <FluentSwitch Value="@Current.CheckForUpdates" ValueChanged="@(v => Settings.Update(s => s with { CheckForUpdates = v }))"
-                          Label="Check for updates" />
-            <div class="setting-hint">Asks GitHub for the latest release every 12 hours (nothing about you or your clusters is sent) and shows a newer one in the status bar.</div>
+            @if (AppIdentity.IsStoreInstall)
+            {
+                <div class="setting-name">Updates</div>
+                <div class="setting-hint">Installed from the Microsoft Store, which keeps it up to date.</div>
+            }
+            else
+            {
+                <FluentSwitch Value="@Current.CheckForUpdates" ValueChanged="@(v => Settings.Update(s => s with { CheckForUpdates = v }))"
+                              Label="Check for updates" />
+                <div class="setting-hint">Asks GitHub for the latest release every 12 hours (nothing about you or your clusters is sent) and shows a newer one in the status bar.</div>
+            }
         </section>
 
         <section class="setting">
@@ -86,11 +105,11 @@
             </div>
             <div class="setting-hint">
                 For a bug report: the app, OS, tools and the recent log (shown before it's copied; no names, servers or credentials).
-                The log is kept in @AppIdentity.DisplayPath("logs") for a week.
+                The log is kept in <PathLink Name="logs" /> for a week.
             </div>
         </section>
 
-        <div class="setting-hint">Changes apply straight away and are saved in @AppIdentity.DisplayPath("settings.json").</div>
+        <div class="setting-hint">Changes apply straight away and are saved in <PathLink Name="settings.json" />.</div>
 
         <div class="buttons">
             <FluentButton Appearance="Appearance.Accent" OnClick="Close">Done</FluentButton>

@@ -97,6 +97,21 @@ jobs:
         New-Item -ItemType Directory -Force dist | Out-Null
         Compress-Archive -Path publish/${{ matrix.rid }}/* -DestinationPath "dist/KubeKeel-${{ steps.version.outputs.version }}-${{ matrix.rid }}.zip"
 
+    # the Microsoft Store package, for releases: unsigned (the Store signs it), so it's its own artifact to upload in
+    # Partner Center, not attached to the GitHub release (it can't be installed from there)
+    - name: Package (Microsoft Store)
+      if: startsWith(matrix.rid, 'win') && startsWith(github.ref, 'refs/tags/v')
+      shell: pwsh
+      run: ./tools/packaging/build-msix.ps1 -Version "${{ steps.version.outputs.version }}" -PublishDir publish/${{ matrix.rid }} -OutDir store
+
+    - name: Upload the Store package
+      if: startsWith(matrix.rid, 'win') && startsWith(github.ref, 'refs/tags/v')
+      uses: actions/upload-artifact@v4
+      with:
+        name: store-msix
+        path: store/*.msix
+        retention-days: 90
+
     - name: Package (Linux)
       if: startsWith(matrix.rid, 'linux')
       run: |
@@ -251,6 +266,7 @@ jobs:
       uses: actions/download-artifact@v4
       with:
         path: dist
+        pattern: KubeKeel-*   # the platforms' packages, not the Store's (store-msix)
         merge-multiple: true
 
     - name: Create the release

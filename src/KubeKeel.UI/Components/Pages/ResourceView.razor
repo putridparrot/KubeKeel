@@ -27,13 +27,10 @@ else
     var watcher = _lease.Watcher;
 
     <ListComponent Title="@_type.Title" IsLoading="@(watcher.Status == WatcherStatus.Starting)" KubectlHint="@KubectlHint"
-                   Selected="@_selected" ShowYaml="false" OnRefresh="Refresh">
+                   Selected="@_selected" ShowYaml="false" OnRefresh="Refresh"
+                   RefreshTitle="Read the list again from the server. It updates live already: this is for when something looks out of date, or after your permissions change.">
         <Actions>
-            @* the namespace is picked in the header and applies to every view *@
-            @if (_type.Namespaced)
-            {
-                <span class="ns-scope" title="Change the namespace in the header">@(_namespace is null ? "All namespaces" : $"Namespace: {_namespace}")</span>
-            }
+            @* the namespace is in the header (it applies to every view), so it isn't repeated here *@
 
             <FilterBox OnChanged="OnFilterChanged" Placeholder="Filter by name..." />
             @if (_showHealth)
@@ -81,7 +78,7 @@ else
                 </FluentMessageBar>
             }
 
-            <div class="resource-split" tabindex="-1" @onkeydown="OnKeyDown">
+            <div class="resource-split @(_maximized && _selected is not null ? "maximized" : "")" tabindex="-1" @onkeydown="OnKeyDown">
                 <div class="resource-grid">
                     <FluentDataGrid @key="@GridKey" TGridItem="KubeObject" Items="@_items" ItemKey="@(o => o.Key)"
                                     Virtualize="true" ItemSize="34" GenerateHeader="GenerateHeaderOption.Sticky"
@@ -131,6 +128,7 @@ else
                         }
                         <DetailsDrawer Item="_selected" Type="@(_pinned?.Type ?? _type)" ContextName="@(_context!)" Columns="@(_pinned?.Columns ?? _columns)"
                                        Discovery="_discovery" Deleted="_selectedDeleted" OnClose="CloseDetails"
+                                       Maximized="_maximized" OnToggleMaximized="@(() => _maximized = !_maximized)"
                                        Metrics="@(_pinned is null ? MetricsFor(_selected.Key) : null)" MetricsAvailable="@(_discovery?.Types.Any(t => t.Group == ResourceMetrics.Group) == true)" />
                     </div>
                 }
@@ -169,6 +167,10 @@ else
         border-radius: 3px;
         margin: 0 2px;
     }
+
+    /* the details maximised: the list and splitter hidden, the panel across the page (over the splitter's width) */
+    .resource-split.maximized .resource-grid, .resource-split.maximized .splitter { display: none; }
+    .resource-split.maximized .details-panel { flex: 1; width: auto !important; }
 
     .splitter:hover {
         background: var(--accent-fill-rest);
@@ -250,6 +252,7 @@ else
     private string _filter = string.Empty;
     private string? _error;
     private ElementReference _splitter;
+    private bool _maximized; // the details panel across the page
     private ElementReference _panel;
     private bool _splitterAttached;
     private readonly CancellationTokenSource _disposed = new();
@@ -744,6 +747,7 @@ else
     private void CloseDetails()
     {
         Unpin();
+        _maximized = false; // the list comes back with the panel gone
         _selected = null;
         _selectedDeleted = false;
         RememberSelection();
