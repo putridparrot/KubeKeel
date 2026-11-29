@@ -2,7 +2,8 @@ name: KubeKeel Build
 
 # Builds and tests on Windows and Linux, and packages the app:
 #   Windows: KubeKeel-<version>-win-x64.zip
-#   Linux:   KubeKeel-<version>-linux-x64.tar.gz   (needs WebKitGTK: libwebkit2gtk-4.1-0)
+#   Linux:   kubekeel_<version>_amd64.deb (Debian 13+, Ubuntu 24.04+: apt installs WebKitGTK and the rest with it)
+#            KubeKeel-<version>-linux-x64.tar.gz (other distros with glibc 2.38+; needs WebKitGTK 4.1 and libnotify)
 #   macOS:   KubeKeel-<version>-osx-arm64.zip / -osx-x64.zip, each holding KubeKeel.app (ad-hoc signed, not notarized)
 #
 # macOS runners are slow and (on private repos) billed at 10x, and the tests don't depend on the OS, so the macOS
@@ -104,6 +105,19 @@ jobs:
         # a top-level KubeKeel/ folder, so extracting doesn't scatter files
         tar -C publish -czf "dist/KubeKeel-${{ steps.version.outputs.version }}-${{ matrix.rid }}.tar.gz" \
           --transform 's,^${{ matrix.rid }},KubeKeel,' ${{ matrix.rid }}
+
+    # the Depends line comes from what the app's native libraries link against, so they're installed here first
+    - name: Package (Linux .deb)
+      if: startsWith(matrix.rid, 'linux')
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq dpkg-dev libwebkit2gtk-4.1-0 libnotify4 > /dev/null
+        bash tools/packaging/build-deb.sh publish/${{ matrix.rid }} "${{ steps.version.outputs.version }}" dist
+
+    # on a clean Ubuntu 24.04: apt must find every dependency, and the app must start (under a virtual display)
+    - name: Smoke-test the .deb
+      if: startsWith(matrix.rid, 'linux')
+      run: docker run --rm -v "$PWD:/src" -w /src ubuntu:24.04 bash tools/packaging/smoke-test-deb.sh dist/kubekeel_*.deb
 
     - name: Upload package
       uses: actions/upload-artifact@v4

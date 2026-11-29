@@ -11,7 +11,9 @@ KubeKeel is a Blazor desktop app hosted in [Photino](https://www.tryphotino.io/)
 
 - **Windows** – uses WebView2, which ships with Windows 10/11.
 - **macOS** – uses WKWebView, nothing extra to install.
-- **Linux** – needs WebKitGTK, e.g. `sudo apt install libwebkit2gtk-4.1-0` on Debian/Ubuntu.
+- **Linux** – uses WebKitGTK; needs glibc 2.38 or later (Ubuntu 24.04+, Debian 13+, Fedora 39+). On Debian/Ubuntu the
+  `.deb` installs everything it needs: `sudo apt install ./kubekeel_<version>_amd64.deb`. Elsewhere, install WebKitGTK 4.1
+  and libnotify, then run the app from the `.tar.gz`.
 
 # Building and running
 
@@ -29,13 +31,14 @@ dotnet publish src/KubeKeel.Desktop -c Release -r linux-x64 --self-contained
 
 ## Packages and releases
 
-The GitHub Actions workflow (`.github/workflows/dotnet-desktop.yml`) builds and tests on Windows, Linux and macOS
-and packages the app for each:
+The GitHub Actions workflow (`.github/workflows/dotnet-desktop.yml`) builds and tests on Windows and Linux, and
+packages the app for each platform (macOS for releases and on demand):
 
 | Platform | Package | Notes |
 |---|---|---|
 | Windows | `KubeKeel-<version>-win-x64.zip` | unzip and run `KubeKeel.exe` |
-| Linux | `KubeKeel-<version>-linux-x64.tar.gz` | needs WebKitGTK (`libwebkit2gtk-4.1-0`) |
+| Debian / Ubuntu | `kubekeel_<version>_amd64.deb` | Debian 13+ / Ubuntu 24.04+; `sudo apt install ./kubekeel_<version>_amd64.deb` installs WebKitGTK and the rest; then `kubekeel` or the app menu |
+| Other Linux | `KubeKeel-<version>-linux-x64.tar.gz` | glibc 2.38+; needs WebKitGTK 4.1 and libnotify (e.g. Fedora: `sudo dnf install webkit2gtk4.1 libnotify`) |
 | macOS | `KubeKeel-<version>-osx-arm64.zip`, `-osx-x64.zip` | `KubeKeel.app`; not notarized yet, so the first time: open it, then System Settings → Privacy & Security → **Open Anyway** |
 
 Every run uploads the packages as workflow artifacts (kept 14 days). To make a release, push a version tag:

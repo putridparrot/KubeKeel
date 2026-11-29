@@ -126,6 +126,14 @@ h1 .accent {
 .t-bad { color: var(--bad); }
 .t-ok { color: var(--ok); }
 .t-note { color: #e9a3ab; } /* the detail under a ✗: the same problem, quieter */
+/* a click in the app (not a shell line): a pill, so the demo reads as "this click → that kubectl" */
+.t-click {
+    display: inline-block; padding: 0 6px; margin-right: 6px; border-radius: 4px;
+    background: rgba(124, 158, 255, 0.16); color: #9db4ff; font-weight: 600;
+}
+.hero-demo { margin: 0; min-width: 0; }
+.hero-demo-caption { margin-top: 10px; font-size: 13px; color: var(--muted); text-align: center; }
+.hero-demo-caption a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 
 /* lines appear one after another, like a session being typed */
 .t-line { opacity: 0; animation: line-in 0.35s ease forwards; }
