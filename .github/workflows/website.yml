@@ -22,6 +22,10 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # shows each deploy under the repository's Deployments, linking to the live site
+    environment:
+      name: production
+      url: https://www.kubekeel.com
     steps:
     - name: Checkout
       uses: actions/checkout@v4
