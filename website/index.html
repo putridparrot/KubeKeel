@@ -304,11 +304,15 @@
         <section id="install" class="section">
             <p class="kicker">// install</p>
             <h2>Up and running in a minute.</h2>
-            <p class="lead small">Download the package for your system from the <a data-repo="/releases/latest" href="https://github.com/putridparrot/KubeKeel/releases/latest">latest release</a>. <span data-name>KubeKeel</span> reads <code>~/.kube/config</code>, so if kubectl works, it does too.</p>
+            <p class="lead small">On Windows, install it from the Microsoft Store. Otherwise, download the package for your system from the <a data-repo="/releases/latest" href="https://github.com/putridparrot/KubeKeel/releases/latest">latest release</a>. <span data-name>KubeKeel</span> reads <code>~/.kube/config</code>, so if kubectl works, it does too.</p>
             <div class="installs">
                 <article>
                     <h3><span class="os">⊞</span> Windows</h3>
-                    <p>Unzip the <code>win-x64.zip</code> package and run the app. It uses WebView2, built into Windows 10 and 11.</p>
+                    <p>Get it from the Microsoft Store, which keeps it up to date:</p>
+                    <p><a href="https://apps.microsoft.com/detail/9PP44RHMVFRQ?mode=direct"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get it from Microsoft"></a></p>
+                    <p>Or with winget:</p>
+                    <div class="code"><code>winget install --id 9PP44RHMVFRQ --source msstore</code><button class="copy" data-copy="winget install --id 9PP44RHMVFRQ --source msstore" aria-label="Copy">copy</button></div>
+                    <p>Without the Store: unzip the <code>win-x64.zip</code> package from the release and run the app. It uses WebView2, built into Windows 10 and 11.</p>
                 </article>
                 <article>
                     <h3><span class="os">⌘</span> macOS</h3>

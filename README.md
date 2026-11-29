@@ -41,11 +41,37 @@ The [user guide](website/guide.html) covers every page. Formats for your own fil
 
 KubeKeel is a Blazor desktop app hosted in [Photino](https://www.tryphotino.io/), so it runs on **Windows, macOS and Linux** using the operating system's own web view.
 
-- **Windows** – uses WebView2, which ships with Windows 10/11.
+- **Windows** – uses WebView2, which ships with Windows 10/11. Install it from the
+  [Microsoft Store](https://apps.microsoft.com/detail/9PP44RHMVFRQ), which keeps it up to date, or with winget:
+  `winget install --id 9PP44RHMVFRQ --source msstore`. Without the Store, unzip the `win-x64.zip` from the
+  [latest release](https://github.com/putridparrot/KubeKeel/releases/latest) and run the app.
 - **macOS** – uses WKWebView, nothing extra to install.
 - **Linux** – uses WebKitGTK; needs glibc 2.38 or later (Ubuntu 24.04+, Debian 13+, Fedora 39+). On Debian/Ubuntu the
-  `.deb` installs everything it needs: `sudo apt install ./kubekeel_<version>_amd64.deb`. Elsewhere, install WebKitGTK 4.1
+  `.deb` installs everything it needs (see [Installing on Debian / Ubuntu](#installing-on-debian--ubuntu)). Elsewhere, install WebKitGTK 4.1
   and libnotify, then run the app from the `.tar.gz`.
+
+## Installing on Debian / Ubuntu
+
+Debian 13+ and Ubuntu 24.04+ (and derivatives such as Linux Mint 22 and Pop!_OS 24.04). The `.deb` from the
+[latest release](https://github.com/putridparrot/KubeKeel/releases/latest) installs with apt, which brings in WebKitGTK
+and everything else it needs:
+
+```
+# download the latest release's .deb
+curl -s https://api.github.com/repos/putridparrot/KubeKeel/releases/latest \
+  | grep -o 'https://[^"]*_amd64\.deb' | head -1 | xargs curl -LO
+
+# install it (apt-get works the same: sudo apt-get install ./kubekeel_*_amd64.deb)
+sudo apt install ./kubekeel_*_amd64.deb
+```
+
+The `./` matters: it tells apt to install the file rather than look for a package called `kubekeel` in its sources.
+Then start **KubeKeel** from the app menu, or run `kubekeel`. It's installed in `/opt/kubekeel`.
+
+- **Update**: download the newer `.deb` the same way and install it the same way; apt replaces the old version.
+- **Remove**: `sudo apt remove kubekeel` (your settings in `~/.kubekeel` are left; delete the folder to remove them too).
+
+KubeKeel isn't in an apt repository yet, so `apt upgrade` doesn't update it: install each new release's `.deb`.
 
 Cloud clusters that sign in through a credential plugin (`kubelogin` for AKS, `aws eks get-token`, `gke-gcloud-auth-plugin`)
 work as they do with kubectl; when a sign-in fails, the app says what the plugin said and what to do.
@@ -87,7 +113,8 @@ git push origin v0.2.0
 ```
 
 The packages are then versioned `0.2.0` and attached to a new GitHub Release (a tag with a suffix, such as
-`v0.2.0-beta.1`, makes a pre-release). The same tag redeploys the website (`.github/workflows/website.yml`).
+`v0.2.0-beta.1`, makes a pre-release). The same tag redeploys the website (`.github/workflows/website.yml`) and builds
+the Microsoft Store package: see [MS-STORE.md](MS-STORE.md) for submitting it and trying a release.
 
 ## Projects
 
