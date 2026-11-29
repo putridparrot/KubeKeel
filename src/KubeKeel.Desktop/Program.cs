@@ -14,7 +14,7 @@ internal static class Program
         AppIdentity.MoveDataFolderFromPreviousName();
 
         // Serve _content/* from the static web assets manifest when running from a build output
-        var fileProvider = StaticWebAssetsFileProvider.Create(Path.Combine(AppContext.BaseDirectory, "wwwroot"));
+        var fileProvider = StaticWebAssetsFileProvider.Create(WebRoot());
         var builder = PhotinoBlazorAppBuilder.CreateDefault(fileProvider, args);
 
         builder.Services.AddLogging(logging =>
@@ -71,5 +71,14 @@ internal static class Program
         };
 
         app.Run();
+    }
+
+    // Next to the executable, except in a macOS app bundle: there the web assets live in Contents/Resources, since
+    // codesign rejects anything but code in Contents/MacOS (it reads folders like _content/KubeKeel.UI as bundles)
+    private static string WebRoot()
+    {
+        var beside = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+        var bundled = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Resources", "wwwroot"));
+        return !Directory.Exists(beside) && Directory.Exists(bundled) ? bundled : beside;
     }
 }

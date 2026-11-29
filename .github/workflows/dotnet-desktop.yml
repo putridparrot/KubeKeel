@@ -1,9 +1,14 @@
 name: KubeKeel Build
 
-# Builds and tests on Windows, Linux and macOS, and packages the app for each:
+# Builds and tests on Windows and Linux, and packages the app:
 #   Windows: KubeKeel-<version>-win-x64.zip
 #   Linux:   KubeKeel-<version>-linux-x64.tar.gz   (needs WebKitGTK: libwebkit2gtk-4.1-0)
 #   macOS:   KubeKeel-<version>-osx-arm64.zip / -osx-x64.zip, each holding KubeKeel.app (ad-hoc signed, not notarized)
+#
+# macOS runners are slow and (on private repos) billed at 10x, and the tests don't depend on the OS, so the macOS
+# packages are only built for v* tags (releases), when the workflow is run by hand (Actions → KubeKeel Build →
+# Run workflow), and for pull requests labelled "macos": not for every push and pull request.
+#
 # Every run uploads the packages as workflow artifacts; pushing a v* tag (e.g. v0.2.0) also creates a GitHub
 # Release with them attached, versioned from the tag.
 
@@ -14,9 +19,20 @@ on:
       - "v*"
   pull_request:
     branches: [ "main" ]
+    # "labeled": adding the macos label to a PR runs the macOS job for it
+    types: [ opened, synchronize, reopened, labeled ]
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# a newer push to the same branch or PR supersedes a run still in progress
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  Solution_Name: KubeKeel.slnx
 
 jobs:
 
@@ -30,15 +46,8 @@ jobs:
             rid: win-x64
           - os: ubuntu-latest
             rid: linux-x64
-          - os: macos-latest
-            rid: osx-arm64
-          - os: macos-latest
-            rid: osx-x64   # Intel Macs; cross-published from the Apple Silicon runner
 
     runs-on: ${{ matrix.os }}
-
-    env:
-      Solution_Name: KubeKeel.slnx
 
     defaults:
       run:
@@ -72,8 +81,6 @@ jobs:
       run: dotnet build ${{ env.Solution_Name }} -c Release
 
     - name: Test
-      # the tests don't depend on the OS, so run them once rather than once per runtime
-      if: matrix.rid != 'osx-x64'
       run: dotnet test ${{ env.Solution_Name }} -c Release --no-build
 
     - name: Publish
@@ -98,16 +105,54 @@ jobs:
         tar -C publish -czf "dist/KubeKeel-${{ steps.version.outputs.version }}-${{ matrix.rid }}.tar.gz" \
           --transform 's,^${{ matrix.rid }},KubeKeel,' ${{ matrix.rid }}
 
-    - name: Package (macOS app bundle)
-      if: startsWith(matrix.rid, 'osx')
+    - name: Upload package
+      uses: actions/upload-artifact@v4
+      with:
+        name: KubeKeel-${{ matrix.rid }}
+        path: dist/*
+        retention-days: 14
+
+  macos:
+    # releases and manual runs only (see the top of this file); one runner packages both architectures, the Intel
+    # one cross-published from Apple Silicon. No build/test here: the build job has already tested the same code.
+    if: >
+      startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' ||
+      contains(github.event.pull_request.labels.*.name, 'macos')
+    runs-on: macos-latest
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Install .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 10.0.x
+
+    - name: Work out the version
+      id: version
+      run: |
+        if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+          version="${GITHUB_REF#refs/tags/v}"
+        else
+          base=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/KubeKeel.Desktop/KubeKeel.Desktop.csproj)
+          version="${base}-ci.${GITHUB_RUN_NUMBER}"
+        fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "Version: $version"
+
+    - name: Publish and package
       run: |
         version="${{ steps.version.outputs.version }}"
-        app="publish/KubeKeel.app"
-        mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-        cp -R publish/${{ matrix.rid }}/. "$app/Contents/MacOS/"
-        chmod +x "$app/Contents/MacOS/KubeKeel"
+        mkdir -p dist
 
-        # macOS ignores the window icon file; the bundle's .icns is what the Dock and Finder show
+        # macOS ignores the window icon file; the bundle's .icns is what the Dock and Finder show (same for both)
         iconset="$RUNNER_TEMP/AppIcon.iconset"
         mkdir -p "$iconset"
         for size in 16 32 64 128 256; do
@@ -116,10 +161,33 @@ jobs:
         for size in 16 32 64 128; do
           sips -z $((size * 2)) $((size * 2)) src/KubeKeel.Desktop/appicon.png --out "$iconset/icon_${size}x${size}@2x.png" > /dev/null
         done
-        iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
+        iconutil -c icns "$iconset" -o "$RUNNER_TEMP/AppIcon.icns"
 
-        # CFBundleShortVersionString must be numeric, so drop any -ci suffix
-        cat > "$app/Contents/Info.plist" <<EOF
+        for rid in osx-arm64 osx-x64; do
+          echo "::group::$rid"
+          dotnet publish src/KubeKeel.Desktop -c Release -r "$rid" --self-contained \
+            -p:Version="$version" -o "./publish/$rid"
+
+          app="publish/$rid-bundle/KubeKeel.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp -R "publish/$rid/." "$app/Contents/MacOS/"
+          chmod +x "$app/Contents/MacOS/KubeKeel"
+
+          # codesign only accepts code in Contents/MacOS, and takes folders with a dot in their name (wwwroot's
+          # _content/KubeKeel.UI) for nested bundles, so the web assets go in Contents/Resources, where the app
+          # looks for them (Program.WebRoot)
+          mv "$app/Contents/MacOS/wwwroot" "$app/Contents/Resources/wwwroot"
+          cp "$RUNNER_TEMP/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
+
+          # anything else that would trip codesign the same way: fail here with a clear message
+          dotted=$(find "$app/Contents/MacOS" -mindepth 1 -type d -name '*.*')
+          if [[ -n "$dotted" ]]; then
+            echo "::error::Folders with a dot in Contents/MacOS (codesign reads them as bundles): $dotted"
+            exit 1
+          fi
+
+          # CFBundleShortVersionString must be numeric, so drop any -ci suffix
+          cat > "$app/Contents/Info.plist" <<EOF
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
         <plist version="1.0">
@@ -138,27 +206,28 @@ jobs:
         </plist>
         EOF
 
-        # ad-hoc signature (no Apple account): without any signature, Apple Silicon Macs report a downloaded app as
-        # "damaged"; with one, macOS shows the usual unidentified-developer prompt and Open Anyway works. Signing
-        # with a Developer ID and notarizing (an Apple Developer membership) would remove the prompt altogether.
-        codesign --force --deep --sign - "$app"
-        codesign --verify --deep --strict "$app"
+          # ad-hoc signature (no Apple account): without any signature, Apple Silicon Macs report a downloaded app as
+          # "damaged"; with one, macOS shows the usual unidentified-developer prompt and Open Anyway works. Signing
+          # with a Developer ID and notarizing (an Apple Developer membership) would remove the prompt altogether.
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
 
-        mkdir -p dist
-        # ditto keeps the bundle's permissions and structure, which a plain zip can lose
-        ditto -c -k --keepParent "$app" "dist/KubeKeel-${version}-${{ matrix.rid }}.zip"
+          # ditto keeps the bundle's permissions and structure, which a plain zip can lose
+          ditto -c -k --keepParent "$app" "dist/KubeKeel-${version}-${rid}.zip"
+          echo "::endgroup::"
+        done
 
-    - name: Upload package
+    - name: Upload packages
       uses: actions/upload-artifact@v4
       with:
-        name: KubeKeel-${{ matrix.rid }}
+        name: KubeKeel-osx
         path: dist/*
         retention-days: 14
 
   release:
     # a v* tag: publish a GitHub Release with every platform's package
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [ build, macos ]
     runs-on: ubuntu-latest
     permissions:
       contents: write
