@@ -404,3 +404,4 @@ FodyWeavers.xsd
 
 # packages built locally (tools/packaging)
 dist/
+/MS-STORE.md

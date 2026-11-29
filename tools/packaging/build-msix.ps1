@@ -40,17 +40,26 @@ Copy-Item -Recurse (Join-Path $PSScriptRoot "msix/Assets") (Join-Path $layout "A
 $manifest = (Get-Content -Raw (Join-Path $PSScriptRoot "msix/AppxManifest.xml")).Replace('$VERSION$', $msixVersion)
 Set-Content -Encoding utf8 (Join-Path $layout "AppxManifest.xml") $manifest
 
+# makeappx and makepri: the newest Windows SDK's x64 build
+$makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" -ErrorAction SilentlyContinue |
+    Sort-Object { [version]($_.Directory.Parent.Name) } | Select-Object -Last 1
+if (-not $makeappx) { throw "makeappx.exe not found: install the Windows SDK (it's on GitHub's windows runners)." }
+$makepri = Join-Path $makeappx.DirectoryName "makepri.exe"
+
+# resources.pri indexes the logo variants (targetsize-NN, altform-unplated). Without it Windows only sees the plain
+# Square44x44Logo.png and draws it on a plate in the accent colour on the taskbar and Start menu.
+$priConfig = Join-Path $root "publish/priconfig.xml"
+& $makepri createconfig /cf $priConfig /dq en-gb /pv 10.0.0 /o | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed" }
+& $makepri new /pr $layout /cf $priConfig /mn (Join-Path $layout "AppxManifest.xml") /of (Join-Path $layout "resources.pri") /o | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "makepri new failed" }
+
 if ($Register) {
     # developer mode: install straight from the folder (Settings → System → For developers → Developer Mode)
     Get-AppxPackage -Name "mtbsoftware.KubeKeel" | Remove-AppxPackage -ErrorAction SilentlyContinue
     Add-AppxPackage -Register (Join-Path $layout "AppxManifest.xml")
     Write-Host "Installed from ${layout}: start KubeKeel from the Start menu."
 }
-
-# makeappx: the newest Windows SDK's x64 build
-$makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" -ErrorAction SilentlyContinue |
-    Sort-Object { [version]($_.Directory.Parent.Name) } | Select-Object -Last 1
-if (-not $makeappx) { throw "makeappx.exe not found: install the Windows SDK (it's on GitHub's windows runners)." }
 
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $package = Join-Path (Resolve-Path $OutDir) "KubeKeel-$Version-win-x64.msix"
