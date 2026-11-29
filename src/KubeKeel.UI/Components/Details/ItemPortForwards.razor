@@ -20,15 +20,13 @@
                 {
                     <span class="warn" title="@forward.LastError">last connection failed</span>
                 }
-                <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => Open(forward.Url))" Title="Open in browser">
-                    <FluentIcon Value="@(new Icons.Regular.Size16.Open())" />
-                </FluentButton>
-                <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(forward.Url))" Title="Copy URL">
-                    <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
-                </FluentButton>
-                <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => StopAsync(forward))" Title="Stop forwarding">
-                    <FluentIcon Value="@(new Icons.Regular.Size16.Stop())" />
-                </FluentButton>
+                @* IconStart: an icon as a button's content sits on the text baseline, below the line's middle *@
+                <FluentButton Appearance="Appearance.Stealth" IconStart="@(new Icons.Regular.Size16.Open())"
+                              OnClick="@(() => Open(forward.Url))" Title="Open in browser" aria-label="Open in browser" />
+                <FluentButton Appearance="Appearance.Stealth" IconStart="@(new Icons.Regular.Size16.Copy())"
+                              OnClick="@(() => ClipboardService.ToClipboardAsync(forward.Url))" Title="Copy URL" aria-label="Copy URL" />
+                <FluentButton Appearance="Appearance.Stealth" IconStart="@(new Icons.Regular.Size16.Stop())"
+                              OnClick="@(() => StopAsync(forward))" Title="Stop forwarding" aria-label="Stop forwarding" />
             </div>
         }
     </div>

@@ -43,16 +43,17 @@ else
                     <td>@Bytes(forward.BytesFromPod)</td>
                     <td title="@forward.Started.ToLocalTime().ToString("G")">@Ago(forward.Started) ago</td>
                     <td class="pf-buttons">
-                        <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => Open(forward.Url))" Title="Open in browser">
-                            <FluentIcon Value="@(new Icons.Regular.Size16.Open())" />
-                        </FluentButton>
-                        <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(forward.Url))" Title="Copy URL">
-                            <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
-                        </FluentButton>
-                        <CommandButton Command="@Kubectl(forward)" />
-                        <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => StopAsync(forward))" Title="Stop">
-                            <FluentIcon Value="@(new Icons.Regular.Size16.Stop())" />
-                        </FluentButton>
+                        @* IconStart (not an icon as the content): an icon in the content area sits on the text baseline,
+                           a few pixels below the kubectl button's, whose icon is in the start slot *@
+                        <div class="pf-button-row">
+                            <FluentButton Appearance="Appearance.Stealth" IconStart="@(new Icons.Regular.Size16.Open())"
+                                          OnClick="@(() => Open(forward.Url))" Title="Open in browser" aria-label="Open in browser" />
+                            <FluentButton Appearance="Appearance.Stealth" IconStart="@(new Icons.Regular.Size16.Copy())"
+                                          OnClick="@(() => ClipboardService.ToClipboardAsync(forward.Url))" Title="Copy URL" aria-label="Copy URL" />
+                            <CommandButton Command="@Kubectl(forward)" />
+                            <FluentButton Appearance="Appearance.Stealth" IconStart="@(new Icons.Regular.Size16.Stop())"
+                                          OnClick="@(() => StopAsync(forward))" Title="Stop" aria-label="Stop" />
+                        </div>
                     </td>
                 </tr>
                 @if (forward.LastError is not null)
@@ -68,7 +69,10 @@ else
     .pf-intro, .pf-empty { color: var(--neutral-foreground-hint); }
     .pf-toolbar { margin-bottom: 8px; }
     .pf-table .mono { font-family: Consolas, "Cascadia Mono", Menlo, monospace; }
-    .pf-table .pf-buttons { white-space: nowrap; }
+    .pf-table .pf-buttons { white-space: nowrap; vertical-align: middle; padding-top: 0; padding-bottom: 0; }
+    .pf-button-row { display: flex; align-items: center; gap: 2px; }
+    /* the row's text cells line up with the buttons' middle, not the top of the row */
+    .pf-table tbody td { vertical-align: middle; }
     .pf-table .pf-error td { color: var(--kp-warn); font-size: 12px; }
 </style>
 

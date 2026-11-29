@@ -31,15 +31,6 @@
                 <FluentIcon Value="@(new Icons.Regular.Size16.Board())" Color="Color.Custom" CustomColor="currentColor" />
                 <span>Overview</span>
             </NavLink>
-            <NavLink class="kp-header-link" href="/port-forwards" title="@ForwardsTitle">
-                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowSwap())" Color="Color.Custom" CustomColor="currentColor" />
-                <span>Port Forwards</span>
-                @if (_forwards > 0)
-                {
-                    @* shown with labels off too: how many are running is worth seeing at a glance *@
-                    <span class="kp-header-badge" aria-label="@($"{_forwards} running")">@_forwards</span>
-                }
-            </NavLink>
             <NavLink class="kp-header-link" href="/events" title="Live cluster events (warnings by default)">
                 <FluentIcon Value="@(new Icons.Regular.Size16.Alert())" Color="Color.Custom" CustomColor="currentColor" />
                 <span>Events</span>
@@ -51,6 +42,16 @@
             <NavLink class="kp-header-link" href="/helm" title="Helm releases">
                 <FluentIcon Value="@(new Icons.Regular.Size16.Box())" Color="Color.Custom" CustomColor="currentColor" />
                 <span>Helm Releases</span>
+            </NavLink>
+            @* kept beside Ctrl+K's "Port Forwards": the page is otherwise hard to find, and the badge counts what's running *@
+            <NavLink class="kp-header-link" href="/port-forwards" title="@ForwardsTitle">
+                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowSwap())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>Port Forwards</span>
+                @if (_forwards > 0)
+                {
+                    @* shown with labels off too: how many are running is worth seeing at a glance *@
+                    <span class="kp-header-badge" aria-label="@($"{_forwards} running")">@_forwards</span>
+                }
             </NavLink>
             <NavLink class="kp-header-link" href="/apply" title="Apply YAML (server-side apply)">
                 <FluentIcon Value="@(new Icons.Regular.Size16.DocumentArrowUp())" Color="Color.Custom" CustomColor="currentColor" />

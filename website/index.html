@@ -20,7 +20,10 @@
     <meta property="og:image:height" content="630">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="theme-color" content="#08090b">
-    <link rel="icon" type="image/svg+xml" href="img/KubeKeel.svg">
+    <!-- lower case, as the files are: the host is case-sensitive (img/KubeKeel.svg was a 404, so no favicon) -->
+    <link rel="icon" type="image/svg+xml" href="img/kubekeel.svg">
+    <link rel="icon" type="image/png" sizes="256x256" href="img/appicon.png">
+    <link rel="apple-touch-icon" href="img/appicon.png">
     <link rel="stylesheet" href="styles.css">
     <script src="site.js" defer></script>
 </head>
@@ -85,25 +88,33 @@
             <!-- the same story as the demo the screenshots are taken from (tools/screenshots/demo.yaml): a Service whose
                  selector wants tier=backend while its pods say tier=api. The ✗ lines are the app's own words; the rest is
                  the kubectl it shows for each step. -->
-            <div class="terminal" role="img" aria-label="A terminal: the kubectl for opening Services, the app's explanation of why a Service reaches no pods, and the kubectl patch it suggests to fix it">
-                <div class="term-bar"><span></span><span></span><span></span><em>what you click → the kubectl behind it</em></div>
-                <pre class="term-body"><code><span class="t-line"><span class="t-c"># open Services in kubekeel-demo</span></span>
+            <!-- an illustration, not the app (the app is the screenshot below): each "▸ click" is something you do in
+                 KubeKeel, with the kubectl it shows you for it. Same line count as before: the animation delays count lines. -->
+            <figure class="hero-demo">
+                <div class="terminal" role="img" aria-label="An illustration, not the app: clicking Services shows kubectl get services; clicking a Service that reaches no pods shows the app's explanation; copying the suggested fix gives the kubectl patch">
+                    <div class="term-bar"><span></span><span></span><span></span><em>illustration · each click, and its kubectl</em></div>
+                    <pre class="term-body"><code><span class="t-line"><span class="t-click">▸ click</span> Services <span class="t-c">(namespace kubekeel-demo)</span></span>
 <span class="t-line"><span class="t-p">$</span> kubectl get services -n kubekeel-demo</span>
-<span class="t-line"><span class="t-c"># svc/recommendations reaches no pods. <span data-name>KubeKeel</span> says why:</span></span>
+<span class="t-line"><span class="t-click">▸ click</span> svc/recommendations <span class="t-c">(it reaches no pods; <span data-name>KubeKeel</span> says why)</span></span>
 <span class="t-line t-bad">✗ no pods have all its selector's labels</span>
 <span class="t-line t-note">  closest: recommendations-75d6784c5-cdx96</span>
 <span class="t-line t-note">  tier: the pod has "api", the Service wants "backend"</span>
-<span class="t-line"><span class="t-c"># its suggested fix, one click to copy</span></span>
+<span class="t-line"><span class="t-click">▸ click</span> Copy <span class="t-c">(the suggested fix)</span></span>
 <span class="t-line"><span class="t-p">$</span> kubectl patch service/recommendations -n kubekeel-demo \</span>
 <span class="t-line">    --type merge -p \</span>
 <span class="t-line">    '{"spec":{"selector":{"app":"recommendations","tier":"api"}}}'</span>
 <span class="t-line t-ok">✓ service/recommendations patched</span><span class="cursor"></span></code></pre>
-            </div>
+                </div>
+                <figcaption class="hero-demo-caption">
+                    Not the app: what happens behind a few clicks. <span data-name>KubeKeel</span> is a desktop app;
+                    <a href="#app">here's what it looks like ↓</a>
+                </figcaption>
+            </figure>
         </section>
 
         <!-- ======================================= showcase ======================================= -->
         <!-- real screenshots, retaken with tools/screenshots/run.ps1 (a demo namespace on a local cluster) -->
-        <section class="showcase" aria-label="What the app looks like">
+        <section id="app" class="showcase" aria-label="What the app looks like">
             <div class="window">
                 <div class="win-bar"><span></span><span></span><span></span><em><span data-name>KubeKeel</span> · Overview</em></div>
                 <a id="showcase-link" href="img/screens/overview.webp" target="_blank" rel="noopener">
@@ -250,8 +261,8 @@
                 </article>
                 <article>
                     <h3><span class="os">🐧</span> Linux</h3>
-                    <p>Needs WebKitGTK; then extract the <code>linux-x64.tar.gz</code> package and run the app inside.</p>
-                    <div class="code"><code>sudo apt install libwebkit2gtk-4.1-0</code><button class="copy" data-copy="sudo apt install libwebkit2gtk-4.1-0" aria-label="Copy">copy</button></div>
+                    <p>Debian 13+ / Ubuntu 24.04+: install the <code>.deb</code>, which brings WebKitGTK and the rest with it. Other distros (glibc 2.38+): install WebKitGTK 4.1 and libnotify, then extract the <code>linux-x64.tar.gz</code> and run the app inside.</p>
+                    <div class="code"><code>sudo apt install ./kubekeel_*_amd64.deb</code><button class="copy" data-copy="sudo apt install ./kubekeel_*_amd64.deb" aria-label="Copy">copy</button></div>
                 </article>
             </div>
             <p class="fine">Building from source? <code>dotnet run --project src/KubeKeel.Desktop</code> with the .NET 10 SDK.</p>
