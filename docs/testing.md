@@ -8,6 +8,11 @@
 
 `dotnet test KubeKeel.slnx` runs both test projects.
 
+The website's screenshots (`website/img/screens`) are the real app on a demo namespace: `./tools/screenshots/run.ps1`
+applies `tools/screenshots/demo.yaml` (a made-up shop with deliberate problems, and a Helm release that fails on
+purpose), then captures every page in `Shots.cs` with headless Edge or Chrome, using a kubeconfig holding only that
+cluster's context. Remove the demo with `./tools/screenshots/run.ps1 -Cleanup`.
+
 ## Live tests
 
 Skipped unless an environment variable points them at a cluster:

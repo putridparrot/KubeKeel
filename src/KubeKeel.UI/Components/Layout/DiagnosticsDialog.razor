@@ -13,10 +13,10 @@
 *@
 
 <div class="action-backdrop" @onclick="CloseAsync">
-    <div class="action-dialog diag-dialog" role="dialog" aria-modal="true" aria-label="Diagnostics" @onclick:stopPropagation="true"
+    <div class="action-dialog dg-dialog" role="dialog" aria-modal="true" aria-label="Diagnostics" @onclick:stopPropagation="true"
          @onkeydown="OnKeyDown" @onkeydown:stopPropagation="true" tabindex="-1">
         <h3>Diagnostics</h3>
-        <p class="diag-hint">
+        <p class="dg-hint">
             For a bug report: the app and OS, how your kubeconfig is set up (not its names, servers or credentials), tools, settings
             and the recent log. Have a look before you share it; nothing is sent anywhere.
         </p>
@@ -27,7 +27,7 @@
         }
         else
         {
-            <pre class="diag-report">@_report</pre>
+            <pre class="dg-report">@_report</pre>
         }
 
         <div class="buttons">
@@ -40,9 +40,9 @@
 </div>
 
 <style>
-    .diag-dialog { width: min(820px, 94vw); }
-    .diag-hint { font-size: 12px; color: var(--neutral-foreground-hint); margin: 0 0 6px; }
-    .diag-report { margin: 0; padding: 8px; max-height: 55vh; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word;
+    .dg-dialog { width: min(820px, 94vw); }
+    .dg-hint { font-size: 12px; color: var(--neutral-foreground-hint); margin: 0 0 6px; }
+    .dg-report { margin: 0; padding: 8px; max-height: 55vh; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word;
                    background: var(--neutral-fill-secondary-rest); border-radius: 4px; }
 </style>
 

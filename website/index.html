@@ -11,7 +11,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>KubeKeel · a desktop cockpit for Kubernetes</title>
-    <meta name="description" content="KubeKeel is a fast, open-source desktop app for Kubernetes: live views of every resource, problems surfaced and explained, logs, shells, port-forwards and Helm, with the kubectl behind every click.">
+    <meta name="description" content="KubeKeel is a fast, open-source desktop app for Kubernetes: live views of every resource, problems and security risks explained and fixed in a click, Helm failures diagnosed, runtime diagnostics, logs, shells and port-forwards, with the kubectl behind every click.">
     <meta property="og:title" content="KubeKeel · a desktop cockpit for Kubernetes">
     <meta property="og:description" content="See what's wrong with your cluster, why, and how to fix it. Open source, for Windows, macOS and Linux.">
     <!-- link previews need an absolute URL: the domain here is the one in CNAME -->
@@ -63,6 +63,7 @@
             <a href="#tour">Tour</a>
             <a href="#different">Why <span data-name>KubeKeel</span></a>
             <a href="#install">Install</a>
+            <a href="guide.html">Guide</a>
             <a class="nav-gh" data-repo="" href="https://github.com/putridparrot/KubeKeel">GitHub ↗</a>
         </nav>
     </header>
@@ -75,8 +76,8 @@
                 <h1>Your cluster at a glance.<br><span class="accent">The kubectl behind every click.</span></h1>
                 <p class="lead">
                     <span data-name>KubeKeel</span> is a fast desktop cockpit for Kubernetes. It watches every
-                    resource live, puts what's broken up front, explains <em>why</em>, and shows you the exact command
-                    to fix it.
+                    resource live, puts what's broken up front, explains <em>why</em>, and fixes it in a click, or
+                    shows you the exact command.
                 </p>
                 <div class="ctas">
                     <a class="btn primary" data-repo="/releases/latest" href="https://github.com/putridparrot/KubeKeel/releases/latest">Download</a>
@@ -141,38 +142,58 @@
                 </article>
                 <article>
                     <span class="num">02</span>
-                    <h3>Problems, explained</h3>
-                    <p>Crash loops, unready workloads, Services that reach nothing, nodes under pressure, failed Helm releases. Each with why, and the fix.</p>
+                    <h3>Insights: what's wrong, and risky</h3>
+                    <p>29 rules for health, resources, reliability and security: crash loops, OOM kills, missing limits, root containers, unpinned images, wide-open RBAC. Each with why, and the values behind it.</p>
                 </article>
                 <article>
                     <span class="num">03</span>
+                    <h3>One-click fixes, with undo</h3>
+                    <p>Set a memory limit, add replicas, drop privilege escalation, create a PodDisruptionBudget. Previewed, dry-run on the server, then applied; one more click puts it back.</p>
+                </article>
+                <article>
+                    <span class="num">04</span>
+                    <h3>Why did my Helm release fail?</h3>
+                    <p>Helm's error in plain words, the pod that's crashing with its last log lines, the failed hook, the events, and the revision to roll back to.</p>
+                </article>
+                <article>
+                    <span class="num">05</span>
+                    <h3>Runtime diagnostics</h3>
+                    <p>Dumps, traces, counters and stack dumps from a running .NET, Java or Python app, no restart. Add any runtime with a YAML recipe.</p>
+                </article>
+                <article>
+                    <span class="num">06</span>
+                    <h3>Logs that follow your app</h3>
+                    <p>Follow every pod matching a name, merged and colour-coded, live. Levels, stack traces folded, JSON logs as fields you can filter on.</p>
+                </article>
+                <article>
+                    <span class="num">07</span>
+                    <h3>Shells, debug containers, port-forwards</h3>
+                    <p>A terminal into any container, a debug container beside a distroless one, a shell on a node, and port-forwards that survive restarts.</p>
+                </article>
+                <article>
+                    <span class="num">08</span>
+                    <h3>Safe on production</h3>
+                    <p>Protect a context and <span data-name>KubeKeel</span> changes nothing there until you allow it for a while. Every change it makes is logged, with what it was before.</p>
+                </article>
+                <article>
+                    <span class="num">09</span>
                     <h3>The kubectl behind each click</h3>
                     <p>Every list and action shows its equivalent command, one click to copy. Learn kubectl while you work, or paste it into a script.</p>
                 </article>
                 <article>
-                    <span class="num">04</span>
-                    <h3>Logs that follow your app</h3>
-                    <p>Type part of a pod name and follow every matching pod, merged and colour-coded, live. New pods join in as they start.</p>
+                    <span class="num">10</span>
+                    <h3>Templates that ask</h3>
+                    <p>Start a Deployment, CronJob or NetworkPolicy from a template that asks for its name and image. Save your team's own.</p>
                 </article>
                 <article>
-                    <span class="num">05</span>
-                    <h3>Shells and port-forwards</h3>
-                    <p>A real terminal into any container, and port-forwards to pods, Services or Deployments that survive pod restarts.</p>
+                    <span class="num">11</span>
+                    <h3>Ctrl K for everything</h3>
+                    <p>Find any object by name across every type, or type <code>&gt;</code> for commands: pages, new objects, logs, port-forwards, switch cluster.</p>
                 </article>
                 <article>
-                    <span class="num">06</span>
+                    <span class="num">12</span>
                     <h3>Helm, without guesswork</h3>
                     <p>Releases and their history, values and manifests, a diff between revisions, the objects each created and their health. Roll back or uninstall.</p>
-                </article>
-                <article>
-                    <span class="num">07</span>
-                    <h3>Search everything: <kbd>Ctrl K</kbd></h3>
-                    <p>Find any object by name across every type. Add a kind to narrow it: <code>deploy web</code>, <code>svc api</code>.</p>
-                </article>
-                <article>
-                    <span class="num">08</span>
-                    <h3>Edit and apply YAML</h3>
-                    <p>Edit objects with a diff before you save, or paste manifests and apply them server-side, with a dry run first.</p>
                 </article>
             </div>
         </section>
@@ -195,6 +216,14 @@
                             data-alt="A Service's details: it reaches no pods, the closest pod differs in its tier label, and the fix is to patch the selector, with the kubectl for it">
                         <b>Problems, explained</b><span>A Service that reaches no pods: the label that differs, and the kubectl patch that fixes it.</span>
                     </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="insights" data-title="Insights"
+                            data-alt="The Insights page: findings grouped by rule and severity, one opened to show why it matters, what to do, and the values behind a finding">
+                        <b>Insights</b><span>Health, resources, reliability and security, grouped by rule, with why it matters and the values behind each finding.</span>
+                    </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="insight-fix" data-title="Insights"
+                            data-alt="A fix dialog: set a memory limit, with the value to use, a warning, and the exact patch it will merge into the Deployment">
+                        <b>One-click fixes</b><span>See the exact change, dry-run it on the server, apply it. Undo puts it back.</span>
+                    </button>
                     <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="logs" data-title="Logs"
                             data-alt="Logs from two checkout pods merged into one live view, each line prefixed with its pod">
                         <b>Logs</b><span>Follow every pod matching a name, merged and colour-coded, live.</span>
@@ -202,6 +231,22 @@
                     <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="helm" data-title="Helm Releases"
                             data-alt="A Helm release at revision 2 with a roll back button, tabs for resources, values, manifest, changes and history, and the chart's notes">
                         <b>Helm</b><span>Releases with history, values, manifests and diffs between revisions. Roll back in a click.</span>
+                    </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="helm-why" data-title="Helm Releases"
+                            data-alt="A failed Helm release: Helm's message explained, what to do, the pod that can't pull its image, and the warning events">
+                        <b>Why it failed</b><span>A failed release explained: the pod behind it, its last log lines, the events, and a rollback.</span>
+                    </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="diagnostics" data-title="Pods"
+                            data-alt="A pod's Diagnostics tab: choose a runtime recipe (.NET, Java, Python), the debug container it adds, and Connect">
+                        <b>Diagnostics</b><span>Dumps, traces and counters from a running .NET, Java or Python app, without a restart.</span>
+                    </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="changes" data-title="Change log"
+                            data-alt="The change log: patches, a create and a Helm rollback, one opened to show what was sent and the object before, with Undo">
+                        <b>Change log</b><span>Everything <span data-name>KubeKeel</span> changed, what it was before, and undo.</span>
+                    </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="templates" data-title="Apply YAML"
+                            data-alt="Apply YAML with a Deployment template's form open, asking for its name, image, port and replicas">
+                        <b>Templates</b><span>Starter manifests that ask for their values; save your own.</span>
                     </button>
                     <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="secret" data-title="Secrets"
                             data-alt="A Secret's data with each value hidden behind Reveal and Copy buttons, and the pod that uses it">
@@ -239,6 +284,8 @@
             <ul class="checks">
                 <li><b>Nothing to install in the cluster.</b> No agent, no operator: it talks to the API server with your kubeconfig.</li>
                 <li><b>Your permissions, nothing more.</b> It works within your RBAC, and says so when something isn't allowed.</li>
+                <li><b>Careful with production.</b> Protected contexts can't be changed until you say so, and every change is logged with how to undo it.</li>
+                <li><b>Yours to extend.</b> Insights rules, templates and diagnostics recipes are YAML files: add your team's own.</li>
                 <li><b>Many clusters, one window.</b> Switch context in a click; each remembers its namespace.</li>
                 <li><b>Light and dark.</b> Follows your system, or pick one.</li>
                 <li><b>Open source.</b> MIT licensed, built with .NET and Blazor in a native desktop window.</li>
@@ -265,7 +312,7 @@
                     <div class="code"><code>sudo apt install ./kubekeel_*_amd64.deb</code><button class="copy" data-copy="sudo apt install ./kubekeel_*_amd64.deb" aria-label="Copy">copy</button></div>
                 </article>
             </div>
-            <p class="fine">Building from source? <code>dotnet run --project src/KubeKeel.Desktop</code> with the .NET 10 SDK.</p>
+            <p class="fine">New to it? The <a href="guide.html">user guide</a> walks through every page. Building from source? <code>dotnet run --project src/KubeKeel.Desktop</code> with the .NET 10 SDK.</p>
         </section>
 
         <section class="cta-band">
@@ -279,7 +326,7 @@
 
     <footer class="site-footer">
         <span class="brand small"><svg class="logo" width="20" height="20" aria-hidden="true"><use href="#logo"/></svg> <span data-name>KubeKeel</span></span>
-        <span>MIT licensed · <a data-repo="" href="https://github.com/putridparrot/KubeKeel" data-repo-text>github.com/putridparrot/KubeKeel</a></span>
+        <span><a href="guide.html">User guide</a> · MIT licensed · <a data-repo="" href="https://github.com/putridparrot/KubeKeel" data-repo-text>github.com/putridparrot/KubeKeel</a></span>
         <span class="muted">Kubernetes is a trademark of the Linux Foundation. <span data-name>KubeKeel</span> is an independent project.</span>
     </footer>
 </body>

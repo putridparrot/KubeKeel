@@ -221,6 +221,7 @@
         {
             _insertedFromQuery = Template;
             await InsertTemplateAsync(Template);
+            StateHasChanged(); // after a render: a template with values opens its form, which needs another
         }
 
         // YAML sent here to review (an Insights fix that creates an object)

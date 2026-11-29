@@ -43,6 +43,49 @@ internal static class Shots
             await p.TypeAsync(".search-toolbar fluent-search", "store");
             await Task.Delay(1500);
         }),
+
+        // Insights: the image that can't be pulled, opened, with the values behind the finding
+        new("insights", "/insights?q=kubekeel-demo", async p =>
+        {
+            await p.WaitForAsync("document.querySelector('.in-group-head')", "the scan");
+            await p.ClickAsync(".in-group-head", "Image can't be pulled");
+            await p.ClickAsync(".in-link", "why?");
+        }, Settle: 1200),
+
+        // a one-click fix: what it'll change, before anything is
+        new("insight-fix", "/insights?q=kubekeel-demo", async p =>
+        {
+            await p.WaitForAsync("document.querySelector('.in-group-head')", "the scan");
+            await p.ClickAsync(".in-group-head", "No memory limit");
+            await p.ClickAsync(".in-fix-button", "Fix…");
+            await p.WaitForAsync("document.querySelector('.fix-dialog .fix-preview')", "the fix dialog");
+        }),
+
+        // Helm's "why it failed": the release the run script breaks on purpose
+        new("helm-why", "/helm", async p =>
+        {
+            await p.PickRowAsync("orders-api");
+            await p.WaitForAsync("document.querySelector('.hd-headline')", "the diagnosis");
+            await Task.Delay(2000);
+        }),
+
+        // runtime diagnostics on a pod (before connecting: the recipes, and what they'd add)
+        new("diagnostics", "/r/core/v1/pods", async p =>
+        {
+            await p.PickRowAsync("checkout-");
+            await p.ClickAsync("fluent-tab", "Diagnostics");
+            await p.WaitForAsync("document.querySelector('.diag')", "the Diagnostics tab");
+        }),
+
+        // the change log (made-up entries, see Program.cs: never your own)
+        new("changes", "/changes", async p =>
+        {
+            await p.WaitForAsync("document.querySelector('.ch-table tbody tr')", "the change log");
+            await p.ClickAsync(".ch-table tbody tr", "orders-worker");
+        }),
+
+        // a template's values asked for before it's inserted
+        new("templates", "/apply?template=deployment", p => p.WaitForAsync("document.querySelector('.action-dialog fluent-text-field')", "the template form"), Settle: 2500),
     ];
 }
 
@@ -62,6 +105,15 @@ internal sealed class Page(Cdp cdp, string baseUrl)
     }
 
     public Task WaitForAsync(string condition, string what) => cdp.WaitForAsync(condition, Wait, what);
+
+    /// <summary>Clicks the first element matching <paramref name="selector"/> whose text contains <paramref name="text"/>.</summary>
+    public async Task ClickAsync(string selector, string text)
+    {
+        var find = $"[...document.querySelectorAll({JsonSerializer.Serialize(selector)})].find(e => e.textContent.includes({JsonSerializer.Serialize(text)}))";
+        await cdp.WaitForAsync(find, Wait, $"{selector} with '{text}'");
+        await cdp.EvalAsync($"{find}.click()");
+        await Task.Delay(600);
+    }
 
     /// <summary>Clicks the first grid row containing <paramref name="text"/> and waits for its details panel.</summary>
     public async Task PickRowAsync(string text)

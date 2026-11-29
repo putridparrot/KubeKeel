@@ -30,6 +30,9 @@ builder.Services.AddSingleton<ISettingsService>(settings);
 builder.Services.AddSingleton<IExternalBrowser, NoBrowser>();
 builder.Services.AddSingleton<ITerminalLauncher, NoTerminal>();
 
+// the change log in the pictures: made-up changes to the demo, in memory (never your own ~/.kubekeel/changes.jsonl)
+builder.Services.AddSingleton(_ => DemoChanges.Log(new KubeKeel.Clusters.ClusterManager().CurrentContextName ?? "docker-desktop"));
+
 var app = builder.Build();
 app.UseStaticFiles();
 app.UseAntiforgery();
@@ -113,6 +116,29 @@ internal sealed record ScreenshotOptions(string Kubeconfig, string Out, ThemeMod
             browser,
             int.TryParse(Value("--port"), out var port) ? port : 5199,
             Value("--eval")); // debugging: JavaScript to run on each page before its picture, result printed
+    }
+}
+
+internal static class DemoChanges
+{
+    public static KubeKeel.Changes.ChangeLog Log(string context)
+    {
+        var log = new KubeKeel.Changes.ChangeLog(null);
+        const string ns = "kubekeel-demo";
+        log.Record(context, "helm rollback", $"{ns}/status-page to revision 1", null, $"helm rollback status-page 1 -n {ns} --kube-context {context}", null, null);
+        log.Record(context, "create", $"/apis/policy/v1/namespaces/{ns}/poddisruptionbudgets", "application/json",
+            """{"apiVersion":"policy/v1","kind":"PodDisruptionBudget","metadata":{"name":"catalog-api","namespace":"kubekeel-demo"},"spec":{"maxUnavailable":1,"selector":{"matchLabels":{"app":"catalog-api"}}}}""",
+            null, null);
+        var scale = log.Record(context, "patch", $"/apis/apps/v1/namespaces/{ns}/deployments/storefront", "application/strategic-merge-patch+json",
+            """{"spec":{"replicas":3}}""",
+            """{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"storefront","namespace":"kubekeel-demo"},"spec":{"replicas":2}}""",
+            """{"spec":{"replicas":2}}""");
+        log.MarkUndone(scale.Id);
+        log.Record(context, "patch", $"/apis/apps/v1/namespaces/{ns}/deployments/orders-worker", "application/strategic-merge-patch+json",
+            """{"spec":{"template":{"spec":{"containers":[{"name":"worker","resources":{"limits":{"memory":"256Mi"}}}]}}}}""",
+            """{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"orders-worker","namespace":"kubekeel-demo"},"spec":{"replicas":1,"template":{"spec":{"containers":[{"name":"worker","image":"busybox:1.36","resources":{"limits":{"memory":"64Mi"}}}]}}}}""",
+            """{"spec":{"template":{"spec":{"containers":[{"name":"worker","resources":{"limits":{"memory":"64Mi"}}}]}}}}""");
+        return log;
     }
 }
 
