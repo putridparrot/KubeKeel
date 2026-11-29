@@ -1,0 +1,447 @@
+@using KubeKeel.Diagnostics
+@implements IDisposable
+@inject IClusterManager ClusterManager
+@inject KubeKeel.Actions.PermissionChecker Permissions
+@inject IClipboardService ClipboardService
+@inject StatusBarState StatusBar
+@inject IServiceProvider Services
+
+@*
+    A pod's Diagnostics tab: a runtime's tools (from a recipe: .NET's dotnet-monitor, Python's py-spy, Java's jcmd, or the user's
+    own) in a debug container beside the app, then dumps, traces, counters and logs from the running app. Nothing is
+    added to the pod until Connect.
+*@
+<div class="diag">
+    @if (_session is null)
+    {
+        @if (!IsRunning)
+        {
+            <div class="diag-warn">The pod is @(Item.GetString("status", "phase") ?? "not running"): diagnostics need a running pod.</div>
+        }
+
+        <div class="diag-options">
+            <label class="diag-field">
+                <span>Runtime</span>
+                <select class="kp-select" value="@_recipeId" @onchange="@(e => _recipeId = e.Value as string)" disabled="@_starting" aria-label="Diagnostics recipe">
+                    @foreach (var recipe in Ordered)
+                    {
+                        <option value="@recipe.Id">@recipe.Name@(Suggested(recipe) ? " (suggested)" : "")@(recipe.Source == "built-in" ? "" : " (yours)")</option>
+                    }
+                </select>
+            </label>
+            @if (_containers.Count > 1)
+            {
+                <label class="diag-field">
+                    <span>App container</span>
+                    <select class="kp-select" value="@_target" @onchange="@(e => _target = e.Value as string)" disabled="@_starting" aria-label="App container">
+                        @foreach (var container in _containers)
+                        {
+                            <option value="@container">@container</option>
+                        }
+                    </select>
+                </label>
+            }
+        </div>
+
+        @if (Selected is { } chosen)
+        {
+            <div class="diag-recipe">
+                <div>@chosen.Description</div>
+                <div class="diag-facts">
+                    Runs <code>@chosen.Container.Image</code>
+                    @if (chosen.Container.Capabilities.Count > 0)
+                    {
+                        <span> with <code>@string.Join(", ", chosen.Container.Capabilities)</code> (refused where Pod Security is "baseline" or stricter)</span>
+                    }
+                    <span> beside <strong>@_target</strong>.</span>
+                    @if (chosen.Source != "built-in")
+                    {
+                        <span> From @chosen.Source.</span>
+                    }
+                </div>
+                <div class="diag-facts">
+                    It's added to this pod as an ephemeral container, which Kubernetes can't remove: it stays (idle) until the pod is replaced,
+                    and is reused if you connect again.
+                </div>
+            </div>
+        }
+
+        <div class="diag-run">
+            <FluentButton Appearance="Appearance.Accent" OnClick="ConnectAsync" Disabled="@(_starting || !IsRunning || Selected is null || _target is null)">Connect</FluentButton>
+            @if (_starting)
+            {
+                <FluentProgressRing Width="16px" />
+                <span class="diag-hint">@_progress</span>
+                <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => _start?.Cancel())">Cancel</FluentButton>
+            }
+        </div>
+
+        @if (_error is not null)
+        {
+            <div class="diag-error">@_error</div>
+        }
+
+        <div class="diag-hint">
+            Add your own (Node.js, Go, Ruby…): a .yaml recipe in <code>@UserFolderDisplay</code>, in the same format as the built-in ones
+            (see docs/diagnostics-recipes.md).
+            <button class="diag-link" @onclick="Reload">Reload recipes</button>
+        </div>
+        @foreach (var problem in _recipes.Errors)
+        {
+            <div class="diag-error">@problem</div>
+        }
+    }
+    else
+    {
+        <div class="diag-connected">
+            <span>
+                ● @_session.Recipe.Name in <code>@_session.Container</code>@(_session.Reused ? " (already in the pod)" : "")
+                @(_session.ProcessId != "1" ? $", app process {_session.ProcessId}" : "")
+            </span>
+            <FluentButton Appearance="Appearance.Stealth" OnClick="Disconnect" Title="Back to choosing (the container stays in the pod)">Done</FluentButton>
+        </div>
+
+        <div class="diag-actions">
+            @foreach (var action in _session.Recipe.Actions)
+            {
+                var a = action;
+                <div class="diag-action">
+                    <FluentButton OnClick="@(() => RunAsync(a))" Disabled="@(_running is not null || (a.Output == RecipeOutput.File && FileSaver is null))">
+                        @a.Name
+                    </FluentButton>
+                    <span class="diag-hint">@a.Description@(a.Output == RecipeOutput.File ? " Saved to a file." : "")</span>
+                    @if (_confirming == a.Id)
+                    {
+                        <div class="diag-confirm">
+                            <span>⚠ @a.Warning</span>
+                            <FluentButton Appearance="Appearance.Accent" OnClick="@(() => RunAsync(a, confirmed: true))">Run it</FluentButton>
+                            <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => _confirming = null)">Cancel</FluentButton>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+
+        @if (_running is { } running)
+        {
+            <div class="diag-run">
+                <FluentProgressRing Width="16px" />
+                <span>@running.Name… @Elapsed@(_written > 0 ? $" · {Bytes(_written)}" : "")</span>
+                <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => _action?.Cancel())">Cancel</FluentButton>
+            </div>
+        }
+
+        @if (_error is not null)
+        {
+            <div class="diag-error">@_error</div>
+        }
+
+        @foreach (var result in _results)
+        {
+            <div class="diag-result">
+                <div class="diag-result-head">
+                    <strong>@result.Title</strong>
+                    <span class="diag-hint">@result.At.ToString("T")</span>
+                    @if (result.Text is not null)
+                    {
+                        <FluentButton Appearance="Appearance.Stealth" IconStart="@(new Icons.Regular.Size16.Copy())" Title="Copy" aria-label="Copy"
+                                      OnClick="@(() => ClipboardService.ToClipboardAsync(result.Text))" />
+                        @if (FileSaver is not null)
+                        {
+                            <FluentButton Appearance="Appearance.Stealth" IconStart="@(new Icons.Regular.Size16.ArrowDownload())" Title="Save" aria-label="Save"
+                                          OnClick="@(() => SaveTextAsync(result))" />
+                        }
+                    }
+                </div>
+                @if (result.Text is not null)
+                {
+                    <pre class="diag-text">@result.Text</pre>
+                }
+                else
+                {
+                    <div class="diag-hint">@result.Note</div>
+                }
+            </div>
+        }
+    }
+</div>
+
+<style>
+    .diag { display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 0; overflow: auto; padding-right: 4px; }
+    .diag-options { display: flex; flex-wrap: wrap; gap: 12px; }
+    .diag-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; min-width: 240px; }
+    .diag-field > span { color: var(--neutral-foreground-hint); }
+    .diag-recipe { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+    .diag-facts, .diag-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .diag-run, .diag-connected { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .diag-connected > span { flex: 1; font-size: 12px; color: var(--kp-ok); }
+    .diag-warn { color: var(--kp-warn); }
+    .diag-error { font-size: 13px; color: var(--kp-bad); white-space: pre-wrap; }
+    .diag-link { border: none; background: none; padding: 0; margin-left: 6px; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
+    .diag-actions { display: flex; flex-direction: column; gap: 6px; }
+    .diag-action { display: grid; grid-template-columns: 220px 1fr; align-items: center; gap: 4px 10px; }
+    .diag-action fluent-button { justify-self: stretch; }
+    .diag-confirm { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--kp-warn); }
+    .diag-result { border-top: 1px solid var(--neutral-stroke-divider-rest); padding-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+    .diag-result-head { display: flex; align-items: center; gap: 8px; }
+    .diag-text {
+        margin: 0; max-height: 360px; overflow: auto; padding: 6px 8px; font-size: 12px; line-height: 17px;
+        font-family: Consolas, "Cascadia Mono", Menlo, monospace; background: var(--neutral-layer-2);
+        border: 1px solid var(--neutral-stroke-rest); border-radius: 4px; white-space: pre;
+    }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    private sealed record Result(string Title, DateTimeOffset At, string? Text, string? Note, string SaveAs);
+
+    private DiagnosticRecipes.LoadResult _recipes = new([], []);
+    private string? _recipeId;
+    private List<string> _containers = [];
+    private string? _target;
+
+    private bool _starting;
+    private string? _progress;
+    private string? _error;
+    private CancellationTokenSource? _start;
+    private DiagnosticSession? _session;
+
+    private RecipeAction? _running;
+    private string? _confirming;
+    private CancellationTokenSource? _action;
+    private DateTimeOffset _runningSince;
+    private long _written;
+    private readonly List<Result> _results = [];
+    private Timer? _ticker;
+
+    private IFileSaver? FileSaver => Services.GetService(typeof(IFileSaver)) as IFileSaver;
+
+    private static string UserFolder => AppIdentity.DataFile("diagnostics");
+    private static string UserFolderDisplay => AppIdentity.DisplayPath("diagnostics");
+
+    private bool IsRunning => Item.GetString("status", "phase") == "Running";
+
+    private DiagnosticRecipe? Selected => _recipes.Recipes.FirstOrDefault(r => r.Id == _recipeId);
+
+    // the suggested ones first (a hint matched the app container), then the rest as loaded
+    private IEnumerable<DiagnosticRecipe> Ordered => _recipes.Recipes.OrderBy(r => Suggested(r) ? 0 : 1);
+
+    private string Elapsed => $"{(DateTimeOffset.Now - _runningSince).TotalSeconds:0}s";
+
+    protected override void OnInitialized()
+    {
+        Reload();
+        _ticker = new Timer(_ => { if (_running is not null) InvokeAsync(StateHasChanged); }, null, 1000, 1000);
+    }
+
+    protected override void OnParametersSet()
+    {
+        _containers = Item.GetArray("spec", "containers")
+            .Select(c => c.TryGetProperty("name", out var name) ? name.GetString() : null)
+            .OfType<string>()
+            .ToList();
+        if (_target is null || !_containers.Contains(_target))
+        {
+            _target = Item.Annotations.TryGetValue("kubectl.kubernetes.io/default-container", out var preferred) && _containers.Contains(preferred)
+                ? preferred
+                : _containers.FirstOrDefault();
+        }
+
+        if (_recipeId is null || Selected is null)
+        {
+            _recipeId = Ordered.FirstOrDefault()?.Id;
+        }
+    }
+
+    private void Reload()
+    {
+        _recipes = DiagnosticRecipes.Load(UserFolder);
+        if (Selected is null)
+        {
+            _recipeId = Ordered.FirstOrDefault()?.Id;
+        }
+    }
+
+    // a recipe's hints against the app container's spec: its image, env names and command
+    private bool Suggested(DiagnosticRecipe recipe)
+    {
+        var container = Item.GetArray("spec", "containers").FirstOrDefault(c => c.TryGetProperty("name", out var n) && n.GetString() == _target);
+        if (container.ValueKind != System.Text.Json.JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        var image = container.TryGetProperty("image", out var i) ? i.GetString() ?? "" : "";
+        var env = container.TryGetProperty("env", out var e) ? e.EnumerateArray().Select(v => v.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "").ToList() : [];
+        var command = string.Join(" ", new[] { "command", "args" }
+            .SelectMany(p => container.TryGetProperty(p, out var list) ? list.EnumerateArray().Select(v => v.GetString() ?? "") : []));
+
+        return recipe.Hints.Images.Any(h => image.Contains(h, StringComparison.OrdinalIgnoreCase))
+               || recipe.Hints.Env.Any(h => env.Any(n => n.StartsWith(h, StringComparison.OrdinalIgnoreCase)))
+               || recipe.Hints.Commands.Any(h => command.Contains(h, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task ConnectAsync()
+    {
+        if (Selected is not { } recipe || _target is null)
+        {
+            return;
+        }
+
+        _error = null;
+        _starting = true;
+        _progress = "Starting…";
+        var start = _start = new CancellationTokenSource();
+        var progress = new Progress<string>(text =>
+        {
+            _progress = text;
+            _ = InvokeAsync(StateHasChanged);
+        });
+
+        try
+        {
+            var ns = Item.Namespace ?? "default";
+            var connection = ClusterManager.GetConnection(ContextName);
+            var permission = new KubeKeel.Actions.Permission("patch", "", "pods", "ephemeralcontainers", ns, Item.Name);
+            if (await Permissions.CanAsync(ContextName, connection.Api, permission) == false)
+            {
+                throw new InvalidOperationException($"You're not allowed to add debug containers here ({permission.Label} in {ns}). Check with: {permission.Kubectl}");
+            }
+
+            _session = await DiagnosticSession.StartAsync(connection.Api, connection.PodStreams(), ns, Item.Name, _target, recipe, progress,
+                cancellationToken: start.Token);
+        }
+        catch (OperationCanceledException) when (start.IsCancellationRequested)
+        {
+            _error = "Cancelled.";
+        }
+        catch (Exception e)
+        {
+            _error = e.Message;
+        }
+        finally
+        {
+            _starting = false;
+            _start = null;
+        }
+    }
+
+    private void Disconnect()
+    {
+        _action?.Cancel();
+        _session = null;
+        _error = null;
+    }
+
+    private async Task RunAsync(RecipeAction action, bool confirmed = false)
+    {
+        if (_session is not { } session)
+        {
+            return;
+        }
+
+        if (action.Warning is not null && !confirmed)
+        {
+            _confirming = action.Id;
+            return;
+        }
+
+        _confirming = null;
+        _error = null;
+        _running = action;
+        _runningSince = DateTimeOffset.Now;
+        _written = 0;
+        var cancel = _action = new CancellationTokenSource();
+        var saveAs = session.Expand(action.SaveAs ?? $"{{pod}}-{action.Id}-{{time}}.txt");
+
+        try
+        {
+            if (action.Output == RecipeOutput.File)
+            {
+                var path = await FileSaver!.SaveAsync($"Save {action.Name}", saveAs,
+                    (file, token) => session.RunToStreamAsync(action, new CountingStream(file, n => _written = n), token), cancel.Token);
+                if (path is not null)
+                {
+                    var note = $"Saved {Bytes(_written)} to {path}";
+                    _results.Insert(0, new Result(action.Name, DateTimeOffset.Now, null, note, saveAs));
+                    StatusBar.Post(note);
+                }
+            }
+            else
+            {
+                var text = await session.RunTextAsync(action, cancel.Token);
+                _results.Insert(0, new Result(action.Name, DateTimeOffset.Now, DiagnosticText.Format(text, action.Format), null, saveAs));
+            }
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            _error = $"{action.Name}: cancelled.";
+        }
+        catch (Exception e)
+        {
+            _error = $"{action.Name}: {e.Message}";
+        }
+        finally
+        {
+            _running = null;
+            _action = null;
+        }
+    }
+
+    private async Task SaveTextAsync(Result result)
+    {
+        if (FileSaver is { } saver && result.Text is { } text && await saver.SaveTextAsync($"Save {result.Title}", result.SaveAs, text + "\n") is { } path)
+        {
+            StatusBar.Post($"Saved {result.Title} to {path}");
+        }
+    }
+
+    private static string Bytes(long bytes) => bytes switch
+    {
+        < 1024 => $"{bytes} B",
+        < 1024 * 1024 => $"{bytes / 1024.0:0.#} KiB",
+        < 1024L * 1024 * 1024 => $"{bytes / (1024.0 * 1024):0.#} MiB",
+        _ => $"{bytes / (1024.0 * 1024 * 1024):0.##} GiB"
+    };
+
+    public void Dispose()
+    {
+        _start?.Cancel();
+        _action?.Cancel();
+        _ticker?.Dispose();
+    }
+
+    // counts what's written, for the progress line while a dump streams to disk
+    private sealed class CountingStream(Stream inner, Action<long> report) : Stream
+    {
+        private long _count;
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => _count;
+        public override long Position { get => _count; set => throw new NotSupportedException(); }
+        public override void Flush() => inner.Flush();
+        public override Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            inner.Write(buffer, offset, count);
+            report(_count += count);
+        }
+
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await inner.WriteAsync(buffer, cancellationToken);
+            report(_count += buffer.Length);
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    }
+}

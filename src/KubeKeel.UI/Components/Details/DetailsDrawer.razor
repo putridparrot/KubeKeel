@@ -79,6 +79,7 @@
         {
             <FluentTab Id="shell" Label="Shell" />
             <FluentTab Id="debug" Label="Debug" />
+            <FluentTab Id="diagnostics" Label="Diagnostics" />
         }
         @if (IsNode)
         {
@@ -113,6 +114,10 @@
             case "debug" when IsPod:
                 @* keyed by pod: another pod starts from the beginning (nothing runs until Start) *@
                 <PodDebug @key="@($"{ContextName}|{Item.Key}")" Item="Item" ContextName="@ContextName" />
+                break;
+            case "diagnostics" when IsPod:
+                @* keyed by pod: nothing is added to the pod until Connect *@
+                <PodDiagnostics @key="@($"{ContextName}|{Item.Key}")" Item="Item" ContextName="@ContextName" />
                 break;
             case "shell" when IsNode:
                 @* keyed by node; leaving it (another node, another tab, closing the drawer) deletes the debug pod *@
@@ -261,7 +266,7 @@
             _tab = "overview";
         }
 
-        if ((_tab == "logs" && !HasLogs) || (_tab == "shell" && !IsPod && !IsNode) || (_tab == "debug" && !IsPod))
+        if ((_tab == "logs" && !HasLogs) || (_tab == "shell" && !IsPod && !IsNode) || (_tab is "debug" or "diagnostics" && !IsPod))
         {
             _tab = "overview";
         }

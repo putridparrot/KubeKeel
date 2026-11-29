@@ -1,0 +1,46 @@
+# Java diagnostics through jcmd (from an Eclipse Temurin JDK), added to a running pod as a debug container. jcmd
+# attaches over the JVM's own attach mechanism, so it needs no capabilities, but it must run as the JVM's user. The
+# JVM writes dumps in its own /tmp; the debug container reads them through /proc/{pid}/root.
+# docs/diagnostics-recipes.md shows this recipe, annotated (a test keeps the two the same).
+id: java
+name: Java (jcmd)
+description: Thread dumps, heap dumps and JFR recordings from a running JVM.
+hints:
+  images: [ "temurin", "openjdk", "java", "jre", "jdk" ]
+  env: [ "JAVA_" ]
+  commands: [ "java" ]
+container:
+  image: eclipse-temurin:21-jdk
+  runAsUser: target
+pid: >-
+  for d in /proc/[0-9]*; do [ "$(cat $d/comm 2>/dev/null)" = java ] && { echo ${d#/proc/}; exit 0; }; done; echo 1
+check:
+  exec: jcmd {pid} VM.version
+actions:
+  - id: threads
+    name: Thread dump
+    description: Every thread's stack, with locks.
+    exec: jcmd {pid} Thread.print
+    output: text
+  - id: heap-info
+    name: Heap summary
+    exec: jcmd {pid} GC.heap_info
+  - id: histogram
+    name: Class histogram
+    description: Instances and bytes per class.
+    exec: jcmd {pid} GC.class_histogram
+  - id: heapdump
+    name: Heap dump
+    description: The whole Java heap (.hprof), for Eclipse MAT or VisualVM.
+    exec: rm -f /proc/{pid}/root/tmp/kubekeel.hprof; jcmd {pid} GC.heap_dump /tmp/kubekeel.hprof && sleep 1
+    file: /proc/{pid}/root/tmp/kubekeel.hprof
+    output: file
+    saveAs: "{pod}-{time}.hprof"
+    warning: The JVM pauses while the heap is written, and the dump holds whatever is in memory.
+  - id: jfr
+    name: Flight recording (30s)
+    description: CPU, allocation, locks and I/O for 30 seconds (.jfr), for JDK Mission Control.
+    exec: rm -f /proc/{pid}/root/tmp/kubekeel.jfr; jcmd {pid} JFR.start duration=30s filename=/tmp/kubekeel.jfr && sleep 33
+    file: /proc/{pid}/root/tmp/kubekeel.jfr
+    output: file
+    saveAs: "{pod}-{time}.jfr"

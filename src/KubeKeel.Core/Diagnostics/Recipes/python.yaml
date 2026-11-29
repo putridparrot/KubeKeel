@@ -1,0 +1,46 @@
+# Python diagnostics through py-spy, added to a running pod as a debug container. py-spy reads the interpreter's
+# memory from outside (it doesn't change or pause the app), which needs the SYS_PTRACE capability: namespaces with the
+# Pod Security level "baseline" or "restricted" refuse it. py-spy comes from PyPI, so the cluster needs to reach it.
+id: python
+name: Python (py-spy)
+description: Every thread's stack right now, and CPU profiles, from a running Python app with no restart.
+hints:
+  images: [ "python" ]
+  env: [ "PYTHON" ]
+  commands: [ "python", "gunicorn", "uvicorn", "celery", "django", "flask" ]
+container:
+  image: python:3.12-slim
+  runAsUser: "0"                                      # root with SYS_PTRACE can read any user's process
+  capabilities: [ SYS_PTRACE ]
+setup: command -v py-spy >/dev/null || pip install --quiet --disable-pip-version-check --root-user-action=ignore py-spy
+# the app's Python process (not always pid 1: a shell or an init can start it)
+pid: >-
+  for d in /proc/[0-9]*; do case "$(cat $d/comm 2>/dev/null)" in python*|gunicorn*|uvicorn*|celery*) echo ${d#/proc/}; exit 0;; esac; done; echo 1
+check:
+  exec: py-spy dump --pid {pid} > /dev/null
+actions:
+  - id: dump
+    name: Stacks now
+    description: What every thread is doing right now (with idle threads marked).
+    exec: py-spy dump --pid {pid}
+    output: text
+  - id: dump-locals
+    name: Stacks now, with local variables
+    description: As above, plus each frame's local variables.
+    exec: py-spy dump --pid {pid} --locals
+    output: text
+    warning: Local variables can hold secrets or personal data.
+  - id: profile
+    name: CPU profile (30s)
+    description: Where the time goes, sampled for 30 seconds. Open the .json in speedscope.app.
+    exec: py-spy record --pid {pid} --duration 30 --nonblocking --format speedscope --output /tmp/profile.json
+    file: /tmp/profile.json
+    output: file
+    saveAs: "{pod}-profile-{time}.speedscope.json"
+  - id: flamegraph
+    name: CPU flame graph (30s)
+    description: The same sampling, as an interactive SVG flame graph (opens in a browser).
+    exec: py-spy record --pid {pid} --duration 30 --nonblocking --format flamegraph --output /tmp/flame.svg
+    file: /tmp/flame.svg
+    output: file
+    saveAs: "{pod}-flamegraph-{time}.svg"
