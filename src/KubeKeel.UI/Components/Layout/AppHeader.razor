@@ -4,6 +4,7 @@
 @inject IClusterManager ClusterManager
 @inject ITerminalLauncher Terminals
 @inject StatusBarState StatusBar
+@inject PortForwardManager PortForwards
 
 <header class="kp-header">
     <a class="kp-brand" href="/" title="Clusters">
@@ -28,6 +29,15 @@
             <NavLink class="kp-header-link" href="/overview" title="Cluster overview: what's healthy and what needs attention">
                 <FluentIcon Value="@(new Icons.Regular.Size16.Board())" Color="Color.Custom" CustomColor="currentColor" />
                 <span>Overview</span>
+            </NavLink>
+            <NavLink class="kp-header-link" href="/port-forwards" title="@ForwardsTitle">
+                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowSwap())" Color="Color.Custom" CustomColor="currentColor" />
+                <span>Port Forwards</span>
+                @if (_forwards > 0)
+                {
+                    @* shown with labels off too: how many are running is worth seeing at a glance *@
+                    <span class="kp-header-badge" aria-label="@($"{_forwards} running")">@_forwards</span>
+                }
             </NavLink>
             <NavLink class="kp-header-link" href="/events" title="Live cluster events (warnings by default)">
                 <FluentIcon Value="@(new Icons.Regular.Size16.Alert())" Color="Color.Custom" CustomColor="currentColor" />
@@ -93,10 +103,24 @@
     {
         Settings.Changed += OnChanged;
         KubernetesClientService.ContextChanged += OnChanged;
+        PortForwards.Changed += OnChanged;
         Read();
     }
 
-    private void Read() => _context = KubernetesClientService.GetCurrentContext();
+    private int _forwards;
+
+    private void Read()
+    {
+        _context = KubernetesClientService.GetCurrentContext();
+        _forwards = PortForwards.Forwards.Count;
+    }
+
+    private string ForwardsTitle => _forwards switch
+    {
+        0 => "Port forwards (start one from a pod, Service or workload's details)",
+        1 => "Port forwards: 1 running",
+        _ => $"Port forwards: {_forwards} running"
+    };
 
     private void OnChanged(object? sender, EventArgs e) => InvokeAsync(() =>
     {
@@ -145,5 +169,6 @@
     {
         Settings.Changed -= OnChanged;
         KubernetesClientService.ContextChanged -= OnChanged;
+        PortForwards.Changed -= OnChanged;
     }
 }
