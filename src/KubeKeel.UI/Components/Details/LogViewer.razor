@@ -1,3 +1,5 @@
+@using Microsoft.Extensions.DependencyInjection
+@using KubeKeel.Logs
 @using System.Text.RegularExpressions
 @implements IAsyncDisposable
 @inject IClusterManager ClusterManager
@@ -5,14 +7,22 @@
 @inject IResourceWatcherPool WatcherPool
 @inject IClipboardService ClipboardService
 @inject IJSRuntime JS
+@inject StatusBarState StatusBar
+@inject IServiceProvider Services
 
 <div class="log-viewer">
     <div class="log-toolbar">
+        @* OptionValue is needed: without it FluentSelect reports the option's text ("Last 100") as its value *@
         <FluentSelect TOption="string" Items="@_containerChoices" Value="@_container" ValueChanged="OnContainerChanged"
-                      OptionText="@(c => c == AllContainers ? "All containers" : c)" Width="180px" AriaLabel="Container" />
+                      OptionValue="@(c => c)" OptionText="@(c => c == AllContainers ? "All containers" : c)" Width="180px" AriaLabel="Container" />
 
-        <FluentSelect TOption="int" Items="@TailChoices" Value="@_tail.ToString()" ValueChanged="@(v => SetOptions(tail: int.Parse(v)))"
-                      OptionText="@(n => n == 0 ? "New lines only" : $"Last {n:N0}")" Width="140px" AriaLabel="Lines to load per container" />
+        <FluentSelect TOption="LoadChoice" Items="@LoadChoices" Value="@_load.Value" ValueChanged="OnLoadChanged"
+                      OptionValue="@(c => c.Value)" OptionText="@(c => c.Text)" Width="150px"
+                      AriaLabel="What to load when the streams open: new lines only, a number of lines, or a time range (per container)" />
+
+        <FluentSelect TOption="LevelChoice" Items="@LevelChoices" Value="@_level.Value" ValueChanged="OnLevelChanged"
+                      OptionValue="@(c => c.Value)" OptionText="@(c => c.Text)" Width="170px"
+                      AriaLabel="Which log levels to show (worked out from each line: ERROR, level=warn, klog's E/W, .NET's fail:/warn:...)" />
 
         @if (_isPod)
         {
@@ -24,12 +34,20 @@
 
         @* no Value: the box keeps its own text, so a debounced re-render can't write an older value back mid-typing *@
         <FilterBox OnChanged="OnSearchChanged" Placeholder="Search logs..." Style="min-width: 160px; flex: 1" />
-        <FluentSwitch @bind-Value="_regex" @bind-Value:after="ApplyFilter" Label="Regex" />
+        <FilterBox OnChanged="OnExcludeChanged" Placeholder="Hide lines matching..." Style="min-width: 140px; flex: 1"
+                   title="Hide noise, e.g. health checks: /healthz (with Regex on: healthz|metrics)" />
+        <FluentSwitch @bind-Value="_regex" @bind-Value:after="ApplyFilter" Label="Regex" title="Search and Hide are regular expressions" />
         <FluentSwitch @bind-Value="_onlyMatching" @bind-Value:after="ApplyFilter" Label="Only matching" />
 
         <FluentButton OnClick="CopyAsync" Title="Copy the shown lines">
             <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
         </FluentButton>
+        @if (FileSaver is not null)
+        {
+            <FluentButton OnClick="DownloadAsync" Disabled="@(_visible.Count == 0 || _saving)" Title="Save the shown lines to a file">
+                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowDownload())" />
+            </FluentButton>
+        }
         <FluentButton OnClick="Clear" Title="Clear">
             <FluentIcon Value="@(new Icons.Regular.Size16.Delete())" />
         </FluentButton>
@@ -50,13 +68,18 @@
         <div class="log-note warning">Invalid regex: @_regexError</div>
     }
 
+    @if (_excludeError is not null)
+    {
+        <div class="log-note warning">Invalid regex in Hide: @_excludeError</div>
+    }
+
     <div class="log-lines @(_wrap ? "wrap" : "")" @ref="_scroller">
         @if (_visible.Count == 0)
         {
-            <div class="log-empty">@(_lineCount == 0 ? EmptyText : "No lines match the search")</div>
+            <div class="log-empty">@(_lineCount == 0 ? EmptyText : "No lines match the filters")</div>
         }
         <Virtualize Items="_visible" ItemSize="18" OverscanCount="40" Context="line">
-            <div class="log-line">
+            <div class="log-line @LevelClass(line.Level)">
                 @if (_multiSource)
                 {
                     <span class="log-source src-@(SourceColour(line.Source))">@SourceLabel(line.Source)</span>
@@ -71,7 +94,18 @@
     </div>
 
     <div class="log-status">
-        <span>@_visible.Count.ToString("N0") @(_visible.Count == _lineCount ? "lines" : $"of {_lineCount:N0} lines")@(_truncated ? $" (oldest dropped, keeping {LogCapacity:N0})" : "")</span>
+        <span class="log-counts">
+            <span>@_visible.Count.ToString("N0") @(_visible.Count == _lineCount ? "lines" : $"of {_lineCount:N0} lines")@(_truncated ? $" (oldest dropped, keeping {LogCapacity:N0})" : "")</span>
+            @* counts over everything loaded; clicking one shows just those *@
+            @if (_errors > 0)
+            {
+                <button class="log-count level-error" title="Show errors only" @onclick="@(() => SetLevel("error"))">@_errors.ToString("N0") @(_errors == 1 ? "error" : "errors")</button>
+            }
+            @if (_warnings > 0)
+            {
+                <button class="log-count level-warn" title="Show warnings and errors" @onclick="@(() => SetLevel("warn"))">@_warnings.ToString("N0") @(_warnings == 1 ? "warning" : "warnings")</button>
+            }
+        </span>
         @if (!_pinned)
         {
             <FluentButton Appearance="Appearance.Accent" OnClick="JumpToLatestAsync">Paused · jump to latest</FluentButton>
@@ -101,6 +135,12 @@
     .log-lines mark { background: #fce100; color: #000; border-radius: 2px; }
     .log-status { display: flex; align-items: center; justify-content: space-between; font-size: 12px; min-height: 32px; }
     .log-following { color: var(--kp-ok); }
+    .log-counts { display: inline-flex; align-items: center; gap: 10px; }
+    .log-count { border: none; background: none; padding: 0; font: inherit; cursor: pointer; text-decoration: underline dotted; }
+    /* the message text takes the level's colour; the pod and timestamp keep theirs */
+    .log-line.level-error .log-text, .log-count.level-error { color: var(--kp-bad); }
+    .log-line.level-warn .log-text, .log-count.level-warn { color: var(--kp-warn); }
+    .log-line.level-debug .log-text { color: var(--neutral-foreground-hint); }
     .src-0 { color: #0078d4; } .src-1 { color: #8764b8; } .src-2 { color: #038387; }
     .src-3 { color: #ca5010; } .src-4 { color: #498205; } .src-5 { color: #c239b3; }
 </style>
@@ -110,8 +150,37 @@
     private const int LogCapacity = 50_000;
     private const int MaxPods = 30;
 
-    // 0: only lines written from now on (kubectl logs -f --tail=0), for watching live
-    private static readonly int[] TailChoices = [0, 100, 500, 2000, 10000];
+    // what to load per container when the streams open: a line count (0: only lines written from now on, kubectl
+    // logs -f --tail=0) or a time range (--since); with several pods, "the last 15 minutes" usually beats "N lines each"
+    private sealed record LoadChoice(string Value, string Text, int Tail, int? SinceSeconds = null);
+
+    private static readonly LoadChoice[] LoadChoices =
+    [
+        new("lines:0", "New lines only", 0),
+        new("lines:100", "Last 100 lines", 100),
+        new("lines:500", "Last 500 lines", 500),
+        new("lines:2000", "Last 2,000 lines", 2000),
+        new("lines:10000", "Last 10,000 lines", 10000),
+        new("since:300", "Last 5 minutes", 0, 300),
+        new("since:900", "Last 15 minutes", 0, 900),
+        new("since:3600", "Last hour", 0, 3600),
+        new("since:21600", "Last 6 hours", 0, 21600),
+        new("since:86400", "Last 24 hours", 0, 86400),
+    ];
+
+    private static LoadChoice LinesChoice(int tail) =>
+        LoadChoices.FirstOrDefault(c => c.SinceSeconds is null && c.Tail == tail) ?? new($"lines:{tail}", $"Last {tail:N0} lines", tail);
+
+    // the lowest level shown; lines with no level are only shown with "All levels"
+    private sealed record LevelChoice(string Value, string Text, LogLevel Minimum);
+
+    private static readonly LevelChoice[] LevelChoices =
+    [
+        new("all", "All levels", LogLevel.Unknown),
+        new("info", "Info and above", LogLevel.Info),
+        new("warn", "Warnings and errors", LogLevel.Warning),
+        new("error", "Errors only", LogLevel.Error),
+    ];
 
     /// <summary>A pod, or a workload/Service whose pods' logs are merged. Leave null to use <see cref="PodMatch"/>.</summary>
     [Parameter] public KubeObject? Item { get; set; }
@@ -141,7 +210,8 @@
 
     private List<string> _containerChoices = [AllContainers];
     private string _container = AllContainers;
-    private int _tail = 500;
+    private LoadChoice _load = LinesChoice(500);
+    private LevelChoice _level = LevelChoices[0];
     private bool _previous;
     private bool _timestamps;
     private bool _wrap;
@@ -150,6 +220,15 @@
     private bool _onlyMatching;
     private Regex? _pattern;
     private string? _regexError;
+    private string _exclude = string.Empty;
+    private Regex? _excludePattern;
+    private string? _excludeError;
+    private int _errors;
+    private int _warnings;
+    private bool _saving;
+
+    // optional: the host registers one where it can show a Save dialog
+    private IFileSaver? FileSaver => Services.GetService<IFileSaver>();
 
     private IReadOnlyList<LogLine> _all = [];
     private List<LogLine> _visible = [];
@@ -165,7 +244,12 @@
     private DotNetObjectReference<LogViewer>? _self;
     private readonly CancellationTokenSource _disposed = new();
 
-    private string EmptyText => _isPod ? "No log lines yet" : "No log lines yet from the matching pods";
+    // with "New lines only" an empty box just means nothing's been written since the streams opened: say so
+    private string EmptyText =>
+        (_isPod ? "No log lines yet" : "No log lines yet from the matching pods") +
+        (_load.Tail == 0 && _load.SinceSeconds is null && !_previous
+            ? ". Showing new lines only: waiting for the next one. To see recent history, pick a time range or a line count (e.g. \"Last 15 minutes\")."
+            : _load.SinceSeconds is { } since ? $" in the {LoadChoices.First(c => c.SinceSeconds == since).Text.ToLowerInvariant()}." : ".");
 
     protected override void OnInitialized()
     {
@@ -192,7 +276,7 @@
         _isPod = Item is { Kind: "Pod", ApiVersion: "v1" };
         _previous = false;
         _container = AllContainers;
-        _tail = InitialTail;
+        _load = LinesChoice(InitialTail);
         _note = null;
 
         await StopAsync();
@@ -278,7 +362,13 @@
 
     // ---------- targets ----------
 
-    private LogOptions Options => new() { TailLines = _tail, Previous = _isPod && _previous, Follow = !(_isPod && _previous) };
+    private LogOptions Options => new()
+    {
+        TailLines = _load.Tail,
+        SinceSeconds = _load.SinceSeconds,
+        Previous = _isPod && _previous,
+        Follow = !(_isPod && _previous)
+    };
 
     private void ApplyTargets()
     {
@@ -348,7 +438,11 @@
     private void UpdateContainerChoices(IEnumerable<string> containers)
     {
         var list = containers.Distinct().ToList();
-        _containerChoices = list.Count > 1 ? [AllContainers, .. list] : list;
+
+        // Following several pods (a workload, or a name match), "All containers" stays the choice even when they share
+        // one container name: switching to that name looked like a filter had been applied. A single pod with a
+        // single container just shows its name.
+        _containerChoices = list.Count > 1 || !_isPod ? [AllContainers, .. list] : list;
         if (!_containerChoices.Contains(_container))
         {
             _container = _containerChoices.FirstOrDefault() ?? AllContainers;
@@ -361,9 +455,28 @@
         ApplyTargets();
     }
 
-    private void SetOptions(int? tail = null, bool? previous = null)
+    private void OnLoadChanged(string? value)
     {
-        _tail = tail ?? _tail;
+        if (LoadChoices.FirstOrDefault(c => c.Value == value) is { } choice && choice != _load)
+        {
+            SetOptions(load: choice);
+        }
+    }
+
+    private void OnLevelChanged(string? value) => SetLevel(value);
+
+    private void SetLevel(string? value)
+    {
+        if (LevelChoices.FirstOrDefault(c => c.Value == value) is { } choice)
+        {
+            _level = choice;
+            Filter();
+        }
+    }
+
+    private void SetOptions(LoadChoice? load = null, bool? previous = null)
+    {
+        _load = load ?? _load;
         _previous = previous ?? _previous;
         ApplyTargets(); // new options clear the buffer and reopen the streams
         _pinned = true;
@@ -419,31 +532,74 @@
         ApplyFilter();
     }
 
+    private void OnExcludeChanged(string text)
+    {
+        _exclude = text;
+        ApplyFilter();
+    }
+
     private void ApplyFilter()
     {
-        _regexError = null;
-        _pattern = null;
-        if (_regex && !string.IsNullOrEmpty(_search))
+        (_pattern, _regexError) = Compile(_search);
+        (_excludePattern, _excludeError) = Compile(_exclude);
+        Filter();
+    }
+
+    private (Regex? Pattern, string? Error) Compile(string text)
+    {
+        if (!_regex || string.IsNullOrEmpty(text))
         {
-            try
-            {
-                _pattern = new Regex(_search, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
-            }
-            catch (ArgumentException e)
-            {
-                _regexError = e.Message;
-            }
+            return (null, null);
         }
 
-        Filter();
+        try
+        {
+            return (new Regex(text, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50)), null);
+        }
+        catch (ArgumentException e)
+        {
+            return (null, e.Message);
+        }
     }
 
     private void Filter()
     {
-        _visible = _onlyMatching && !string.IsNullOrEmpty(_search) && _regexError is null
-            ? _all.Where(l => Matches(l.Text)).ToList()
+        var onlyMatching = _onlyMatching && !string.IsNullOrEmpty(_search) && _regexError is null;
+        var excluding = !string.IsNullOrEmpty(_exclude) && _excludeError is null;
+        var minimum = _level.Minimum;
+
+        _errors = 0;
+        _warnings = 0;
+        foreach (var line in _all)
+        {
+            if (line.Level == LogLevel.Error) _errors++;
+            else if (line.Level == LogLevel.Warning) _warnings++;
+        }
+
+        _visible = onlyMatching || excluding || minimum != LogLevel.Unknown
+            ? _all.Where(l => l.Level >= minimum && (!excluding || !IsExcluded(l.Text)) && (!onlyMatching || Matches(l.Text))).ToList()
             : _all as List<LogLine> ?? _all.ToList();
     }
+
+    private bool IsExcluded(string text)
+    {
+        try
+        {
+            return _excludePattern?.IsMatch(text) ?? text.Contains(_exclude, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
+    }
+
+    private static string? LevelClass(LogLevel level) => level switch
+    {
+        LogLevel.Error => "level-error",
+        LogLevel.Warning => "level-warn",
+        LogLevel.Debug => "level-debug",
+        _ => null
+    };
 
     private bool Matches(string text)
     {
@@ -504,11 +660,45 @@
 
     private static int SourceColour(LogTarget source) => (int)((uint)StringComparer.Ordinal.GetHashCode(source.Label) % 6);
 
-    private async Task CopyAsync()
+    // what's shown, as shown: the pod/container when merged, and timestamps when they're on
+    private string ShownText(IEnumerable<LogLine> lines) => string.Join("\n", lines.Select(l =>
+        (_multiSource ? $"[{SourceLabel(l.Source)}] " : "") + (_timestamps && l.TimestampText is not null ? l.TimestampText + " " : "") + l.Text));
+
+    private async Task CopyAsync() => await ClipboardService.ToClipboardAsync(ShownText(_visible));
+
+    private async Task DownloadAsync()
     {
-        var text = string.Join("\n", _visible.Select(l =>
-            (_multiSource ? $"[{SourceLabel(l.Source)}] " : "") + (_timestamps && l.TimestampText is not null ? l.TimestampText + " " : "") + l.Text));
-        await ClipboardService.ToClipboardAsync(text);
+        if (FileSaver is not { } saver || _visible.Count == 0)
+        {
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            var lines = _visible.ToList(); // the lines as they were when Save was clicked
+            var path = await saver.SaveTextAsync("Save logs", $"{FileNameStem()}-{DateTime.Now:yyyyMMdd-HHmmss}.log", ShownText(lines) + "\n");
+            if (path is not null)
+            {
+                StatusBar.Post($"Saved {lines.Count:N0} log lines to {path}");
+            }
+        }
+        catch (Exception e)
+        {
+            StatusBar.Post($"Couldn't save the logs: {e.Message}", success: false);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    // the pod, workload or name filter the logs are from, safe as a file name
+    private string FileNameStem()
+    {
+        var name = Item?.Name ?? (string.IsNullOrWhiteSpace(MatchKey) ? "logs" : MatchKey.Split('|')[0]);
+        var safe = new string(name.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.' ? c : '_').ToArray()).Trim('_', '.');
+        return safe.Length == 0 ? "logs" : safe;
     }
 
     private async Task StopAsync()

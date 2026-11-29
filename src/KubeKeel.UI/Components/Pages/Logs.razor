@@ -27,7 +27,8 @@
     {
         <div class="logs-hint">
             Type part of a pod name to follow every matching pod's logs live, merged and colour-coded by pod.
-            It starts with new lines only; pick "Last 100" (or more) to load recent history too.
+            It starts with new lines only; pick "Last 15 minutes" (or a line count) to load recent history too.
+            Filter by level, hide noise such as health checks, and save what's shown to a file.
         </div>
     }
     else
@@ -39,7 +40,8 @@
 </div>
 
 <style>
-    .logs-page { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - var(--kp-header) - var(--kp-status)); min-height: 0; }
+    /* padding-right: the same gutter as Overview, so the log box, "Following" and the buttons don't touch the edge */
+    .logs-page { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - var(--kp-header) - var(--kp-status)); min-height: 0; padding-right: 16px; box-sizing: border-box; }
     .logs-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
     /* the title sits in a row with the controls, so the row takes the top margin the other pages' titles have */
     .logs-head { padding-top: 1.17em; }
