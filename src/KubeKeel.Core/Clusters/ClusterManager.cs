@@ -152,10 +152,14 @@ public sealed class ClusterManager : IClusterManager, IDisposable
             var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
             try
             {
+                // ConnectAsync may finish a fast (e.g. loopback) connect before it looks at the token
+                timeout.Token.ThrowIfCancellationRequested();
                 await socket.ConnectAsync(context.DnsEndPoint, timeout.Token);
                 return new NetworkStream(socket, ownsSocket: true);
             }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            // our limit ran out: a cancelled connect surfaces as OperationCanceledException or, depending on timing,
+            // as a SocketException ("Operation canceled"), so go by the token rather than the exception type
+            catch (Exception) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
                 socket.Dispose();
                 throw new TimeoutException(
