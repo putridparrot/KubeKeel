@@ -3,21 +3,21 @@
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: my-agent
+  name: {{name:my-agent}}
 spec:
   selector:
     matchLabels:
-      app: my-agent
+      app: {{name}}
   template:
     metadata:
       labels:
-        app: my-agent
+        app: {{name}}
     spec:
       tolerations:
         - operator: Exists   # run on tainted nodes too (control plane included)
       containers:
         - name: agent
-          image: busybox:1.37
+          image: {{image:busybox:1.37}}
           command: [ "sh", "-c", "while true; do date; sleep 60; done" ]
           resources:
             requests:

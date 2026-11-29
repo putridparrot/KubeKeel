@@ -1,0 +1,88 @@
+@*
+    Asks for a template's placeholders ({{name}}, {{image:nginx:1.27}}): a field each, starting at its default.
+    OnDone gets the values, or null when cancelled.
+*@
+
+<div class="action-backdrop" @onclick="CancelAsync">
+    <div class="action-dialog" role="dialog" aria-modal="true" aria-label="@Heading" @onclick:stopPropagation="true"
+         @onkeydown="OnKeyDown" @onkeydown:stopPropagation="true" tabindex="-1">
+        <h3>@Heading</h3>
+        @if (!string.IsNullOrEmpty(Intro))
+        {
+            <p>@Intro</p>
+        }
+
+        <div class="tv-fields">
+            @foreach (var field in _fields)
+            {
+                <div class="tv-field">
+                    <FluentTextField @bind-Value="field.Value" Immediate="true" Label="@field.Name" Style="width: 100%"
+                                     Placeholder="@(field.Default ?? "required")" AutoComplete="off" Spellcheck="false" />
+                    @if (field.Help is not null)
+                    {
+                        <div class="tv-help">@field.Help</div>
+                    }
+                </div>
+            }
+        </div>
+
+        <div class="buttons">
+            <FluentButton Appearance="Appearance.Accent" OnClick="DoneAsync" Disabled="@(!Complete)"
+                          Title="@(Complete ? null : "Every value is needed")">@ActionLabel</FluentButton>
+            @if (AsIsLabel is not null)
+            {
+                <FluentButton OnClick="@(() => OnAsIs.InvokeAsync())">@AsIsLabel</FluentButton>
+            }
+            <FluentButton OnClick="CancelAsync">Cancel</FluentButton>
+        </div>
+    </div>
+</div>
+
+<style>
+    .tv-fields { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow: auto; padding-right: 4px; }
+    .tv-help { font-size: 12px; color: var(--neutral-foreground-hint); margin-top: 2px; }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<TemplateParameter> Parameters { get; set; } = [];
+    [Parameter] public string Heading { get; set; } = "Fill in the template";
+    [Parameter] public string? Intro { get; set; }
+    [Parameter] public string ActionLabel { get; set; } = "Insert";
+    [Parameter] public EventCallback<IReadOnlyDictionary<string, string>?> OnDone { get; set; }
+
+    /// <summary>A button to go ahead without filling anything in (the braces weren't placeholders, e.g. Go templates in a ConfigMap).</summary>
+    [Parameter] public string? AsIsLabel { get; set; }
+
+    [Parameter] public EventCallback OnAsIs { get; set; }
+
+    private sealed class Field(TemplateParameter p)
+    {
+        public string Name { get; } = p.Name;
+        public string? Default { get; } = p.Default;
+        public string? Help { get; } = p.Help;
+        public string? Value { get; set; } = p.Default;
+    }
+
+    private List<Field> _fields = [];
+
+    protected override void OnInitialized() => _fields = Parameters.Select(p => new Field(p)).ToList();
+
+    private bool Complete => _fields.All(f => !string.IsNullOrWhiteSpace(f.Value));
+
+    private Task DoneAsync() =>
+        Complete ? OnDone.InvokeAsync(_fields.ToDictionary(f => f.Name, f => f.Value!.Trim())) : Task.CompletedTask;
+
+    private Task CancelAsync() => OnDone.InvokeAsync(null);
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            await CancelAsync();
+        }
+        else if (args.Key == "Enter")
+        {
+            await DoneAsync();
+        }
+    }
+}

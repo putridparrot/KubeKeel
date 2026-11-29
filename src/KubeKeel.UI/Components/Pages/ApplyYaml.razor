@@ -15,11 +15,24 @@
     <select @key="_templatePick" class="kp-select apply-template" aria-label="Insert a template" @onchange="OnTemplatePicked"
             title="A starter manifest: replaces the example, or is added as another document (---) after what's there. Ctrl+Z undoes it.">
         <option value="" selected>Insert a template…</option>
-        @foreach (var template in YamlTemplates.All)
+        <optgroup label="Built-in">
+            @foreach (var template in _templates.Where(t => t.Source == "built-in"))
+            {
+                <option value="@template.Id" title="@template.Description">@template.Title</option>
+            }
+        </optgroup>
+        @if (_templates.Any(t => t.Source != "built-in"))
         {
-            <option value="@template.Id" title="@template.Description">@template.Title</option>
+            <optgroup label="Yours">
+                @foreach (var template in _templates.Where(t => t.Source != "built-in"))
+                {
+                    <option value="@template.Id" title="@template.Description">@template.Title</option>
+                }
+            </optgroup>
         }
     </select>
+    <FluentButton OnClick="OpenSaveAsync" Disabled="@(_editor is null)"
+                  Title="Save what's in the editor as one of your templates ({{name}} placeholders are asked for each time)">Save as template…</FluentButton>
 
     <FluentCombobox Autocomplete="ComboboxAutocomplete.Both" TOption="string" Items="@_namespaces" Height="200px"
                     Placeholder="default" @bind-Value="_namespace" AriaLabel="Namespace for objects that don't specify one" />
@@ -28,6 +41,24 @@
 
     <span class="hint">Server-side apply as "@YamlApplier.FieldManager" to @(_context ?? "no context selected"). Multiple documents (---) and kind: List are supported.</span>
 </div>
+
+@if (_templateErrors.Count > 0)
+{
+    <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="true" OnDismissed="@(() => _templateErrors = [])">
+        Some of your templates (@TemplateFolderDisplay) couldn't be read: @string.Join("; ", _templateErrors)
+    </FluentMessageBar>
+}
+
+@if (_fill is not null)
+{
+    <TemplateValuesDialog Parameters="_fill.Parameters" Heading="@_fill.Heading" Intro="@_fill.Intro" ActionLabel="@_fill.ActionLabel" OnDone="OnFilledAsync"
+                          AsIsLabel="@(_fill.AsIs is null ? null : $"{_fill.ActionLabel} as it is")" OnAsIs="OnAsIsAsync" />
+}
+
+@if (_saving is not null)
+{
+    <SaveTemplateDialog Yaml="@_saving" Folder="@TemplateFolder" DisplayFolder="@TemplateFolderDisplay" Templates="_templates" OnDone="OnSavedAsync" />
+}
 
 @if (_error is not null)
 {
@@ -101,6 +132,8 @@
 
     protected override async Task OnInitializedAsync()
     {
+        LoadTemplates();
+
         _context = NullIfEmpty(KubernetesClientService.GetCurrentContext());
         _namespace = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
         if (_context is not null)
@@ -109,10 +142,33 @@
         }
     }
 
-    private async Task ApplyAsync(bool dryRun)
+    private async Task ApplyAsync(bool dryRun) => await ApplyAsync(dryRun, askForPlaceholders: true);
+
+    private async Task ApplyAsync(bool dryRun, bool askForPlaceholders)
     {
-        if (_context is null || _editor is null)
+        if (_context is null || _editor is not { } editor)
         {
+            return;
+        }
+
+        var text = await editor.GetValueAsync();
+        _lastText = text;
+
+        // placeholders still in the YAML (a template pasted or typed in): ask for them, fill them in, then apply
+        if (askForPlaceholders && TemplatePlaceholders.Find(text) is { Count: > 0 } placeholders)
+        {
+            _fill = new Fill(placeholders, dryRun ? "Fill in, then dry run" : "Fill in, then apply",
+                "The YAML has {{placeholders}}. Their values are written into the editor (Ctrl+Z undoes it), then it's "
+                + (dryRun ? "validated." : "applied.") + " If the braces are meant to be there (a Go template in a ConfigMap, say), go ahead as it is.",
+                dryRun ? "Dry run" : "Apply",
+                async values =>
+                {
+                    await editor.ReplaceAllAsync(TemplatePlaceholders.Fill(text, values));
+                    await ApplyAsync(dryRun, askForPlaceholders: false);
+                })
+            {
+                AsIs = () => ApplyAsync(dryRun, askForPlaceholders: false)
+            };
             return;
         }
 
@@ -120,8 +176,6 @@
         _error = null;
         try
         {
-            var text = await _editor.GetValueAsync();
-            _lastText = text;
 
             var context = _context;
             _results = await YamlApplier.ApplyAsync(
@@ -180,7 +234,25 @@
 
     private async Task InsertTemplateAsync(string id)
     {
-        if (_editor is null || YamlTemplates.All.FirstOrDefault(t => t.Id.Equals(id, StringComparison.OrdinalIgnoreCase)) is not { } template)
+        if (_editor is null || _templates.FirstOrDefault(t => t.Id.Equals(id, StringComparison.OrdinalIgnoreCase)) is not { } template)
+        {
+            return;
+        }
+
+        var parameters = template.Parameters;
+        if (parameters.Count == 0)
+        {
+            await InsertAsync(template, template.Yaml);
+            return;
+        }
+
+        _fill = new Fill(parameters, template.Title, template.Description, "Insert",
+            values => InsertAsync(template, TemplatePlaceholders.Fill(template.Yaml, values)));
+    }
+
+    private async Task InsertAsync(YamlTemplate template, string yaml)
+    {
+        if (_editor is null)
         {
             return;
         }
@@ -190,15 +262,79 @@
         var replace = string.IsNullOrWhiteSpace(current) || current.Trim() == Example.Trim();
         if (replace)
         {
-            await _editor.ReplaceAllAsync(template.Yaml);
+            await _editor.ReplaceAllAsync(yaml);
         }
         else
         {
-            await _editor.AppendAsync((current.EndsWith('\n') ? "" : "\n") + "---\n" + template.Yaml);
+            await _editor.AppendAsync((current.EndsWith('\n') ? "" : "\n") + "---\n" + yaml);
         }
 
         _lastText = await _editor.GetValueAsync();
-        StatusBar.Post($"{(replace ? "Inserted" : "Added")} the {template.Title} template; change the names (my-app...) before applying. Ctrl+Z undoes it.");
+        StatusBar.Post($"{(replace ? "Inserted" : "Added")} the {template.Title} template. Ctrl+Z undoes it.");
+    }
+
+    // ---------- placeholders, and the user's own templates (~/.kubekeel/templates) ----------
+
+    private static string TemplateFolder => AppIdentity.DataFile("templates");
+    private static string TemplateFolderDisplay => AppIdentity.DisplayPath("templates");
+
+    private IReadOnlyList<YamlTemplate> _templates = YamlTemplates.All;
+    private IReadOnlyList<string> _templateErrors = [];
+
+    private void LoadTemplates()
+    {
+        var loaded = YamlTemplates.Load(TemplateFolder);
+        (_templates, _templateErrors) = (loaded.Templates, loaded.Errors);
+    }
+
+    /// <summary>The values form that's open, and what to do with its values.</summary>
+    private sealed record Fill(IReadOnlyList<TemplateParameter> Parameters, string Heading, string? Intro, string ActionLabel,
+        Func<IReadOnlyDictionary<string, string>, Task> Then)
+    {
+        /// <summary>Going ahead with nothing filled in, where that's offered.</summary>
+        public Func<Task>? AsIs { get; init; }
+    }
+
+    private Fill? _fill;
+
+    private async Task OnAsIsAsync()
+    {
+        var fill = _fill;
+        _fill = null;
+        if (fill?.AsIs is { } asIs)
+        {
+            await asIs();
+        }
+    }
+
+    private async Task OnFilledAsync(IReadOnlyDictionary<string, string>? values)
+    {
+        var fill = _fill;
+        _fill = null;
+        if (fill is not null && values is not null)
+        {
+            await fill.Then(values);
+        }
+    }
+
+    private string? _saving;
+
+    private async Task OpenSaveAsync()
+    {
+        if (_editor is not null)
+        {
+            _saving = await _editor.GetValueAsync();
+        }
+    }
+
+    private void OnSavedAsync(string? id)
+    {
+        _saving = null;
+        if (id is not null)
+        {
+            LoadTemplates();
+            StatusBar.Post($"Saved as a template in {TemplateFolderDisplay}; it's under Yours in Insert a template…");
+        }
     }
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
