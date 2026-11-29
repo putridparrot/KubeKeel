@@ -33,6 +33,17 @@ public sealed record HelmRelease(
 
     public bool IsFailed => Status is "failed";
     public bool IsPending => Status.StartsWith("pending", StringComparison.Ordinal);
+
+    /// <summary>The chart's hooks (Jobs and the like run before or after an install/upgrade), with how their last run went.</summary>
+    public IReadOnlyList<HelmHook> Hooks { get; init; } = [];
+}
+
+/// <summary>A Helm hook: an object (usually a Job) Helm runs at points in a release's life, outside its manifest.</summary>
+/// <param name="Events">When it runs: pre-install, post-upgrade...</param>
+/// <param name="Phase">How its last run went: Succeeded, Failed, Running, or Unknown when it hasn't run.</param>
+public sealed record HelmHook(string Name, string Kind, IReadOnlyList<string> Events, string Phase, DateTimeOffset? StartedAt, DateTimeOffset? CompletedAt)
+{
+    public bool Failed => Phase == "Failed";
 }
 
 /// <summary>An object a release's manifest creates.</summary>
@@ -141,7 +152,18 @@ public static class HelmReleases
             Prop(root, "config") is { ValueKind: JsonValueKind.Object } config && config.EnumerateObject().Any() ? KubeObject.YamlOf(config) : "",
             Str(root, "manifest") ?? "",
             storage,
-            storageName);
+            storageName)
+        {
+            Hooks = Prop(root, "hooks") is { ValueKind: JsonValueKind.Array } hooks
+                ? hooks.EnumerateArray().Select(h => new HelmHook(
+                    Str(h, "name") ?? "",
+                    Str(h, "kind") ?? "",
+                    Prop(h, "events") is { ValueKind: JsonValueKind.Array } events ? events.EnumerateArray().Select(e => e.GetString() ?? "").ToList() : [],
+                    Str(Prop(h, "last_run"), "phase") is { Length: > 0 } phase ? phase : "Unknown",
+                    Time(Str(Prop(h, "last_run"), "started_at")),
+                    Time(Str(Prop(h, "last_run"), "completed_at")))).ToList()
+                : []
+        };
     }
 
     /// <summary>

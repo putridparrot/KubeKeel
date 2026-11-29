@@ -1,0 +1,292 @@
+@inject IClusterManager ClusterManager
+@inject ApplyYamlDraft Draft
+@inject NavigationManager Navigation
+@inject StatusBarState StatusBar
+@using KubeKeel.Insights
+
+@*
+    A one-click fix for one finding, or the same fix for several (a rule's "Fix all"): the values it needs, the
+    exact patch (previewed live), what could go wrong, a dry run on the server, then Apply. A fix that creates an
+    object (a PodDisruptionBudget) goes to Apply YAML instead, to review there.
+    OnClose gets true when something was changed (so the page scans again).
+*@
+
+<div class="action-backdrop" @onclick="CloseAsync">
+    <div class="action-dialog fix-dialog" role="dialog" aria-modal="true" aria-label="Fix" @onclick:stopPropagation="true"
+         @onkeydown="OnKeyDown" @onkeydown:stopPropagation="true" tabindex="-1">
+        <h3>@(Fix.Title ?? $"Fix: {First.Rule.Title}")</h3>
+        <p>
+            @if (Findings.Count == 1)
+            {
+                <span>@First.Object.Kind <strong>@Name(First.Object)</strong>@(First.Part is null ? "" : $" ({First.Part})"): @First.Message</span>
+                @if (!ReferenceEquals(InsightFixes.PatchedObject(First), First.Object))
+                {
+                    <span class="fix-hint"> The change goes to its @InsightFixes.PatchedObject(First).Kind, <strong>@Name(InsightFixes.PatchedObject(First))</strong>, which replaces its pods.</span>
+                }
+            }
+            else
+            {
+                <span>The same change to <strong>@Findings.Count</strong> objects: @string.Join(", ", Findings.Take(5).Select(f => $"{Name(f.Object)}{(f.Part is null ? "" : $" ({f.Part})")}"))@(Findings.Count > 5 ? ", …" : "").</span>
+            }
+        </p>
+
+        @if (Fix.Warning is not null)
+        {
+            <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@Fix.Warning</FluentMessageBar>
+        }
+
+        @if (_inputs.Count > 0)
+        {
+            <div class="fix-fields">
+                @foreach (var input in _inputs)
+                {
+                    <FluentTextField Value="@input.Value" ValueChanged="@(v => { input.Value = v; _checked = null; })" Immediate="true"
+                                     Label="@input.Label" Style="width: 100%" AutoComplete="off" Spellcheck="false" Disabled="@_busy" />
+                }
+                @if (Findings.Count > 1)
+                {
+                    <div class="fix-hint">Used for all @Findings.Count (the defaults are the first one's).</div>
+                }
+            </div>
+        }
+
+        <div class="fix-preview-label">@(IsPatch ? $"Merged into {(Findings.Count == 1 ? "it" : "each")} ({PatchKind}){(Findings.Count > 1 ? ", for the first" : "")}:" : "Opens in Apply YAML to review:")</div>
+        <pre class="fix-preview">@Preview</pre>
+
+        @if (_checked is { } ok && _error is null)
+        {
+            <FluentMessageBar Intent="MessageIntent.Success" AllowDismiss="false">@ok</FluentMessageBar>
+        }
+
+        @if (_error is not null)
+        {
+            <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
+        }
+
+        @if (_progress is not null)
+        {
+            <div class="fix-hint">@_progress</div>
+        }
+
+        <div class="buttons">
+            @if (_done)
+            {
+                @if (_undos.Count > 0)
+                {
+                    <FluentButton OnClick="UndoAsync" Disabled="@_busy" Title="Put back the values it changed, as they were just before">@(_busy ? "Undoing…" : "Undo")</FluentButton>
+                }
+                <FluentButton Appearance="Appearance.Accent" OnClick="CloseAsync" Disabled="@_busy">Done</FluentButton>
+            }
+            else if (IsPatch)
+            {
+                <FluentButton OnClick="@(() => RunAsync(dryRun: true))" Disabled="@(_busy || !Complete)"
+                              Title="Ask the server to check the change (validation, admission webhooks, permissions) without saving it">Dry run</FluentButton>
+                <FluentButton Appearance="Appearance.Accent" OnClick="@(() => RunAsync(dryRun: false))" Disabled="@(_busy || !Complete)">
+                    @(_busy ? "Working…" : Findings.Count == 1 ? "Apply fix" : $"Apply to {Findings.Count}")
+                </FluentButton>
+                <FluentButton OnClick="CloseAsync" Disabled="@_busy">Cancel</FluentButton>
+            }
+            else
+            {
+                <FluentButton Appearance="Appearance.Accent" OnClick="OpenInApplyYaml" Disabled="@(!Complete || _error is not null)">Open in Apply YAML</FluentButton>
+                <FluentButton OnClick="CloseAsync">Cancel</FluentButton>
+            }
+        </div>
+    </div>
+</div>
+
+<style>
+    .fix-dialog { width: min(720px, 92vw); }
+    .fix-fields { display: flex; flex-direction: column; gap: 10px; margin: 8px 0; }
+    .fix-hint, .fix-preview-label { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .fix-preview { margin: 4px 0 8px; padding: 8px; max-height: 280px; overflow: auto; background: var(--neutral-fill-secondary-rest);
+                   border-radius: 4px; font-size: 12px; white-space: pre; }
+</style>
+
+@code {
+    /// <summary>One finding, or several of the same rule (all patch fixes).</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<InsightFinding> Findings { get; set; } = [];
+
+    /// <summary>The resource type of each finding's object, by kind.</summary>
+    [Parameter, EditorRequired] public IReadOnlyDictionary<string, ResourceType> Types { get; set; } = new Dictionary<string, ResourceType>();
+
+    [Parameter, EditorRequired] public string ContextName { get; set; } = "";
+
+    [Parameter] public EventCallback<bool> OnClose { get; set; }
+
+    /// <summary>On closing after an apply: how to undo it (the page offers Undo for a while longer).</summary>
+    [Parameter] public EventCallback<IReadOnlyList<InsightUndo>> OnApplied { get; set; }
+
+    private readonly List<InsightUndo> _undos = [];
+
+    private sealed class Input(TemplateParameter p)
+    {
+        public string Name { get; } = p.Name;
+        public string Label { get; } = p.Help ?? p.Name;
+        public string? Value { get; set; } = p.Default;
+    }
+
+    private List<Input> _inputs = [];
+    private bool _busy;
+    private bool _done;
+    private bool _changed;
+    private string? _checked;
+    private string? _error;
+    private string? _progress;
+
+    private InsightFinding First => Findings[0];
+    private InsightAutofix Fix => First.Rule.Autofix!;
+    private bool IsPatch => Fix.Patch is not null;
+    private bool Complete => _inputs.All(i => !string.IsNullOrWhiteSpace(i.Value));
+    private Dictionary<string, string> Values => _inputs.ToDictionary(i => i.Name, i => i.Value?.Trim() ?? "");
+
+    private string PatchKind => InsightFixes.PatchedObject(First).Kind is { } kind && Types.GetValueOrDefault(kind) is { } type && InsightFixes.PatchType(type) == KubeKeel.Api.PatchTypes.MergePatch
+        ? "a JSON merge patch" : "a strategic merge patch: lists such as containers merge by name";
+
+    protected override void OnInitialized() => _inputs = InsightFixes.Inputs(First).Select(p => new Input(p)).ToList();
+
+    private string Preview
+    {
+        get
+        {
+            try
+            {
+                return IsPatch ? InsightFixes.PatchPreview(First, Values) : InsightFixes.CreateYaml(First, Values);
+            }
+            catch (Exception e) when (e is FormatException or YamlParseException)
+            {
+                return $"(can't build it: {e.Message})";
+            }
+        }
+    }
+
+    private async Task RunAsync(bool dryRun)
+    {
+        _busy = true;
+        _error = null;
+        _checked = null;
+        var values = Values;
+        var failed = new List<string>();
+        var done = 0;
+        try
+        {
+            var api = ClusterManager.GetConnection(ContextName).Api;
+            foreach (var finding in Findings)
+            {
+                _progress = Findings.Count > 1 ? $"{(dryRun ? "Checking" : "Fixing")} {done + 1} of {Findings.Count}: {Name(finding.Object)}…" : null;
+                StateHasChanged();
+                try
+                {
+                    var target = InsightFixes.PatchedObject(finding);
+                    if (target.Kind is not { } kind || !Types.TryGetValue(kind, out var type))
+                    {
+                        throw new InvalidOperationException($"don't know how to reach a {target.Kind}");
+                    }
+
+                    if (dryRun)
+                    {
+                        await InsightFixes.ApplyAsync(api, type, finding, values, dryRun: true);
+                    }
+                    else
+                    {
+                        _undos.Add(await InsightFixes.ApplyWithUndoAsync(api, type, finding, values));
+                    }
+                    done++;
+                    _changed |= !dryRun;
+                }
+                catch (Exception e)
+                {
+                    failed.Add($"{Name(finding.Object)}{(finding.Part is null ? "" : $" ({finding.Part})")}: {e.Message}");
+                }
+            }
+        }
+        finally
+        {
+            _busy = false;
+            _progress = null;
+        }
+
+        if (failed.Count > 0)
+        {
+            _error = (Findings.Count > 1 ? $"{failed.Count} of {Findings.Count} {(dryRun ? "would fail" : "failed")}: " : "") + string.Join("; ", failed);
+        }
+
+        if (dryRun)
+        {
+            _checked = failed.Count == 0 ? $"The server accepts {(Findings.Count == 1 ? "it" : $"all {Findings.Count}")} (nothing was changed)." : null;
+        }
+        else if (done > 0)
+        {
+            _done = true; // what failed is listed; Undo puts back what didn't
+            _checked = $"Fixed {(Findings.Count == 1 ? Name(First.Object) : $"{done} of {Findings.Count}")}. Its pods restart with the change; watch them on its overview.";
+            StatusBar.Post($"Insights: {Fix.Title ?? First.Rule.Title} applied to {done} object{(done == 1 ? "" : "s")}.");
+        }
+    }
+
+    private void OpenInApplyYaml()
+    {
+        try
+        {
+            Draft.Set(InsightFixes.CreateYaml(First, Values), Fix.Title ?? First.Rule.Title);
+            Navigation.NavigateTo("/apply");
+        }
+        catch (Exception e) when (e is FormatException or YamlParseException)
+        {
+            _error = e.Message;
+        }
+    }
+
+    private static string Name(KubeObject o) => o.Namespace is null ? o.Name : $"{o.Namespace}/{o.Name}";
+
+    private async Task UndoAsync()
+    {
+        _busy = true;
+        _error = null;
+        var failed = new List<string>();
+        try
+        {
+            var api = ClusterManager.GetConnection(ContextName).Api;
+            foreach (var undo in _undos.ToList())
+            {
+                try
+                {
+                    await InsightFixes.UndoAsync(api, undo);
+                    _undos.Remove(undo);
+                }
+                catch (Exception e)
+                {
+                    failed.Add($"{undo.What}: {e.Message}");
+                }
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        _checked = failed.Count == 0 ? "Undone: the values it changed are back as they were." : null;
+        _error = failed.Count == 0 ? null : $"Couldn't undo all of it: {string.Join("; ", failed)}";
+        StatusBar.Post(failed.Count == 0 ? "Insights: fix undone." : "Insights: undo failed for some; see the dialog.");
+    }
+
+    private async Task CloseAsync()
+    {
+        if (!_busy)
+        {
+            if (_undos.Count > 0)
+            {
+                await OnApplied.InvokeAsync(_undos.ToList());
+            }
+
+            await OnClose.InvokeAsync(_changed);
+        }
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            await CloseAsync();
+        }
+    }
+}

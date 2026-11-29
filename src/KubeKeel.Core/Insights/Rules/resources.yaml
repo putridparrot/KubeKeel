@@ -19,6 +19,19 @@ rules:
         resources:
           requests: { memory: 256Mi }
           limits:   { memory: 512Mi }
+    autofix:
+      title: Set a memory limit
+      ask:
+        - name: memory
+          label: Memory limit for the container (a little above what it uses at its busiest)
+          default: "{resources.requests.memory|512Mi}"
+      patch: |
+        containers:
+          - name: "{name}"
+            resources:
+              limits:
+                memory: "{{memory}}"
+      warning: Too low a limit gets the container killed when it goes over. The pods restart with the new limit (a rollout).
 
   - id: no-requests
     title: No CPU or memory request
@@ -41,6 +54,23 @@ rules:
       Set requests near what it normally uses (the Metrics in its overview show that):
         resources:
           requests: { cpu: 100m, memory: 256Mi }
+    autofix:
+      title: Set CPU and memory requests
+      ask:
+        - name: cpu
+          label: CPU request (what it normally uses; 100m is a tenth of a core)
+          default: "{resources.requests.cpu|100m}"
+        - name: memory
+          label: Memory request (what it normally uses)
+          default: "{resources.requests.memory|256Mi}"
+      patch: |
+        containers:
+          - name: "{name}"
+            resources:
+              requests:
+                cpu: "{{cpu}}"
+                memory: "{{memory}}"
+      warning: The pods restart with the new requests (a rollout); if no node has that much free, new pods wait (Pending) and the old ones keep running.
 
   - id: memory-near-limit
     title: Close to its memory limit
@@ -50,6 +80,20 @@ rules:
     message: (from the analyzer)
     why: Over its limit, it's killed (OOMKilled). It's using 90% or more of it now. Needs metrics-server.
     fix: Raise the memory limit (and request), or find out what's using the memory (a heap dump from the Diagnostics tab).
+    autofix:
+      title: Raise the memory limit
+      on: controller
+      ask:
+        - name: memory
+          label: New memory limit (suggested half as much again as now)
+          default: 512Mi
+      patch: |
+        containers:
+          - name: "{name}"
+            resources:
+              limits:
+                memory: "{{memory}}"
+      warning: Every pod it runs gets the new limit (a rollout replaces them).
 
   - id: quota-nearly-used
     title: Quota nearly used up

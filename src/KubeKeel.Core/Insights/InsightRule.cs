@@ -55,6 +55,9 @@ public sealed record InsightRule
     /// <summary>What to do about it (may include a YAML snippet).</summary>
     public string Fix { get; init; } = string.Empty;
 
+    /// <summary>A change that fixes a finding, offered as a button (previewed, and confirmed, first).</summary>
+    public InsightAutofix? Autofix { get; init; }
+
     /// <summary>A built-in check in code (cross-object, or needing metrics) instead of <see cref="When"/>.</summary>
     public string? Analyzer { get; init; }
 
@@ -69,6 +72,35 @@ public sealed record InsightRule
     /// <summary>The kinds it looks at.</summary>
     public IReadOnlyList<string> AppliesTo => Kinds.Count > 0 ? Kinds : Target == InsightTarget.PodSpec ? PodSpecKinds : [];
 }
+
+/// <summary>
+/// How to fix a finding: either a <see cref="Patch"/> merged into the object (for a podSpec rule, into its pod
+/// template), or a new object to <see cref="Create"/> (opened in Apply YAML to review). Both are YAML in which
+/// <c>{path}</c> is filled in from the finding (as in a message) and <c>{{name}}</c> from <see cref="Ask"/>.
+/// </summary>
+public sealed record InsightAutofix
+{
+    public string? Patch { get; init; }
+    public string? Create { get; init; }
+
+    /// <summary>
+    /// <c>on: controller</c>: the patch (written against the pod spec) goes to the Deployment, StatefulSet... running
+    /// the finding's pod, since the pod itself can't be changed. For rules reported on Pods (killed for memory).
+    /// </summary>
+    public bool OnController { get; init; }
+
+    /// <summary>Values asked for first (a memory limit, a replica count).</summary>
+    public IReadOnlyList<FixInput> Ask { get; init; } = [];
+
+    /// <summary>What could go wrong; shown before it's applied.</summary>
+    public string? Warning { get; init; }
+
+    /// <summary>A one-line name for the button's tooltip and the preview (e.g. "Set allowPrivilegeEscalation: false").</summary>
+    public string? Title { get; init; }
+}
+
+/// <param name="Default">A starting value; <c>{path|fallback}</c> placeholders are filled in from the finding.</param>
+public sealed record FixInput(string Name, string Label, string? Default);
 
 /// <summary>A condition over an object's fields: one test on a path, or all/any/not of others.</summary>
 public abstract record InsightCondition;
@@ -225,8 +257,49 @@ public static class InsightRules
             Message = Required(node, "message"),
             Why = String(node, "why") ?? string.Empty,
             Fix = String(node, "fix") ?? string.Empty,
+            Autofix = node["autofix"] is JsonObject autofix ? ParseAutofix(autofix) : null,
             Analyzer = analyzer,
             Source = source
+        };
+    }
+
+    private static InsightAutofix ParseAutofix(JsonObject node)
+    {
+        var patch = String(node, "patch");
+        var create = String(node, "create");
+        if ((patch is null) == (create is null))
+        {
+            throw new FormatException("autofix: give either patch: (merged into the object) or create: (a new object)");
+        }
+
+        var ask = node["ask"] is JsonArray list
+            ? list.Select((a, i) => a is JsonObject o
+                ? new FixInput(Required(o, "name"), String(o, "label") ?? Required(o, "name"), String(o, "default"))
+                : throw new FormatException($"autofix.ask[{i}] must be a mapping (name:, label:, default:)")).ToList()
+            : [];
+
+        // every {{value}} must be asked for, or the YAML would be sent with the braces in it
+        var asked = ask.Select(a => a.Name).ToHashSet();
+        var missing = Editing.TemplatePlaceholders.Find(patch ?? create!).Select(p => p.Name).FirstOrDefault(n => !asked.Contains(n));
+        if (missing is not null)
+        {
+            throw new FormatException($"autofix: {{{{{missing}}}}} isn't in ask:");
+        }
+
+        var on = String(node, "on");
+        if (on is not (null or "object" or "controller"))
+        {
+            throw new FormatException("autofix.on: must be object (the default) or controller");
+        }
+
+        if (on == "controller" && patch is null)
+        {
+            throw new FormatException("autofix.on: controller needs a patch:");
+        }
+
+        return new InsightAutofix
+        {
+            Patch = patch, Create = create, Ask = ask, Warning = String(node, "warning"), Title = String(node, "title"), OnController = on == "controller"
         };
     }
 

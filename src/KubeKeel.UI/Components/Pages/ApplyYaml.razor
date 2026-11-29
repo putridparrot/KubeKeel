@@ -3,6 +3,7 @@
 @inject IClusterManager ClusterManager
 @inject IApiDiscovery Discovery
 @inject StatusBarState StatusBar
+@inject ApplyYamlDraft Draft
 
 <PageHeading>Apply YAML</PageHeading>
 
@@ -220,6 +221,13 @@
         {
             _insertedFromQuery = Template;
             await InsertTemplateAsync(Template);
+        }
+
+        // YAML sent here to review (an Insights fix that creates an object)
+        if (_editor is not null && Draft.Take() is { } draft)
+        {
+            await InsertAsync(new YamlTemplate("draft", draft.Title, "", draft.Yaml), draft.Yaml);
+            StatusBar.Post($"{draft.Title}: review it (and the comments at the top), then Dry run or Apply.");
         }
     }
 

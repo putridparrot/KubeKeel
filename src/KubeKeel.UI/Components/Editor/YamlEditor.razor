@@ -78,7 +78,9 @@
         }
     }
 
-    public async Task<string> GetValueAsync() => _editor is null ? Value : await _editor.GetValue();
+    // until Monaco has started (asked straight after the page renders), the text is still the initial Value; asking
+    // Monaco then fails ("couldn't find the editor")
+    public async Task<string> GetValueAsync() => _editor is null || !_ready.Task.IsCompleted ? Value : await _editor.GetValue();
 
     /// <summary>Replaces all the text as an edit, so Ctrl+Z brings the old text back (SetValue clears the undo history).</summary>
     public Task ReplaceAllAsync(string text) => EditAsync(text, append: false);

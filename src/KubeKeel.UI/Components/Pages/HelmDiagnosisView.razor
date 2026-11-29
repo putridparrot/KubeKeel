@@ -1,0 +1,199 @@
+@using KubeKeel.Helm
+@inject IClusterManager ClusterManager
+@inject IApiDiscovery Discovery
+@inject InsightRulesService Rules
+
+@*
+    The Helm page's Diagnose tab: why a release failed, is stuck or isn't healthy. Helm's own message read for what
+    it means, then the evidence from the cluster (objects not ready and why, failed hooks, the last log lines of a
+    failing pod, warning events), and what to do next (with a rollback to the last good revision).
+*@
+
+@if (_loading)
+{
+    <FluentProgress />
+    <div class="hd-hint">Reading the release's objects, pods and events…</div>
+}
+else if (_error is not null)
+{
+    <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">Couldn't diagnose it: @_error</FluentMessageBar>
+}
+else if (_diagnosis is { } d)
+{
+    <div class="hd">
+        <div class="hd-headline @(d.Healthy ? "ok" : History.Latest.IsFailed ? "bad" : "warn")">
+            @(d.Healthy ? "✓ " : History.Latest.IsFailed ? "✗ " : "⚠ ")@d.Explanation.Headline
+            <FluentButton Appearance="Appearance.Stealth" OnClick="LoadAsync" Title="Check again">
+                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowClockwise())" />
+            </FluentButton>
+        </div>
+        <p>@d.Explanation.Explanation</p>
+
+        @if (!string.IsNullOrWhiteSpace(History.Latest.Description) && (History.Latest.IsFailed || History.Latest.IsPending))
+        {
+            <div class="hd-label">Helm's message (revision @History.Latest.Revision)</div>
+            <pre class="hd-message">@History.Latest.Description</pre>
+        }
+
+        @if (d.NextSteps.Count > 0)
+        {
+            <h4>What to do</h4>
+            <ol class="hd-steps">
+                @foreach (var step in d.NextSteps)
+                {
+                    <li>@step</li>
+                }
+            </ol>
+            @if (d.RollbackTo is { } target && (History.Latest.IsFailed || History.Latest.IsPending))
+            {
+                <FluentButton Appearance="Appearance.Outline" OnClick="@(() => OnRollback.InvokeAsync(target))"
+                              Title="@($"helm rollback {History.Latest.Name} {target.Revision} (a dialog shows the command, with a dry run)")">
+                    Roll back to revision @target.Revision
+                </FluentButton>
+            }
+        }
+
+        @if (d.Causes.Count > 0)
+        {
+            <h4>What's wrong</h4>
+            @foreach (var cause in d.Causes)
+            {
+                <div class="hd-cause">
+                    <div class="hd-cause-head">
+                        @if (Link(cause) is { } href)
+                        {
+                            <a href="@href">@cause.Kind @cause.Name</a>
+                        }
+                        else
+                        {
+                            <strong>@cause.Kind @cause.Name</strong>
+                        }
+                        <span class="hd-summary">@cause.Summary</span>
+                    </div>
+                    @if (cause.Details.Count > 0)
+                    {
+                        <ul class="hd-details">
+                            @foreach (var detail in cause.Details)
+                            {
+                                <li>@detail</li>
+                            }
+                        </ul>
+                    }
+                    @if (cause.LogTail.Count > 0)
+                    {
+                        <div class="hd-label">
+                            Its last lines (@cause.LogContainer@(cause.Summary.Contains("crash", StringComparison.OrdinalIgnoreCase) ? ", previous run" : ""))
+                            <a href="@($"/logs?q={Uri.EscapeDataString(cause.LogPod ?? cause.Name)}")">all its logs</a>
+                        </div>
+                        <pre class="hd-log">@string.Join("\n", cause.LogTail)</pre>
+                    }
+                </div>
+            }
+        }
+        else if (d.Healthy)
+        {
+            <p class="hd-ok">✓ Its objects, and their pods, all look fine.</p>
+        }
+        else if (d.Explanation.Look != HelmLook.Nothing)
+        {
+            <p class="hd-hint">Its objects look fine now, so whatever stopped it may have passed; check the events below, and try the upgrade again.</p>
+        }
+
+        @if (d.Events.Count > 0)
+        {
+            <h4>Warning events</h4>
+            <table class="mini hd-events">
+                <tbody>
+                    @foreach (var e in d.Events)
+                    {
+                        <tr>
+                            <td class="hd-when">@(e.LastSeen is { } t ? ((DateTime?)t.UtcDateTime).ToAge() : "")</td>
+                            <td>@e.ObjectLabel</td>
+                            <td class="@(e.IsFailure ? "hd-bad" : "hd-warn")">@e.Reason@(e.Count > 1 ? $" ×{e.Count}" : "")</td>
+                            <td>@e.Message</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+
+        @if (d.Gaps.Count > 0)
+        {
+            <div class="hd-hint">Not checked: @string.Join("; ", d.Gaps)</div>
+        }
+    </div>
+}
+
+<style>
+    .hd { display: flex; flex-direction: column; gap: 6px; padding-bottom: 12px; }
+    .hd h4 { margin: 10px 0 2px; }
+    .hd p { margin: 0; }
+    .hd-headline { display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 600; }
+    .hd-headline.ok { color: var(--kp-ok); }
+    .hd-headline.bad { color: var(--kp-bad); }
+    .hd-headline.warn { color: var(--kp-warn); }
+    .hd-label, .hd-hint, .hd-when { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .hd-label a { margin-left: 8px; }
+    .hd-message, .hd-log { margin: 0; padding: 8px; white-space: pre-wrap; word-break: break-word; font-size: 12px;
+                           background: var(--neutral-fill-secondary-rest); border-radius: 4px; max-height: 220px; overflow: auto; }
+    .hd-steps { margin: 0; padding-left: 20px; }
+    .hd > fluent-button { align-self: flex-start; }
+    .hd-cause { border: 1px solid var(--neutral-stroke-rest); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+    .hd-cause-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+    .hd-summary { color: var(--kp-warn); }
+    .hd-details { margin: 0; padding-left: 18px; }
+    .hd-events td { vertical-align: top; }
+    .hd-bad { color: var(--kp-bad); }
+    .hd-ok { color: var(--kp-ok); }
+    .hd-warn { color: var(--kp-warn); }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public HelmReleaseHistory History { get; set; } = default!;
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    /// <summary>Roll back to this revision (the page opens its confirm dialog).</summary>
+    [Parameter] public EventCallback<HelmRelease> OnRollback { get; set; }
+
+    private HelmDiagnosis? _diagnosis;
+    private DiscoveryResult? _discovery;
+    private bool _loading;
+    private string? _error;
+    private string? _loadedFor;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = $"{ContextName}|{History.Latest.StorageName}";
+        if (key != _loadedFor)
+        {
+            _loadedFor = key;
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+        StateHasChanged();
+        try
+        {
+            _discovery = await Discovery.GetAsync(ContextName);
+            var api = ClusterManager.GetConnection(ContextName).Api;
+            _diagnosis = await Task.Run(() => HelmDiagnoser.DiagnoseAsync(api, _discovery, History, Rules.Enabled, DateTimeOffset.UtcNow));
+        }
+        catch (Exception e)
+        {
+            _error = e.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private string? Link(HelmCause cause) =>
+        _discovery?.Types.FirstOrDefault(t => t.Kind == cause.Kind && t.CanList) is { } type
+            ? $"{type.RoutePath}?select={Uri.EscapeDataString(KubeObject.KeyFor(type.Namespaced ? cause.Namespace : null, cause.Name))}"
+            : null;
+}

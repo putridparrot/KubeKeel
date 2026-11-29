@@ -80,7 +80,7 @@ rules:
       - path: status.unavailableReplicas
         above: 0
     show: [ spec.replicas, status.readyReplicas ]
-    message: "{status.unavailableReplicas} of {spec.replicas} replicas aren't available"
+    message: "{status.unavailableReplicas} replica(s) unavailable (it wants {spec.replicas}; a rollout's new pods count until ready)"
     why: Fewer pods than asked for are serving, so there's less capacity (and less room for another failure).
     fix: Look at its pods (the Pods section of its overview) for the ones that aren't ready, and why.
 
@@ -163,3 +163,19 @@ rules:
       Compare its usage (Metrics in the pod's overview) with the limit, and raise the limit (and request) to what it
       needs at its peak, plus headroom. .NET honours container limits; tune it with DOTNET_GCHeapHardLimitPercent. For
       Java, -XX:MaxRAMPercentage. A heap dump (the Diagnostics tab) shows what's using the memory.
+    autofix:
+      title: Raise the memory limit
+      on: controller                  # the pod can't be changed: its Deployment (StatefulSet...) is
+      ask:
+        - name: memory
+          label: New memory limit (suggested half as much again as now; more if it's a leak, this only buys time)
+          default: 512Mi
+      patch: |
+        containers:
+          - name: "{name}"
+            resources:
+              limits:
+                memory: "{{memory}}"
+      warning: >-
+        Every pod it runs gets the new limit (a rollout replaces them). The node must have that much free for the
+        scheduler to place them; if it's a leak, a bigger limit only delays the next kill.

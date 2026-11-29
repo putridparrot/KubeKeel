@@ -23,15 +23,30 @@
                 {
                     <li class="sev-@f.Severity.ToString().ToLowerInvariant()" title="@f.Rule.Why">
                         <span class="is-dot"></span><strong>@f.Rule.Title</strong> — @f.Message
+                        @if (CanFixHere(f))
+                        {
+                            <button class="is-fix" @onclick="@(() => _fixing = [f])" title="@(f.Rule.Autofix!.Title ?? "Fix it") (previewed first)">Fix…</button>
+                        }
                     </li>
                 }
             </ul>
+            @if (_findings.Any(f => f.Object.Kind == "Pod" && f.Rule.Target == InsightTarget.PodSpec && f.Rule.Autofix is not null))
+            {
+                <div class="is-note">A pod's spec can't be changed: fix its Deployment (or StatefulSet...) instead, from there or Insights.</div>
+            }
             <a class="is-more" href="@($"/insights?q={Uri.EscapeDataString(InsightsQuery)}")">Why, and what to do, on Insights</a>
         }
     </div>
 }
 
+@if (_fixing is not null && Discovery is not null)
+{
+    <InsightFixDialog Findings="_fixing" Types="Types" ContextName="@ContextName" OnClose="@(_ => _fixing = null)" />
+}
+
 <style>
+    .is-fix { border: 0; background: none; padding: 0 0 0 6px; color: var(--accent-foreground-rest); cursor: pointer; font: inherit; font-weight: 600; }
+    .is-note { padding: 0 8px 4px; color: var(--neutral-foreground-hint); }
     .is-strip { border: 1px solid var(--neutral-stroke-rest); border-left-width: 3px; border-radius: 4px; font-size: 12px; }
     .is-strip.sev-critical { border-left-color: var(--kp-bad); }
     .is-strip.sev-warning { border-left-color: var(--kp-warn); }
@@ -50,6 +65,21 @@
 
 @code {
     [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    /// <summary>For fixes: how to reach the object's type.</summary>
+    [Parameter] public DiscoveryResult? Discovery { get; set; }
+
+    private IReadOnlyList<InsightFinding>? _fixing;
+
+    private bool CanFixHere(InsightFinding f) =>
+        Discovery is not null && InsightFixes.CanFix(f) && InsightFixes.IsPatch(f) && InsightFixes.PatchedObject(f).Kind is { } kind && Types.ContainsKey(kind);
+
+    private IReadOnlyDictionary<string, ResourceType> Types =>
+        _findings.Select(f => InsightFixes.PatchedObject(f).Kind).OfType<string>().Distinct()
+            .Select(k => (Kind: k, Type: Discovery is null ? null : InsightScan.TypeFor(Discovery, k)))
+            .Where(p => p.Type is not null).ToDictionary(p => p.Kind, p => p.Type!);
 
     /// <summary>The pod's PodMetrics, for rules on memory use.</summary>
     [Parameter] public KubeObject? Metrics { get; set; }

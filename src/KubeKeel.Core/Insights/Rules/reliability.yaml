@@ -16,6 +16,19 @@ rules:
       A node drain (upgrades, scaling down), an eviction or a crash takes the only pod down until a new one is ready.
       Fine for something that can be briefly unavailable; not for a service others depend on.
     fix: Run two or more replicas (spec.replicas, or a HorizontalPodAutoscaler with minReplicas 2) and add a PodDisruptionBudget.
+    autofix:
+      title: Run more replicas
+      ask:
+        - name: replicas
+          label: Replicas
+          default: "2"
+      patch: |
+        spec:
+          replicas: {{replicas}}
+      warning: >-
+        Every replica uses its requests' worth of CPU and memory. An app that keeps state in memory, or must run once
+        (a scheduler, a queue consumer that can't share), may misbehave with two. A HorizontalPodAutoscaler, if it has
+        one, overrides this.
 
   - id: no-disruption-budget
     title: No PodDisruptionBudget
@@ -33,6 +46,18 @@ rules:
         spec:
           minAvailable: 1
           selector: { matchLabels: { app: my-app } }
+    autofix:
+      title: Create a PodDisruptionBudget
+      create: |
+        # Keeps all but one of {$object.metadata.name}'s pods up while nodes are drained.
+        apiVersion: policy/v1
+        kind: PodDisruptionBudget
+        metadata:
+          name: {$object.metadata.name}
+          namespace: {$object.metadata.namespace}
+        spec:
+          maxUnavailable: 1
+          selector: {$object.spec.selector}
 
   - id: no-readiness-probe
     title: No readiness probe

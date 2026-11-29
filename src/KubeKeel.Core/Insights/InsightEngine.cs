@@ -16,6 +16,18 @@ public sealed record InsightFinding(InsightRule Rule, KubeObject Object, string?
     public InsightSeverity Severity { get; init; } = Rule.Severity;
 
     public string Key => $"{Rule.Id}|{Object.Kind}|{Object.Key}|{Part}";
+
+    /// <summary>What the rule's paths started from (the pod spec, for a podSpec rule); the object when not set.</summary>
+    public JsonElement? Target { get; init; }
+
+    /// <summary>The item of <c>each</c> it's about.</summary>
+    public JsonElement? Item { get; init; }
+
+    /// <summary>For a pod's finding: the Deployment, StatefulSet, DaemonSet or CronJob that runs it (when it was listed).</summary>
+    public KubeObject? Controller { get; init; }
+
+    /// <summary>Values an analyzer works out for the fix (a memory limit from what was used), over the rule's defaults.</summary>
+    public IReadOnlyDictionary<string, string> Suggestions { get; init; } = new Dictionary<string, string>();
 }
 
 /// <summary>What the rules look at.</summary>
@@ -52,7 +64,7 @@ public static partial class InsightEngine
                 var analyzer = InsightAnalyzers.Get(name);
                 if (input.Complete || !analyzer.NeedsEverything)
                 {
-                    findings.AddRange(analyzer.Run(rule, input));
+                    findings.AddRange(WithControllers(rule, analyzer.Run(rule, input), input));
                 }
 
                 continue;
@@ -62,12 +74,46 @@ public static partial class InsightEngine
             {
                 foreach (var item in input.OfKind(kind))
                 {
-                    findings.AddRange(Check(rule, item, input));
+                    findings.AddRange(WithControllers(rule, Check(rule, item, input), input));
                 }
             }
         }
 
         return findings;
+    }
+
+    // a fix that goes to the pod's controller needs to know it
+    private static IEnumerable<InsightFinding> WithControllers(InsightRule rule, IEnumerable<InsightFinding> findings, InsightInput input) =>
+        rule.Autofix is { OnController: true } ? findings.Select(f => f with { Controller = TopController(f.Object, input) }) : findings;
+
+    /// <summary>
+    /// What runs the object, at the top: a pod's ReplicaSet's Deployment, a Job's CronJob. Null when it has no
+    /// controller, or the controller wasn't listed.
+    /// </summary>
+    public static KubeObject? TopController(KubeObject item, InsightInput input)
+    {
+        KubeObject? top = null;
+        var current = item;
+        for (var depth = 0; depth < 5; depth++)
+        {
+            var owner = current.GetArray("metadata", "ownerReferences")
+                .FirstOrDefault(r => r.TryGetProperty("controller", out var c) && c.ValueKind == JsonValueKind.True);
+            if (owner.ValueKind != JsonValueKind.Object || owner.GetProperty("kind").GetString() is not { } kind || owner.GetProperty("name").GetString() is not { } name)
+            {
+                break;
+            }
+
+            var next = input.OfKind(kind).FirstOrDefault(o => o.Name == name && o.Namespace == current.Namespace);
+            if (next is null)
+            {
+                break;
+            }
+
+            top = current = next;
+        }
+
+        // stopped short (a ReplicaSet whose Deployment wasn't listed): patching it would be undone by its owner
+        return top is not null && ControllerOf(top) is null ? top : null;
     }
 
     /// <summary>One rule against one object.</summary>
@@ -118,7 +164,7 @@ public static partial class InsightEngine
             }
 
             var part = current is { ValueKind: JsonValueKind.Object } c && c.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
-            yield return new InsightFinding(rule, item, part, Fill(rule.Message, scope, at), evidence);
+            yield return new InsightFinding(rule, item, part, Fill(rule.Message, scope, at), evidence) { Target = root, Item = current };
         }
     }
 
@@ -253,14 +299,26 @@ public static partial class InsightEngine
             ? string.Join(", ", value.EnumerateArray().Select(Text))
             : Text(value);
 
-    // {path} from the item, {$.path} from the target, {$object.path} from the object
+    /// <summary>
+    /// Fills <c>{path}</c> placeholders in text (a fix's YAML, a default value) from a finding, as its message was:
+    /// from the item, <c>{$.path}</c> the target, <c>{$object.path}</c> the object. <c>{path|fallback}</c> gives a
+    /// value for when the path has none.
+    /// </summary>
+    public static string Expand(InsightFinding finding, string text)
+    {
+        var target = finding.Target ?? finding.Object.Json;
+        return Fill(text, new Scope(target, finding.Object.Json, DateTimeOffset.UtcNow), finding.Item ?? target);
+    }
+
+    // {path} from the item, {$.path} from the target, {$object.path} from the object; {path|fallback}
     private static string Fill(string message, Scope scope, JsonElement at) =>
         PlaceholderPattern().Replace(message, m =>
         {
-            var text = string.Join(", ", Values(scope, at, m.Groups[1].Value).Select(Display).Where(t => t.Length > 0));
-            return text.Length == 0 ? "?" : text;
+            var text = string.Join(", ", Values(scope, at, m.Groups[1].Value.Trim()).Select(Display).Where(t => t.Length > 0));
+            return text.Length > 0 ? text : m.Groups[2].Success ? m.Groups[2].Value : "?";
         });
 
-    [GeneratedRegex(@"\{([$A-Za-z_][^{}]*)\}")]
+    // {{asked}} values (a fix's) aren't paths: a name never directly follows a second '{'
+    [GeneratedRegex(@"(?<!\{)\{([$A-Za-z_][^{}|]*)(?:\|([^{}]*))?\}(?!\})")]
     private static partial Regex PlaceholderPattern();
 }

@@ -58,6 +58,9 @@ public static class PatchTypes
     /// <summary>RFC 7386 JSON Merge Patch.</summary>
     public const string MergePatch = "application/merge-patch+json";
 
+    /// <summary>Strategic merge patch (built-in kinds only): lists such as containers merge by name instead of being replaced.</summary>
+    public const string StrategicMerge = "application/strategic-merge-patch+json";
+
     /// <summary>Server-side apply (kubectl apply --server-side). The body is YAML or JSON.</summary>
     public const string Apply = "application/apply-patch+yaml";
 }

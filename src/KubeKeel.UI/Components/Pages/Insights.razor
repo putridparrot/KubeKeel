@@ -55,6 +55,15 @@
     <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
 }
 
+@if (_lastFix is { Count: > 0 } lastFix)
+{
+    @* the last fix can be undone until the next one (or leaving the page) *@
+    <FluentMessageBar Intent="MessageIntent.Success" AllowDismiss="true" OnDismissed="@(() => _lastFix = null)">
+        Fixed @(lastFix.Count == 1 ? lastFix[0].What : $"{lastFix.Count} objects").
+        <button class="in-link" @onclick="@(() => UndoLastFixAsync(lastFix))" @onclick:stopPropagation="true" disabled="@_undoing">@(_undoing ? "Undoing…" : "Undo")</button>
+    </FluentMessageBar>
+}
+
 @if (_scan is { Problems.Count: > 0 })
 {
     <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="true">
@@ -130,6 +139,11 @@
                                         <td class="in-message">
                                             <span class="@(finding.Severity != group.Rule.Severity ? $"sev-text-{finding.Severity.ToString().ToLowerInvariant()}" : "")">@finding.Message</span>
                                             <button class="in-link" @onclick="@(() => ToggleEvidence(finding.Key))">@(expanded ? "hide why" : "why?")</button>
+                                            @if (InsightFixes.CanFix(finding))
+                                            {
+                                                <button class="in-link in-fix-button" @onclick="@(() => _fixing = [finding])"
+                                                        title="@(finding.Rule.Autofix!.Title ?? "Fix it") (previewed first)">Fix…</button>
+                                            }
                                             @if (expanded)
                                             {
                                                 <dl class="in-evidence">
@@ -152,13 +166,26 @@
 
                         <div class="in-rule-foot">
                             <span>@(group.Rule.Source == "built-in" ? "Built-in rule" : $"Your rule ({Path.GetFileName(group.Rule.Source)})") <code>@group.Rule.Id</code></span>
-                            <button class="in-link" @onclick="@(() => TurnOff(group.Rule))" title="Stop checking this (turn it back on below)">Turn off this rule</button>
+                            <span>
+                                @if (group.Findings.Count > 1 && group.Findings.All(f => InsightFixes.CanFix(f) && InsightFixes.IsPatch(f)))
+                                {
+                                    <button class="in-link" @onclick="@(() => _fixing = group.Findings)"
+                                            title="The same change to every one listed (previewed, and dry-run, first)">Fix all @group.Findings.Count…</button>
+                                }
+                                <button class="in-link" @onclick="@(() => TurnOff(group.Rule))" title="Stop checking this (turn it back on below)">Turn off this rule</button>
+                            </span>
                         </div>
                     </div>
                 }
             </section>
         }
     </div>
+}
+
+@if (_fixing is { Count: > 0 } && _scan is not null && _context is not null)
+{
+    <InsightFixDialog Findings="_fixing" Types="_scan.Types" ContextName="@_context" OnClose="OnFixClosedAsync"
+                      OnApplied="@(undos => _lastFix = undos)" />
 }
 
 <div class="in-footer">
@@ -219,6 +246,7 @@
     .in-rule-foot { display: flex; justify-content: space-between; margin-top: 8px; font-size: 12px; color: var(--neutral-foreground-hint); }
     .in-footer { margin-top: 16px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--neutral-foreground-hint); }
     .in-off { padding-left: 6px; }
+    .in-fix-button { font-weight: 600; }
 </style>
 
 @code {
@@ -397,6 +425,53 @@
         if (!_evidence.Remove(key))
         {
             _evidence.Add(key);
+        }
+    }
+
+    private IReadOnlyList<InsightFinding>? _fixing;
+    private IReadOnlyList<InsightUndo>? _lastFix;
+    private bool _undoing;
+
+    // given the list rather than reading _lastFix: the bar can clear that (dismissing) as the click lands
+    private async Task UndoLastFixAsync(IReadOnlyList<InsightUndo> undos)
+    {
+        if (_context is null || _undoing)
+        {
+            return;
+        }
+
+        _undoing = true;
+        var failed = new List<string>();
+        var api = ClusterManager.GetConnection(_context).Api;
+        foreach (var undo in undos)
+        {
+            try
+            {
+                await InsightFixes.UndoAsync(api, undo);
+            }
+            catch (Exception e)
+            {
+                failed.Add($"{undo.What}: {e.Message}");
+            }
+        }
+
+        _undoing = false;
+        _lastFix = null;
+        StatusBar.Post(failed.Count == 0 ? "Insights: fix undone." : "Insights: undo failed for some.");
+        await ScanAsync();
+        if (failed.Count > 0)
+        {
+            _error = $"Couldn't undo all of it: {string.Join("; ", failed)}"; // after the scan, which clears errors
+            StateHasChanged();
+        }
+    }
+
+    private async Task OnFixClosedAsync(bool changed)
+    {
+        _fixing = null;
+        if (changed)
+        {
+            await ScanAsync(); // what's fixed drops off (a rollout may take a moment to show elsewhere)
         }
     }
 
