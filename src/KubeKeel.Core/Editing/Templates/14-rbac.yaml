@@ -1,14 +1,15 @@
 # title: ServiceAccount with a Role
 # description: An identity for pods, allowed to read pods and ConfigMaps in its namespace
+# param name: The ServiceAccount's name (the Role and binding are named after it)
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: my-app
+  name: {{name:my-app}}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: my-app-reader
+  name: {{name}}-reader
 rules:
   - apiGroups: [ "" ]
     resources: [ "pods", "configmaps" ]
@@ -17,11 +18,11 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: my-app-reader
+  name: {{name}}-reader
 subjects:
   - kind: ServiceAccount
-    name: my-app
+    name: {{name}}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: my-app-reader
+  name: {{name}}-reader

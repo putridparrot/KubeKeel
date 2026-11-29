@@ -3,10 +3,10 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: my-data
+  name: {{name:my-data}}
 spec:
   accessModes: [ "ReadWriteOnce" ]
   # storageClassName: standard   # kubectl get storageclass
   resources:
     requests:
-      storage: 1Gi
+      storage: {{storage:1Gi}}

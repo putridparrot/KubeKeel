@@ -256,6 +256,9 @@ else
 
     // ---------- the command palette ----------
 
+    // the user's own templates (~/.kubekeel/templates) too: read once per visit, not per keystroke
+    private readonly Lazy<IReadOnlyList<YamlTemplate>> _templates = new(() => YamlTemplates.Load(AppIdentity.DataFile("templates")).Templates);
+
     private sealed record PaletteCommand(string Group, string Title, IReadOnlyList<string> Keywords, Func<Task> Run, string? Detail = null);
 
     // with objects listed too, only the best few commands (VS Code's Ctrl+P / Ctrl+Shift+P split, in one box)
@@ -289,7 +292,7 @@ else
             yield return new("Go to", title, keywords, () => Go(path));
         }
 
-        foreach (var template in YamlTemplates.All)
+        foreach (var template in _templates.Value)
         {
             yield return new("New", template.Title, ["template", "create", "yaml", "apply", template.Id],
                 () => Go($"/apply?template={Uri.EscapeDataString(template.Id)}"), template.Description);

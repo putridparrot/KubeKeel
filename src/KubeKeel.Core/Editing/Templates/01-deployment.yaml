@@ -1,27 +1,30 @@
 # title: Deployment
 # description: Runs and keeps a number of identical pods (stateless apps)
+# param name: The Deployment's name, also its pods' app label
+# param image: The container image, with a version tag
+# param port: The port the container listens on
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: my-app
+  name: {{name:my-app}}
   labels:
-    app: my-app
+    app: {{name}}
 spec:
-  replicas: 2
+  replicas: {{replicas:2}}
   selector:
     matchLabels:
-      app: my-app
+      app: {{name}}
   template:
     metadata:
       labels:
-        app: my-app
+        app: {{name}}
     spec:
       containers:
         - name: app
-          image: nginx:1.27
+          image: {{image:nginx:1.27}}
           ports:
             - name: http
-              containerPort: 80
+              containerPort: {{port:80}}
           resources:
             requests:
               cpu: 100m

@@ -1,20 +1,22 @@
 # title: HorizontalPodAutoscaler
 # description: Scales a Deployment's replicas with CPU use (needs metrics-server, and CPU requests on the pods)
+# param deployment: The Deployment it scales
+# param cpuPercent: The average CPU use (% of requests) it aims for
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: my-app
+  name: {{name:my-app}}
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
-    name: my-app
-  minReplicas: 2
-  maxReplicas: 10
+    name: {{deployment:my-app}}
+  minReplicas: {{min:2}}
+  maxReplicas: {{max:10}}
   metrics:
     - type: Resource
       resource:
         name: cpu
         target:
           type: Utilization
-          averageUtilization: 70
+          averageUtilization: {{cpuPercent:70}}

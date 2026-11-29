@@ -1,18 +1,20 @@
 # title: NetworkPolicy
 # description: Only lets pods with a label reach an app on its port (needs a CNI that enforces policies)
+# param app: The app label of the pods it protects
+# param from: The role label of the pods allowed in
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: my-app-allow-frontend
+  name: {{app:my-app}}-allow-{{from:frontend}}
 spec:
   podSelector:
     matchLabels:
-      app: my-app           # the pods this protects
+      app: {{app}}           # the pods this protects
   policyTypes: [ "Ingress" ]
   ingress:
     - from:
         - podSelector:
             matchLabels:
-              role: frontend
+              role: {{from}}
       ports:
-        - port: 80
+        - port: {{port:80}}

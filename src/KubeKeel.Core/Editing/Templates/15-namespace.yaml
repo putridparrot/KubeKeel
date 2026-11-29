@@ -3,13 +3,13 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: my-team
+  name: {{name:my-team}}
 ---
 apiVersion: v1
 kind: ResourceQuota
 metadata:
-  name: my-team-quota
-  namespace: my-team
+  name: {{name}}-quota
+  namespace: {{name}}
 spec:
   hard:
     requests.cpu: "4"

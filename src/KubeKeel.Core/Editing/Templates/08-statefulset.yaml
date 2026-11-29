@@ -1,13 +1,14 @@
 # title: StatefulSet
 # description: Pods with stable names and their own storage (databases, queues), with a headless Service
+# param storage: The size of each pod's volume
 apiVersion: v1
 kind: Service
 metadata:
-  name: my-db
+  name: {{name:my-db}}
 spec:
-  clusterIP: None        # headless: gives each pod a DNS name (my-db-0.my-db)
+  clusterIP: None        # headless: gives each pod a DNS name ({{name}}-0.{{name}})
   selector:
-    app: my-db
+    app: {{name}}
   ports:
     - name: db
       port: 5432
@@ -15,27 +16,27 @@ spec:
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: my-db
+  name: {{name}}
 spec:
-  serviceName: my-db
+  serviceName: {{name}}
   replicas: 1
   selector:
     matchLabels:
-      app: my-db
+      app: {{name}}
   template:
     metadata:
       labels:
-        app: my-db
+        app: {{name}}
     spec:
       containers:
         - name: db
-          image: postgres:17
+          image: {{image:postgres:17}}
           ports:
             - name: db
               containerPort: 5432
           env:
             - name: POSTGRES_PASSWORD
-              value: change-me
+              value: {{password:change-me}}
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
@@ -46,4 +47,4 @@ spec:
         accessModes: [ "ReadWriteOnce" ]
         resources:
           requests:
-            storage: 1Gi
+            storage: {{storage:1Gi}}
