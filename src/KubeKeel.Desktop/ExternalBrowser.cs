@@ -23,4 +23,15 @@ internal sealed class ExternalBrowser : IExternalBrowser
             Process.Start(new ProcessStartInfo(OperatingSystem.IsMacOS() ? "open" : "xdg-open", uri.AbsoluteUri) { UseShellExecute = false });
         }
     }
+
+    public void OpenFolder(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            throw new DirectoryNotFoundException(path);
+        }
+
+        var opener = OperatingSystem.IsWindows() ? "explorer.exe" : OperatingSystem.IsMacOS() ? "open" : "xdg-open";
+        Process.Start(new ProcessStartInfo(opener) { ArgumentList = { Path.GetFullPath(path) }, UseShellExecute = false });
+    }
 }

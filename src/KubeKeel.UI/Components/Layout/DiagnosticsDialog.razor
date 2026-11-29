@@ -1,0 +1,99 @@
+@inject IClusterManager ClusterManager
+@inject IKubernetesClientService KubernetesClientService
+@inject ISettingsService Settings
+@inject IClipboardService Clipboard
+@inject IFileSaver FileSaver
+@inject IExternalBrowser Browser
+@inject StatusBarState StatusBar
+@using KubeKeel.Logging
+
+@*
+    Copy diagnostics: what to paste into a bug report, shown in full before it's copied (context names, servers and
+    credentials are left out). Also opens the log folder.
+*@
+
+<div class="action-backdrop" @onclick="CloseAsync">
+    <div class="action-dialog diag-dialog" role="dialog" aria-modal="true" aria-label="Diagnostics" @onclick:stopPropagation="true"
+         @onkeydown="OnKeyDown" @onkeydown:stopPropagation="true" tabindex="-1">
+        <h3>Diagnostics</h3>
+        <p class="diag-hint">
+            For a bug report: the app and OS, how your kubeconfig is set up (not its names, servers or credentials), tools, settings
+            and the recent log. Have a look before you share it; nothing is sent anywhere.
+        </p>
+
+        @if (_report is null)
+        {
+            <FluentProgress />
+        }
+        else
+        {
+            <pre class="diag-report">@_report</pre>
+        }
+
+        <div class="buttons">
+            <FluentButton OnClick="OpenFolder" Title="@(AppLog.Instance.Folder ?? "")">Open log folder</FluentButton>
+            <FluentButton OnClick="SaveAsync" Disabled="@(_report is null)">Save…</FluentButton>
+            <FluentButton Appearance="Appearance.Accent" OnClick="CopyAsync" Disabled="@(_report is null)">Copy</FluentButton>
+            <FluentButton OnClick="CloseAsync">Close</FluentButton>
+        </div>
+    </div>
+</div>
+
+<style>
+    .diag-dialog { width: min(820px, 94vw); }
+    .diag-hint { font-size: 12px; color: var(--neutral-foreground-hint); margin: 0 0 6px; }
+    .diag-report { margin: 0; padding: 8px; max-height: 55vh; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word;
+                   background: var(--neutral-fill-secondary-rest); border-radius: 4px; }
+</style>
+
+@code {
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string? _report;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var context = KubernetesClientService.GetCurrentContext();
+        _report = await DiagnosticsReport.BuildAsync(ClusterManager, context, Settings.Current, AppLog.Instance);
+    }
+
+    private async Task CopyAsync()
+    {
+        await Clipboard.ToClipboardAsync(_report!);
+        StatusBar.Post("Diagnostics copied: paste them into the issue.");
+    }
+
+    private async Task SaveAsync()
+    {
+        if (await FileSaver.SaveTextAsync("Save diagnostics", $"kubekeel-diagnostics-{DateTime.Now:yyyyMMdd-HHmm}.txt", _report!) is { } path)
+        {
+            StatusBar.Post($"Saved {Path.GetFileName(path)}");
+        }
+    }
+
+    private void OpenFolder()
+    {
+        try
+        {
+            if (AppLog.Instance.Folder is { } folder)
+            {
+                Directory.CreateDirectory(folder);
+                Browser.OpenFolder(folder);
+            }
+        }
+        catch (Exception e)
+        {
+            StatusBar.Post($"Couldn't open the log folder: {e.Message}", success: false);
+        }
+    }
+
+    private Task CloseAsync() => OnClose.InvokeAsync();
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            await CloseAsync();
+        }
+    }
+}

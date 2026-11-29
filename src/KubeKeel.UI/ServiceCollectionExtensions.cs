@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using KubeKeel.Clusters;
 using KubeKeel.Resources;
 using KubeKeel.Services;
@@ -18,6 +19,9 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddKubeKeelUI(this IServiceCollection services)
     {
         services.AddFluentUIComponents();
+
+        // warnings and errors (Blazor's included) to ~/.kubekeel/logs
+        services.AddLogging(logging => logging.AddProvider(new AppLogProvider()));
 
         services.AddScoped<IClipboardService, ClipboardService>();
         services.AddScoped<ITooltipService, TooltipService>();

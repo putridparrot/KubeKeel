@@ -79,6 +79,17 @@
             }
         </section>
 
+        <section class="setting">
+            <div class="setting-name">Troubleshooting</div>
+            <div class="setting-row">
+                <FluentButton OnClick="@(() => _diagnostics = true)">Copy diagnostics…</FluentButton>
+            </div>
+            <div class="setting-hint">
+                For a bug report: the app, OS, tools and the recent log (shown before it's copied; no names, servers or credentials).
+                The log is kept in @AppIdentity.DisplayPath("logs") for a week.
+            </div>
+        </section>
+
         <div class="setting-hint">Changes apply straight away and are saved in @AppIdentity.DisplayPath("settings.json").</div>
 
         <div class="buttons">
@@ -87,7 +98,13 @@
     </div>
 </div>
 
+@if (_diagnostics)
+{
+    <DiagnosticsDialog OnClose="@(() => _diagnostics = false)" />
+}
+
 <style>
+    .setting-row { display: flex; gap: 8px; }
     .setting { display: flex; flex-direction: column; gap: 6px; }
     .setting-name { font-weight: 600; }
     .setting-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
@@ -98,6 +115,8 @@
     [Parameter] public EventCallback OnClose { get; set; }
 
     private AppSettings Current => Settings.Current;
+
+    private bool _diagnostics;
 
     // a value this platform doesn't offer (settings copied from another OS) shows as the default
     private string TerminalChoice => Terminals.Choices.Any(c => c.Value == Current.Terminal) ? Current.Terminal : "auto";
@@ -127,7 +146,7 @@
 
     private async Task OnKeyDown(KeyboardEventArgs args)
     {
-        if (args.Key == "Escape")
+        if (args.Key == "Escape" && !_diagnostics)
         {
             await Close();
         }

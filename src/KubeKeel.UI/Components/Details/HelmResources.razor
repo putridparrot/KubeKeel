@@ -130,7 +130,7 @@
         catch (Exception e)
         {
             _rows = [];
-            Console.Error.WriteLine(e);
+            KubeKeel.Logging.AppLog.Instance.Warn("Helm", $"Couldn't read {release.Name}'s resources", e);
         }
         finally
         {
