@@ -147,7 +147,14 @@ public sealed class ClusterManager : IClusterManager, IDisposable
         {
             var limit = connectTimeout();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(limit);
+            if (limit <= TimeSpan.Zero)
+            {
+                timeout.Cancel(); // CancelAfter(0) still goes through a timer, so a fast connect could beat it
+            }
+            else
+            {
+                timeout.CancelAfter(limit);
+            }
 
             var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
             try

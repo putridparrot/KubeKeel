@@ -217,10 +217,13 @@ public sealed class LogSession : IAsyncDisposable
             query.Add("follow=true");
         }
 
-        // sinceTime has one-second precision; the duplicate lines from that second are skipped by the reader
+        // a reconnect resumes from the last line seen (sinceTime has one-second precision; the duplicate lines from
+        // that second are skipped by the reader); a first open uses the chosen time range or line count
         query.Add(since is { } s
             ? $"sinceTime={Uri.EscapeDataString(s.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture))}"
-            : $"tailLines={options.TailLines}");
+            : options.SinceSeconds is > 0 and var seconds
+                ? $"sinceSeconds={seconds}"
+                : $"tailLines={options.TailLines}");
 
         return $"/api/v1/namespaces/{Uri.EscapeDataString(target.Namespace)}/pods/{Uri.EscapeDataString(target.Pod)}/log?{string.Join("&", query)}";
     }

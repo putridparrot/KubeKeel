@@ -27,6 +27,7 @@ internal static class Program
         builder.Services.AddKubeKeelUI();
         builder.Services.AddSingleton<KubeKeel.Services.IExternalBrowser, ExternalBrowser>();
         builder.Services.AddSingleton<KubeKeel.Services.ITerminalLauncher, ExternalTerminal>();
+        builder.Services.AddSingleton<KubeKeel.Services.IFileSaver, FileSaver>();
         builder.Services.AddSingleton<KubeKeel.Settings.ISettingsService>(_ => new KubeKeel.Settings.SettingsService(AppIdentity.DataFile("settings.json")));
 
         builder.RootComponents.Add<Routes>("#app");

@@ -56,6 +56,17 @@ public class LogSessionTests
     }
 
     [Fact]
+    public void BuildPath_TimeRange_UsesSinceSecondsInitially_AndSinceTimeOnReconnect()
+    {
+        var options = new LogOptions { TailLines = 100, SinceSeconds = 900 };
+
+        Assert.Equal("/api/v1/namespaces/shop/pods/web-1/log?timestamps=true&container=app&follow=true&sinceSeconds=900",
+            LogSession.BuildPath(Web, options));
+        Assert.Equal("/api/v1/namespaces/shop/pods/web-1/log?timestamps=true&container=app&follow=true&sinceTime=2025-01-01T00%3A00%3A05Z",
+            LogSession.BuildPath(Web, options, new DateTimeOffset(2025, 1, 1, 0, 0, 5, TimeSpan.Zero)));
+    }
+
+    [Fact]
     public async Task EndedStream_ReconnectsFromLastTimestamp_WithoutDuplicates()
     {
         var api = new FakeKubeApi();

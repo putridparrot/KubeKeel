@@ -11,12 +11,19 @@ public sealed record LogTarget(string Namespace, string Pod, string Container)
 /// <param name="Sequence">Arrival order; breaks ties between lines with the same timestamp.</param>
 /// <param name="Timestamp">The kubelet's timestamp for the line (logs are always requested with timestamps).</param>
 /// <param name="TimestampText">The timestamp as sent, for display.</param>
-public sealed record LogLine(long Sequence, DateTimeOffset? Timestamp, string? TimestampText, string Text, LogTarget Source);
+public sealed record LogLine(long Sequence, DateTimeOffset? Timestamp, string? TimestampText, string Text, LogTarget Source)
+{
+    /// <summary>Worked out once, when the line arrives (filtering and colouring use it on every render).</summary>
+    public LogLevel Level { get; } = LogLevels.Detect(Text);
+}
 
 public sealed record LogOptions
 {
-    /// <summary>How many existing lines to fetch per container when a stream first opens.</summary>
+    /// <summary>How many existing lines to fetch per container when a stream first opens (ignored with <see cref="SinceSeconds"/>).</summary>
     public int TailLines { get; init; } = 500;
+
+    /// <summary>Instead of a line count: fetch the lines written in the last this-many seconds (kubectl --since).</summary>
+    public int? SinceSeconds { get; init; }
 
     /// <summary>Keep streaming new lines (kubectl -f).</summary>
     public bool Follow { get; init; } = true;
