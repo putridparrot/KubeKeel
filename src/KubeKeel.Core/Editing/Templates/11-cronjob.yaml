@@ -1,0 +1,22 @@
+# title: CronJob
+# description: A Job on a schedule (cron syntax, in the controller's time zone unless timeZone is set)
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: my-cronjob
+spec:
+  schedule: "0 * * * *"          # every hour, on the hour
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid      # don't start a run while the last one is still going
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: job
+              image: busybox:1.37
+              command: [ "sh", "-c", "date; echo scheduled run" ]

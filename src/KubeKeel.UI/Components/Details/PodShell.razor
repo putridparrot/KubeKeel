@@ -53,6 +53,12 @@
     [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
     [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
 
+    /// <summary>Only this container (e.g. a debug container, which isn't in spec.containers); no choice is offered.</summary>
+    [Parameter] public string? Container { get; set; }
+
+    /// <summary>What to run instead of the default shell (e.g. the node shell's chroot).</summary>
+    [Parameter] public IReadOnlyList<string>? Command { get; set; }
+
     private const string Dim = "\u001b[90m";
     private const string Red = "\u001b[31m";
     private const string Reset = "\u001b[0m";
@@ -97,10 +103,12 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        var containers = Item.GetArray("spec", "containers")
-            .Select(c => c.TryGetProperty("name", out var name) ? name.GetString() : null)
-            .OfType<string>()
-            .ToList();
+        var containers = Container is not null
+            ? [Container]
+            : Item.GetArray("spec", "containers")
+                .Select(c => c.TryGetProperty("name", out var name) ? name.GetString() : null)
+                .OfType<string>()
+                .ToList();
 
         if (!containers.SequenceEqual(_containers))
         {
@@ -172,7 +180,7 @@
         ExecSession session;
         try
         {
-            session = new ExecSession(ClusterManager.GetConnection(ContextName).PodStreams(), Item.Namespace ?? "default", Item.Name, _container);
+            session = new ExecSession(ClusterManager.GetConnection(ContextName).PodStreams(), Item.Namespace ?? "default", Item.Name, _container, Command);
         }
         catch (Exception e)
         {

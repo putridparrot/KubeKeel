@@ -2,6 +2,7 @@
 @inject IKubernetesClientService KubernetesClientService
 @inject IClusterManager ClusterManager
 @inject IApiDiscovery Discovery
+@inject StatusBarState StatusBar
 
 <PageHeading>Apply YAML</PageHeading>
 
@@ -9,6 +10,16 @@
     <FluentButton Appearance="Appearance.Accent" OnClick="@(() => ApplyAsync(dryRun: false))" Disabled="@(_busy || _context is null)">Apply</FluentButton>
     <FluentButton OnClick="@(() => ApplyAsync(dryRun: true))" Disabled="@(_busy || _context is null)"
                   Title="Ask the server to validate everything without saving">Dry run</FluentButton>
+
+    @* a native select, recreated after each pick (@key) so it goes back to its prompt *@
+    <select @key="_templatePick" class="kp-select apply-template" aria-label="Insert a template" @onchange="OnTemplatePicked"
+            title="A starter manifest: replaces the example, or is added as another document (---) after what's there. Ctrl+Z undoes it.">
+        <option value="" selected>Insert a template…</option>
+        @foreach (var template in YamlTemplates.All)
+        {
+            <option value="@template.Id" title="@template.Description">@template.Title</option>
+        }
+    </select>
 
     <FluentCombobox Autocomplete="ComboboxAutocomplete.Both" TOption="string" Items="@_namespaces" Height="200px"
                     Placeholder="default" @bind-Value="_namespace" AriaLabel="Namespace for objects that don't specify one" />
@@ -58,6 +69,7 @@
 <style>
     .apply-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
     .apply-toolbar .hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .apply-toolbar .apply-template { width: 220px; }
     .apply-editor { height: calc(100vh - var(--kp-header) - var(--kp-status) - 170px); min-height: 300px; margin-top: 8px; }
     .apply-results { margin: 8px 0; }
     .apply-results tr.failed td { color: var(--kp-bad); }
@@ -138,6 +150,55 @@
         {
             _busy = false;
         }
+    }
+
+    // ---------- templates ----------
+
+    /// <summary>/apply?template=deployment (the command palette's "New Deployment"): insert that template on arrival.</summary>
+    [SupplyParameterFromQuery(Name = "template")] public string? Template { get; set; }
+
+    private int _templatePick;
+    private string? _insertedFromQuery;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!string.IsNullOrEmpty(Template) && Template != _insertedFromQuery && _editor is not null)
+        {
+            _insertedFromQuery = Template;
+            await InsertTemplateAsync(Template);
+        }
+    }
+
+    private async Task OnTemplatePicked(ChangeEventArgs args)
+    {
+        _templatePick++; // back to "Insert a template…"
+        if (args.Value as string is { Length: > 0 } id)
+        {
+            await InsertTemplateAsync(id);
+        }
+    }
+
+    private async Task InsertTemplateAsync(string id)
+    {
+        if (_editor is null || YamlTemplates.All.FirstOrDefault(t => t.Id.Equals(id, StringComparison.OrdinalIgnoreCase)) is not { } template)
+        {
+            return;
+        }
+
+        // the example (or nothing) is replaced; anything else gets the template as another document after it
+        var current = await _editor.GetValueAsync();
+        var replace = string.IsNullOrWhiteSpace(current) || current.Trim() == Example.Trim();
+        if (replace)
+        {
+            await _editor.ReplaceAllAsync(template.Yaml);
+        }
+        else
+        {
+            await _editor.AppendAsync((current.EndsWith('\n') ? "" : "\n") + "---\n" + template.Yaml);
+        }
+
+        _lastText = await _editor.GetValueAsync();
+        StatusBar.Post($"{(replace ? "Inserted" : "Added")} the {template.Title} template; change the names (my-app...) before applying. Ctrl+Z undoes it.");
     }
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;

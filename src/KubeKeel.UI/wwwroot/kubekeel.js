@@ -1,5 +1,13 @@
 window.KubeKeel = window.KubeKeel || {};
 
+// Fills in an input (a FluentSearch: the fluent-search element, or a plain input) from code, e.g. a link's ?q=,
+// without making it a controlled input (see FilterBox).
+window.KubeKeel.setInputValue = function (element, text) {
+    if (element) {
+        element.value = text;
+    }
+};
+
 // The startup splash (an overlay in the host page): fade it out over the loaded app, then remove it.
 window.KubeKeel.splash = {
     hide: function () {

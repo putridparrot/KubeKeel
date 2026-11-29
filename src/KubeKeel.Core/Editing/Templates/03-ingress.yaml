@@ -1,0 +1,19 @@
+# title: Ingress
+# description: HTTP routing from outside the cluster to a Service (needs an ingress controller)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: my-app
+spec:
+  ingressClassName: nginx   # kubectl get ingressclass
+  rules:
+    - host: my-app.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: my-app
+                port:
+                  name: http

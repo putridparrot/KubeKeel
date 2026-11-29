@@ -7,7 +7,7 @@
 <div class="logs-page">
     <div class="logs-head">
         <PageHeading>Logs</PageHeading>
-        <FilterBox OnChanged="OnTypedChanged" Delay="TypingPause" Placeholder="Pod name contains… (e.g. myapi)" Style="width: 280px" />
+        <FilterBox @ref="_box" OnChanged="OnTypedChanged" Delay="TypingPause" Placeholder="Pod name contains… (e.g. myapi)" Style="width: 280px" />
         <FluentSwitch Value="@_regex" ValueChanged="@(v => { _regex = v; Apply(); })" Label="Regex" />
         <span class="logs-scope">
             @(_namespace is null ? "in all namespaces" : $"in namespace {_namespace}") · pods that start later join in automatically
@@ -52,6 +52,10 @@
 </style>
 
 @code {
+    /// <summary>/logs?q=api (the command palette's "Logs: follow pods matching ..."): start following straight away.</summary>
+    [SupplyParameterFromQuery(Name = "q")] public string? Query { get; set; }
+
+    private FilterBox? _box;
     private string _typed = string.Empty;
     private string _applied = string.Empty;
     private bool _regex;
@@ -65,6 +69,31 @@
         KubernetesClientService.ContextChanged += OnScopeChanged;
         KubernetesClientService.NamespaceChanged += OnScopeChanged;
         ReadScope();
+    }
+
+    private string? _appliedQuery;
+
+    // a ?q= link, also when already on this page (the palette navigating from Logs to Logs)
+    protected override void OnParametersSet()
+    {
+        if (!string.IsNullOrWhiteSpace(Query) && Query != _appliedQuery)
+        {
+            _appliedQuery = Query;
+            _typed = Query;
+            Apply();
+            _boxNeedsText = true;
+        }
+    }
+
+    private bool _boxNeedsText;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_boxNeedsText && _box is not null)
+        {
+            _boxNeedsText = false;
+            await _box.SetTextAsync(_typed);
+        }
     }
 
     private void ReadScope()

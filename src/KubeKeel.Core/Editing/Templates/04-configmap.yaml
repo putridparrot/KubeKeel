@@ -1,0 +1,11 @@
+# title: ConfigMap
+# description: Configuration as key/values or files, for pods to read as environment variables or a volume
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: my-app-config
+data:
+  LOG_LEVEL: info
+  app.properties: |
+    feature.x=true
+    timeout=30

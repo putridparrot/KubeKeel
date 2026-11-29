@@ -1,0 +1,236 @@
+@using KubeKeel.Debugging
+@implements IAsyncDisposable
+@inject IClusterManager ClusterManager
+@inject ISettingsService Settings
+
+@*
+    A debug shell's lifecycle, for a pod's Debug tab and a node's Shell tab: pick an image, Start (the caller creates
+    the debug container or pod and waits for it), then a terminal (PodShell) in it. Nothing runs until Start; what will
+    run is shown first. With Target.Delete, the pod is deleted when this closes (the tab, the drawer, the app).
+*@
+<div class="debug-shell">
+    @if (_target is null)
+    {
+        <div class="debug-intro">@Intro</div>
+
+        <div class="debug-options">
+            @Options
+
+            <label class="debug-field">
+                <span>Image</span>
+                <select class="kp-select" value="@_choice" @onchange="OnChoiceChanged" disabled="@_starting" aria-label="Debug image">
+                    <option value="busybox">busybox (Docker Official Image, small)</option>
+                    <option value="alpine">alpine (Docker Official Image; apk add tools)</option>
+                    <option value="custom">Custom…</option>
+                </select>
+            </label>
+            @if (_choice == "custom")
+            {
+                <label class="debug-field debug-custom">
+                    <span>Custom image</span>
+                    <input class="kp-select" value="@_custom" @onchange="OnCustomChanged" disabled="@_starting" spellcheck="false"
+                           placeholder="registry.example.com/tools@sha256:…" aria-label="Custom debug image" />
+                </label>
+            }
+        </div>
+
+        <div class="debug-run">
+            <FluentButton Appearance="Appearance.Accent" OnClick="StartAsync" Disabled="@(_starting || !CanStart)">@StartLabel</FluentButton>
+            <span class="debug-image">Runs <code>@Image</code></span>
+            @if (_starting)
+            {
+                <FluentProgressRing Width="16px" />
+                <span class="debug-progress">@_progress</span>
+                <FluentButton Appearance="Appearance.Stealth" OnClick="CancelStart">Cancel</FluentButton>
+            }
+        </div>
+
+        @if (_choice == "alpine")
+        {
+            <div class="debug-hint">Needs the cluster to reach Alpine's package mirrors for <code>apk add curl bind-tools tcpdump</code>.</div>
+        }
+        else if (_choice == "custom")
+        {
+            <div class="debug-hint">Any image with <code>sh</code>. Pin it by digest (<code>@@sha256:…</code>) so what runs can't change underneath you.</div>
+        }
+
+        @if (_error is not null)
+        {
+            <div class="debug-error">@_error</div>
+        }
+    }
+    else
+    {
+        <div class="debug-running">
+            <span>@RunningText(_target)</span>
+            <FluentButton OnClick="StopAsync" Title="@(_target.Delete ? "Close the shell and delete the debug pod" : "Close the shell (the debug container stays until the pod goes)")">
+                @(_target.Delete ? "Stop and delete" : "Close")
+            </FluentButton>
+        </div>
+        <div class="debug-terminal">
+            <PodShell @key="@($"{_target.Namespace}|{_target.Pod}|{_target.Container}")" Item="_pod!" ContextName="@ContextName"
+                      Container="@_target.Container" Command="@_target.Command" />
+        </div>
+    }
+</div>
+
+<style>
+    .debug-shell { display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 0; }
+    .debug-intro { font-size: 13px; }
+    .debug-options { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+    .debug-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; min-width: 220px; }
+    .debug-field > span { color: var(--neutral-foreground-hint); }
+    .debug-custom { flex: 1; min-width: 280px; }
+    .debug-run { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .debug-image, .debug-progress, .debug-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .debug-error { font-size: 13px; color: var(--kp-bad); white-space: pre-wrap; }
+    .debug-running { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--neutral-foreground-hint); }
+    .debug-running > span { flex: 1; }
+    .debug-terminal { flex: 1; min-height: 0; }
+</style>
+
+@code {
+    /// <summary>A debug shell to open: the pod and container to exec into, and whether the pod is deleted afterwards.</summary>
+    public sealed record DebugTarget(string Namespace, string Pod, string Container, IReadOnlyList<string>? Command, bool Delete, string Description);
+
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    /// <summary>What this does, shown before Start.</summary>
+    [Parameter] public RenderFragment? Intro { get; set; }
+
+    /// <summary>The caller's own choices (target container, namespace), beside the image.</summary>
+    [Parameter] public RenderFragment? Options { get; set; }
+
+    [Parameter] public string StartLabel { get; set; } = "Start";
+
+    /// <summary>False while the caller's options aren't complete.</summary>
+    [Parameter] public bool CanStartOptions { get; set; } = true;
+
+    /// <summary>Creates the debug container or pod with the image, reporting progress, and waits for it to run.</summary>
+    [Parameter, EditorRequired] public Func<string, IProgress<string>, CancellationToken, Task<DebugTarget>> Start { get; set; } = default!;
+
+    private string _choice = "busybox";
+    private string _custom = string.Empty;
+    private bool _starting;
+    private string? _progress;
+    private string? _error;
+    private DebugTarget? _target;
+    private KubeObject? _pod;
+    private CancellationTokenSource? _start;
+
+    private string Image => DebugImages.Resolve(_choice, _custom);
+
+    private bool CanStart => CanStartOptions && (_choice != "custom" || !string.IsNullOrWhiteSpace(_custom));
+
+    private static string RunningText(DebugTarget target) => target.Description;
+
+    protected override void OnInitialized()
+    {
+        // the last image used, from settings
+        _choice = Settings.Current.DebugImage is "alpine" or "custom" ? Settings.Current.DebugImage : "busybox";
+        _custom = Settings.Current.DebugImageCustom ?? string.Empty;
+    }
+
+    private void OnChoiceChanged(ChangeEventArgs args)
+    {
+        _choice = args.Value as string ?? "busybox";
+        Settings.Update(s => s with { DebugImage = _choice });
+    }
+
+    private void OnCustomChanged(ChangeEventArgs args)
+    {
+        _custom = (args.Value as string ?? string.Empty).Trim();
+        Settings.Update(s => s with { DebugImageCustom = _custom.Length == 0 ? null : _custom });
+    }
+
+    private async Task StartAsync()
+    {
+        _error = null;
+        _starting = true;
+        _progress = "Starting…";
+        var start = _start = new CancellationTokenSource();
+        var progress = new Progress<string>(text =>
+        {
+            _progress = text;
+            _ = InvokeAsync(StateHasChanged);
+        });
+
+        try
+        {
+            var target = await Start(Image, progress, start.Token);
+            if (_disposed)
+            {
+                // closed just as it finished starting: don't leave the pod behind
+                if (target.Delete)
+                {
+                    await DeleteAsync(target);
+                }
+
+                return;
+            }
+
+            var json = await ClusterManager.GetConnection(ContextName).Api.GetAsync(
+                $"/api/v1/namespaces/{Uri.EscapeDataString(target.Namespace)}/pods/{Uri.EscapeDataString(target.Pod)}", start.Token);
+            _pod = new KubeObject(json, "Pod", "v1");
+            _target = target;
+        }
+        catch (OperationCanceledException) when (start.IsCancellationRequested)
+        {
+            _error = "Cancelled.";
+        }
+        catch (Exception e)
+        {
+            _error = Explain(e.Message);
+        }
+        finally
+        {
+            _starting = false;
+            _start = null;
+        }
+    }
+
+    // Pod Security admission turns privileged pods away in "baseline"/"restricted" namespaces: say what to do
+    private static string Explain(string message) =>
+        message.Contains("violates PodSecurity", StringComparison.OrdinalIgnoreCase)
+            ? $"{message}\n\nThis namespace's Pod Security level doesn't allow it. Pick a namespace labelled pod-security.kubernetes.io/enforce=privileged (often kube-system), or ask a cluster admin."
+            : message;
+
+    private void CancelStart() => _start?.Cancel();
+
+    private async Task StopAsync()
+    {
+        var target = _target;
+        _target = null;
+        _pod = null;
+        if (target is { Delete: true })
+        {
+            await DeleteAsync(target);
+        }
+    }
+
+    private async Task DeleteAsync(DebugTarget target)
+    {
+        try
+        {
+            await DebugPods.DeletePodAsync(ClusterManager.GetConnection(ContextName).Api, target.Namespace, target.Pod);
+        }
+        catch (Exception e)
+        {
+            _error = $"Couldn't delete the debug pod {target.Namespace}/{target.Pod}: {e.Message}. It stops by itself after {DebugPods.NodePodLifetime.TotalHours:0} hours.";
+        }
+    }
+
+    // closing the tab or the drawer (or the app) deletes a node debug pod
+    private bool _disposed;
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        _start?.Cancel(); // a pod still starting is deleted by the start itself
+        if (_target is { Delete: true } target)
+        {
+            _target = null;
+            await DeleteAsync(target);
+        }
+    }
+}

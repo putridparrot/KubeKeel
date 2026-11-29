@@ -9,11 +9,13 @@
 @inject IClusterManager ClusterManager
 @* injected here, at startup, so the history includes the first page *@
 @inject HistoryService History
+@inject AppCommands Commands
 
 <FluentDesignTheme Mode="@ThemeMode" OnLuminanceChanged="OnLuminanceChangedAsync" />
 
 @* color-scheme: native controls (the namespace <select>'s list, scrollbars) follow the app's theme, not just the OS *@
-<div class="kp-root" style="color-scheme: @(Theme.IsDark ? "dark" : "light")">
+@* kp-dark: the status colours' dark values by class as well, for web views without CSS light-dark() *@
+<div class="kp-root @(Theme.IsDark ? "kp-dark" : "")" style="color-scheme: @(Theme.IsDark ? "dark" : "light")">
     <AppHeader OnOpenSettings="@(() => _settingsOpen = true)" />
 
     <FluentLayout>
@@ -69,6 +71,7 @@
     protected override void OnInitialized()
     {
         Settings.Changed += OnSettingsChanged;
+        Commands.SettingsRequested += OnSettingsRequested;
 
         // the app opens on the active cluster's overview (behind the splash); Clusters only when there's no usable
         // cluster to show. The layout lives as long as the app, so this is once: the Clusters link still works.
@@ -87,6 +90,13 @@
     }
 
     private void OnSettingsChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
+
+    // "Open settings" from the command palette
+    private void OnSettingsRequested(object? sender, EventArgs e) => InvokeAsync(() =>
+    {
+        _settingsOpen = true;
+        StateHasChanged();
+    });
 
     private DotNetObjectReference<MainLayout>? _self;
 
@@ -155,6 +165,7 @@
     public void Dispose()
     {
         Settings.Changed -= OnSettingsChanged;
+        Commands.SettingsRequested -= OnSettingsRequested;
         _self?.Dispose();
     }
 }

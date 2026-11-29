@@ -1,0 +1,12 @@
+# title: PersistentVolumeClaim
+# description: A request for storage, for a pod to mount (uses the default StorageClass unless one is named)
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: my-data
+spec:
+  accessModes: [ "ReadWriteOnce" ]
+  # storageClassName: standard   # kubectl get storageclass
+  resources:
+    requests:
+      storage: 1Gi

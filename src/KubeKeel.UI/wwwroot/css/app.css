@@ -263,6 +263,14 @@ table.mini tbody tr:first-child td { border-top: none; }
         --kp-ok: light-dark(#0e700e, #6ccb5f);
     }
 }
+/* The dark values by class too (MainLayout sets kp-dark from the app's theme): light-dark() isn't in every web view
+   the app runs in (older WebKitGTK and WKWebView), and there the light colours showed dark-on-dark. All three are
+   over 5:1 on the dark theme's greys. */
+.kp-root.kp-dark { --kp-bad: #ff6b6b; --kp-warn: #ffaa44; --kp-ok: #6ccb5f; }
+
+/* a filled "danger" button (Delete, Uninstall): white text needs a dark red behind it in either theme (the dark
+   theme's --kp-bad is a light red, for text) */
+:root, .kp-root { --kp-bad-fill: #c50f1f; }
 
 /* a hovered app link has its href set aside (no link-preview bubble; see KubeKeel.js): keep it looking like a link */
 a[data-kp-href] { cursor: pointer; }

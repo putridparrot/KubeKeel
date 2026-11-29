@@ -78,6 +78,11 @@
         @if (IsPod)
         {
             <FluentTab Id="shell" Label="Shell" />
+            <FluentTab Id="debug" Label="Debug" />
+        }
+        @if (IsNode)
+        {
+            <FluentTab Id="shell" Label="Shell" />
         }
     </FluentTabs>
 
@@ -104,6 +109,14 @@
             case "shell" when IsPod:
                 @* keyed by pod: moving to another pod closes this shell and opens one there *@
                 <PodShell @key="@($"{ContextName}|{Item.Key}")" Item="Item" ContextName="@ContextName" />
+                break;
+            case "debug" when IsPod:
+                @* keyed by pod: another pod starts from the beginning (nothing runs until Start) *@
+                <PodDebug @key="@($"{ContextName}|{Item.Key}")" Item="Item" ContextName="@ContextName" />
+                break;
+            case "shell" when IsNode:
+                @* keyed by node; leaving it (another node, another tab, closing the drawer) deletes the debug pod *@
+                <NodeShell @key="@($"{ContextName}|node|{Item.Name}")" Item="Item" ContextName="@ContextName" />
                 break;
             default:
                 <ObjectOverview Item="Item" Columns="Columns" Discovery="Discovery" ContextName="@ContextName" Metrics="Metrics" MetricsAvailable="MetricsAvailable" />
@@ -148,6 +161,7 @@
     private bool _portForwarding;
 
     private bool IsPod => Item is { Kind: "Pod", ApiVersion: "v1" };
+    private bool IsNode => Item is { Kind: "Node", ApiVersion: "v1" };
 
     // pods have logs; so do workloads and Services, via the pods they select
     private bool HasLogs => IsPod || LabelSelector.PodSelectorOf(Item) is not null;
@@ -247,7 +261,7 @@
             _tab = "overview";
         }
 
-        if ((_tab == "logs" && !HasLogs) || (_tab == "shell" && !IsPod))
+        if ((_tab == "logs" && !HasLogs) || (_tab == "shell" && !IsPod && !IsNode) || (_tab == "debug" && !IsPod))
         {
             _tab = "overview";
         }

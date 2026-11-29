@@ -4,12 +4,17 @@
 @inject IClusterManager ClusterManager
 @inject IApiDiscovery Discovery
 @inject StatusBarState StatusBar
+@inject NavigationManager Navigation
+@inject PortForwardManager PortForwards
+@inject ISettingsService Settings
+@inject AppCommands Commands
 
 <PageHeading>Search</PageHeading>
 
 <div class="search-toolbar">
-    <FilterBox @ref="_box" OnChanged="OnQueryChanged" Placeholder="Name, or kind and name: deploy web, svc api..."
-               Style="flex: 1; max-width: 520px" />
+    <FilterBox @ref="_box" OnChanged="OnQueryChanged" OnKey="OnKeyAsync" Placeholder="Objects and commands: deploy web, port forwards, > theme..."
+               Style="flex: 1; max-width: 520px"
+               title="Objects by name (add a kind to narrow it: deploy web), and commands: pages, resource types, clusters, namespaces, logs... Start with > for commands only. ↑/↓ and Enter to pick." />
     <FluentButton OnClick="ReloadAsync" Disabled="@_loading" Title="Load the names again">
         <FluentIcon Value="@(new Icons.Regular.Size16.ArrowClockwise())" />
     </FluentButton>
@@ -47,36 +52,69 @@
 
 @if (!string.IsNullOrWhiteSpace(_query))
 {
-    @if (_results.Count == 0)
+    @if (_commandResults.Count > 0)
     {
-        <div class="search-empty">@(_loading ? "Nothing yet…" : "Nothing matches.")</div>
+        <div class="search-section">Commands</div>
+        <div class="search-commands" role="listbox" aria-label="Commands">
+            @for (var i = 0; i < _commandResults.Count; i++)
+            {
+                var command = _commandResults[i];
+                var index = i;
+                <div class="search-command @(index == _selected ? "selected" : "")" role="option" aria-selected="@(index == _selected)"
+                     @onclick="@(() => RunAsync(index))" @onmouseenter="@(() => _selected = index)">
+                    <span class="search-command-group">@command.Group</span>
+                    <span class="search-command-title">@command.Title</span>
+                    @if (command.Detail is not null)
+                    {
+                        <span class="search-command-detail">@command.Detail</span>
+                    }
+                </div>
+            }
+        </div>
     }
-    else
+
+    @if (!CommandsOnly)
     {
-        <table class="mini search-results">
-            <thead><tr><th>Kind</th><th>Name</th><th>Namespace</th><th>Age</th></tr></thead>
-            <tbody>
-                @foreach (var hit in _results.Take(MaxShown))
-                {
-                    <tr>
-                        <td title="@hit.Type.GroupVersion">@hit.Type.Kind</td>
-                        <td><a href="@($"{hit.Type.RoutePath}?select={Uri.EscapeDataString(hit.Key)}")">@hit.Name</a></td>
-                        <td>@hit.Namespace</td>
-                        <td>@(hit.Created is { } created ? ((DateTime?)created.UtcDateTime).ToAge() : "")</td>
-                    </tr>
-                }
-            </tbody>
-        </table>
-        @if (_results.Count > MaxShown)
+        @if (_results.Count == 0)
         {
-            <div class="search-empty">Showing @MaxShown of @_results.Count.ToString("N0") matches; type more to narrow it down.</div>
+            <div class="search-empty">@(_loading ? "No objects yet…" : "No objects match.")</div>
+        }
+        else
+        {
+            <div class="search-section">Objects</div>
+            <table class="mini search-results">
+                <thead><tr><th>Kind</th><th>Name</th><th>Namespace</th><th>Age</th></tr></thead>
+                <tbody>
+                    @{ var row = _commandResults.Count; }
+                    @foreach (var hit in _results.Take(MaxShown))
+                    {
+                        var index = row++;
+                        <tr class="@(index == _selected ? "selected" : "")" @onmouseenter="@(() => _selected = index)">
+                            <td title="@hit.Type.GroupVersion">@hit.Type.Kind</td>
+                            <td><a href="@ObjectLink(hit)">@hit.Name</a></td>
+                            <td>@hit.Namespace</td>
+                            <td>@(hit.Created is { } created ? ((DateTime?)created.UtcDateTime).ToAge() : "")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            @if (_results.Count > MaxShown)
+            {
+                <div class="search-empty">Showing @MaxShown of @_results.Count.ToString("N0") matches; type more to narrow it down.</div>
+            }
         }
     }
 }
-else if (_context is not null)
+else
 {
     <div class="search-empty">
-        Type part of a name. Add a kind to narrow it: <code>deploy web</code>, <code>svc api</code>, <code>cm config</code>.
+        @if (_context is not null)
+        {
+            <span>Type part of a name. Add a kind to narrow it: <code>deploy web</code>, <code>svc api</code>, <code>cm config</code>.</span>
+            <br />
+        }
+        Commands too: <code>port forwards</code>, <code>pods</code>, <code>switch prod</code>, <code>ns shop</code>, <code>logs</code>, <code>theme dark</code>.
+        Start with <code>&gt;</code> for commands only. <kbd>↑</kbd>/<kbd>↓</kbd> and <kbd>Enter</kbd> to pick.
     </div>
 }
 
@@ -86,6 +124,14 @@ else if (_context is not null)
     .search-empty { color: var(--neutral-foreground-hint); margin-top: 8px; }
     .search-problems { font-size: 12px; color: var(--kp-warn); margin-bottom: 8px; }
     .search-results { width: 100%; }
+    .search-results tr.selected td { background: var(--neutral-fill-stealth-hover); }
+    .search-section { font-size: 12px; font-weight: 600; color: var(--neutral-foreground-hint); margin: 8px 0 4px; }
+    .search-commands { display: flex; flex-direction: column; max-width: 720px; margin-bottom: 8px; }
+    .search-command { display: flex; align-items: baseline; gap: 10px; padding: 5px 8px; border-radius: 4px; cursor: pointer; }
+    .search-command.selected { background: var(--neutral-fill-stealth-hover); }
+    .search-command-group { min-width: 84px; font-size: 12px; color: var(--neutral-foreground-hint); }
+    .search-command-detail { margin-left: auto; font-size: 12px; color: var(--neutral-foreground-hint); }
+    .search-empty kbd { font-family: inherit; font-size: 11px; padding: 0 4px; border-radius: 3px; border: 1px solid var(--neutral-stroke-rest); }
 </style>
 
 @code {
@@ -135,12 +181,17 @@ else if (_context is not null)
         _problems = [];
         _error = null;
         _loadedTypes = 0;
+        _discovery = null;
+        _namespaces = [];
 
         if (_context is null)
         {
-            _error = "No cluster context is selected. Pick one on the Clusters page.";
+            _error = "No cluster context is selected. Pick one on the Clusters page (or type \"switch\" for the clusters).";
+            Filter();
             return;
         }
+
+        _ = LoadCommandDataAsync(_context, load.Token);
 
         _loading = true;
         StateHasChanged();
@@ -195,7 +246,211 @@ else if (_context is not null)
         Filter();
     }
 
-    private void Filter() => _results = ObjectSearch.Rank(ObjectSearch.Match(_items, _query), _query).ToList();
+    private void Filter()
+    {
+        _commandResults = CommandSearch.Match(BuildCommands(), CommandText, c => c.Title, c => c.Keywords.Append(c.Group),
+            max: CommandsOnly ? 50 : MaxCommandsWithObjects).ToList();
+        _results = CommandsOnly ? [] : ObjectSearch.Rank(ObjectSearch.Match(_items, _query), _query).ToList();
+        _selected = 0;
+    }
+
+    // ---------- the command palette ----------
+
+    private sealed record PaletteCommand(string Group, string Title, IReadOnlyList<string> Keywords, Func<Task> Run, string? Detail = null);
+
+    // with objects listed too, only the best few commands (VS Code's Ctrl+P / Ctrl+Shift+P split, in one box)
+    private const int MaxCommandsWithObjects = 6;
+
+    private List<PaletteCommand> _commandResults = [];
+    private int _selected;
+    private DiscoveryResult? _discovery;
+    private IReadOnlyList<string> _namespaces = [];
+
+    // "> theme": commands only, as in VS Code
+    private bool CommandsOnly => _query.TrimStart().StartsWith('>');
+    private string CommandText => CommandsOnly ? _query.TrimStart()[1..] : _query;
+
+    private static readonly (string Title, string Path, string[] Keywords)[] Pages =
+    [
+        ("Overview", "/overview", ["dashboard", "health", "home"]),
+        ("Port Forwards", "/port-forwards", ["port-forward", "tunnel", "forwarding"]),
+        ("Events", "/events", ["warnings"]),
+        ("Logs", "/logs", ["log", "tail", "follow"]),
+        ("Helm Releases", "/helm", ["charts", "releases"]),
+        ("Apply YAML", "/apply", ["create", "manifest", "kubectl apply"]),
+        ("Clusters", "/", ["contexts", "kubeconfig"]),
+        ("API Resources", "/api-resources", ["api-resources", "crds", "types"]),
+    ];
+
+    private IEnumerable<PaletteCommand> BuildCommands()
+    {
+        foreach (var (title, path, keywords) in Pages)
+        {
+            yield return new("Go to", title, keywords, () => Go(path));
+        }
+
+        foreach (var template in YamlTemplates.All)
+        {
+            yield return new("New", template.Title, ["template", "create", "yaml", "apply", template.Id],
+                () => Go($"/apply?template={Uri.EscapeDataString(template.Id)}"), template.Description);
+        }
+
+        var text = CommandText.Trim();
+        if (_context is not null)
+        {
+            // logs for whatever's typed (VS Code's "search for ..." row); "logs api" follows pods matching "api"
+            var match = text.StartsWith("logs ", StringComparison.OrdinalIgnoreCase) ? text[5..].Trim() : text;
+            if (match.Length > 0)
+            {
+                yield return new("Logs", $"Follow pods matching \"{match}\"", ["logs", "log", "tail"],
+                    () => Go($"/logs?q={Uri.EscapeDataString(match)}"), _namespace is null ? "all namespaces" : $"in {_namespace}");
+            }
+
+            foreach (var type in _discovery?.Types.Where(t => t.CanList) ?? [])
+            {
+                yield return new("Resources", type.Title, [type.Plural, type.Kind, type.KubectlName, .. type.ShortNames],
+                    () => Go(type.RoutePath), type.GroupVersion);
+            }
+
+            yield return new("Namespace", "All namespaces", ["ns", "namespace"], () => SetNamespace(null),
+                _namespace is null ? "current" : null);
+            foreach (var ns in _namespaces.Where(n => n.Length > 0))
+            {
+                yield return new("Namespace", ns, ["ns", "namespace"], () => SetNamespace(ns), ns == _namespace ? "current" : null);
+            }
+
+            yield return new("Terminal", "Open a terminal", ["shell", "kubectl", "console"], () =>
+            {
+                Commands.OpenTerminal();
+                return Task.CompletedTask;
+            }, _namespace is null ? _context : $"{_context} / {_namespace}");
+        }
+
+        foreach (var context in ClusterManager.Contexts.Where(c => c.Name != _context))
+        {
+            yield return new("Cluster", $"Switch to {context.Name}", ["context", "cluster", "switch", context.ClusterName ?? ""],
+                () => SwitchCluster(context.Name), context.Server);
+        }
+
+        yield return new("Clusters", "Reload kubeconfig", ["contexts", "refresh"], () =>
+        {
+            ClusterManager.Reload();
+            StatusBar.Post("Reloaded the kubeconfig");
+            return Task.CompletedTask;
+        });
+
+        if (PortForwards.Forwards.Count > 0)
+        {
+            yield return new("Port forwards", "Stop all port forwards", ["port-forward", "tunnel"], StopAllForwardsAsync,
+                $"{PortForwards.Forwards.Count} running");
+        }
+
+        foreach (var (mode, label) in new[] { (ThemeMode.Light, "Light"), (ThemeMode.Dark, "Dark"), (ThemeMode.System, "Follow the system") })
+        {
+            yield return new("Theme", label, ["theme", "colour", "color", "appearance"], () =>
+            {
+                Settings.Update(s => s with { Theme = mode });
+                return Task.CompletedTask;
+            }, Settings.Current.Theme == mode ? "current" : null);
+        }
+
+        yield return new("Settings", "Open settings", ["preferences", "options"], () =>
+        {
+            Commands.OpenSettings();
+            return Task.CompletedTask;
+        });
+    }
+
+    private Task Go(string path)
+    {
+        Navigation.NavigateTo(path);
+        return Task.CompletedTask;
+    }
+
+    private Task SetNamespace(string? ns)
+    {
+        KubernetesClientService.SetNamespace(ns);
+        StatusBar.Post(ns is null ? "Showing all namespaces" : $"Namespace: {ns}");
+        return Task.CompletedTask;
+    }
+
+    private Task SwitchCluster(string context)
+    {
+        KubernetesClientService.UseContext(context, KubernetesClientService.GetNamespaceFor(context));
+        Navigation.NavigateTo("/overview");
+        return Task.CompletedTask;
+    }
+
+    private async Task StopAllForwardsAsync()
+    {
+        var count = PortForwards.Forwards.Count;
+        foreach (var forward in PortForwards.Forwards.ToList())
+        {
+            await PortForwards.StopAsync(forward.Id);
+        }
+
+        StatusBar.Post($"Stopped {count} port forward{(count == 1 ? "" : "s")}");
+    }
+
+    private int RowCount => _commandResults.Count + (CommandsOnly ? 0 : Math.Min(_results.Count, MaxShown));
+
+    // ↑/↓ move through commands then objects; Enter runs the selected one
+    private async Task OnKeyAsync(string key)
+    {
+        switch (key)
+        {
+            case "ArrowDown" when RowCount > 0:
+                _selected = (_selected + 1) % RowCount;
+                break;
+            case "ArrowUp" when RowCount > 0:
+                _selected = (_selected - 1 + RowCount) % RowCount;
+                break;
+            case "Enter" when RowCount > 0:
+                await RunAsync(Math.Clamp(_selected, 0, RowCount - 1));
+                break;
+        }
+    }
+
+    private async Task RunAsync(int index)
+    {
+        if (index < _commandResults.Count)
+        {
+            try
+            {
+                await _commandResults[index].Run();
+            }
+            catch (Exception e)
+            {
+                StatusBar.Post(e.Message, success: false);
+            }
+        }
+        else if (index - _commandResults.Count < _results.Count)
+        {
+            Navigation.NavigateTo(ObjectLink(_results[index - _commandResults.Count]));
+        }
+    }
+
+    private static string ObjectLink(SearchHit hit) => $"{hit.Type.RoutePath}?select={Uri.EscapeDataString(hit.Key)}";
+
+    // the commands' own data: the resource types (from discovery) and the namespaces, loaded alongside the names
+    private async Task LoadCommandDataAsync(string context, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _discovery = await Discovery.GetAsync(context, cancellationToken: cancellationToken);
+            _namespaces = await KubernetesClientService.GetNamespaceNamesAsync();
+        }
+        catch (Exception)
+        {
+            // the commands that don't need the cluster still work
+        }
+
+        if (!cancellationToken.IsCancellationRequested && !string.IsNullOrWhiteSpace(_query))
+        {
+            Filter();
+            StateHasChanged();
+        }
+    }
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 

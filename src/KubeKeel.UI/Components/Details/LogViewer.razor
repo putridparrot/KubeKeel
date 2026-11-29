@@ -33,11 +33,16 @@
         <FluentSwitch @bind-Value="_wrap" Label="Wrap" />
 
         @* no Value: the box keeps its own text, so a debounced re-render can't write an older value back mid-typing *@
-        <FilterBox OnChanged="OnSearchChanged" Placeholder="Search logs..." Style="min-width: 160px; flex: 1" />
+        <FilterBox OnChanged="OnSearchChanged" Placeholder="Search logs... (or field=value)" Style="min-width: 160px; flex: 1"
+                   title="Text to find. On JSON logs, a field query too: traceId=abc, status>=500, user!=bob, path~/api (contains)" />
         <FilterBox OnChanged="OnExcludeChanged" Placeholder="Hide lines matching..." Style="min-width: 140px; flex: 1"
-                   title="Hide noise, e.g. health checks: /healthz (with Regex on: healthz|metrics)" />
+                   title="Hide noise, e.g. health checks: /healthz (with Regex on: healthz|metrics; on JSON logs: path=/healthz)" />
         <FluentSwitch @bind-Value="_regex" @bind-Value:after="ApplyFilter" Label="Regex" title="Search and Hide are regular expressions" />
         <FluentSwitch @bind-Value="_onlyMatching" @bind-Value:after="ApplyFilter" Label="Only matching" />
+        @if (_hasJson)
+        {
+            <FluentSwitch @bind-Value="_rawJson" Label="Raw JSON" title="Off: JSON lines show their message, with their fields a click away. On: the line as written" />
+        }
 
         <FluentButton OnClick="CopyAsync" Title="Copy the shown lines">
             <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
@@ -73,13 +78,22 @@
         <div class="log-note warning">Invalid regex in Hide: @_excludeError</div>
     }
 
+    @if (_searchQuery is not null || _excludeQuery is not null)
+    {
+        <div class="log-note">
+            Field query on JSON lines (other lines are searched as text):
+            @(_searchQuery is { } s ? $"showing {s.Key} {s.Operator} {s.Value}" : "")@(_searchQuery is not null && _excludeQuery is not null ? "; " : "")@(_excludeQuery is { } x ? $"hiding {x.Key} {x.Operator} {x.Value}" : "")
+        </div>
+    }
+
     <div class="log-lines @(_wrap ? "wrap" : "")" @ref="_scroller">
         @if (_visible.Count == 0)
         {
             <div class="log-empty">@(_lineCount == 0 ? EmptyText : "No lines match the filters")</div>
         }
         <Virtualize Items="_visible" ItemSize="18" OverscanCount="40" Context="line">
-            <div class="log-line @LevelClass(line.Level)">
+            @* a stack frame (or other continuation) doesn't repeat its pod, so an exception reads as one block *@
+            <div class="log-line @LevelClass(line.Level) @(line.IsContinuation ? "log-cont" : "")">
                 @if (_multiSource)
                 {
                     <span class="log-source src-@(SourceColour(line.Source))">@SourceLabel(line.Source)</span>
@@ -88,7 +102,25 @@
                 {
                     <span class="log-ts">@line.TimestampText</span>
                 }
-                <span class="log-text">@Highlight(line.Text)</span>
+                @if (!_rawJson && line.Structured is { } json)
+                {
+                    <span class="log-text">@Highlight(json.Message ?? line.Text)</span>
+                    <button class="log-json-toggle" title="@(_expanded.Contains(line.Sequence) ? "Hide the fields" : "Show the JSON fields")"
+                            @onclick="@(() => ToggleFields(line.Sequence))">{@json.Fields.Count}</button>
+                    @if (_expanded.Contains(line.Sequence))
+                    {
+                        <div class="log-fields">
+                            @foreach (var field in json.Fields)
+                            {
+                                <div><span class="log-field-key">@field.Key</span> @Highlight(field.Value)</div>
+                            }
+                        </div>
+                    }
+                }
+                else
+                {
+                    <span class="log-text">@Highlight(line.Text)</span>
+                }
             </div>
         </Virtualize>
     </div>
@@ -141,8 +173,20 @@
     .log-line.level-error .log-text, .log-count.level-error { color: var(--kp-bad); }
     .log-line.level-warn .log-text, .log-count.level-warn { color: var(--kp-warn); }
     .log-line.level-debug .log-text { color: var(--neutral-foreground-hint); }
+    .log-line.log-cont .log-source { visibility: hidden; } /* keeps the alignment */
+    .log-json-toggle {
+        margin-left: 8px; padding: 0 5px; border: 1px solid var(--neutral-stroke-rest); border-radius: 3px;
+        background: none; color: var(--neutral-foreground-hint); font: inherit; font-size: 11px; line-height: 15px; cursor: pointer;
+    }
+    .log-json-toggle:hover { color: var(--neutral-foreground-rest); border-color: var(--neutral-stroke-hover, var(--neutral-stroke-rest)); }
+    .log-fields { margin: 2px 0 4px 16px; padding-left: 8px; border-left: 2px solid var(--neutral-stroke-rest); white-space: pre-wrap; color: var(--neutral-foreground-rest); }
+    .log-field-key { color: var(--neutral-foreground-hint); }
+    .log-field-key::after { content: ":"; }
     .src-0 { color: #0078d4; } .src-1 { color: #8764b8; } .src-2 { color: #038387; }
     .src-3 { color: #ca5010; } .src-4 { color: #498205; } .src-5 { color: #c239b3; }
+    /* lighter in the dark theme: the mid-tones above are about 3.5:1 on dark grey */
+    .kp-dark .src-0 { color: #6cb6ff; } .kp-dark .src-1 { color: #c3a6ff; } .kp-dark .src-2 { color: #4fd1d6; }
+    .kp-dark .src-3 { color: #ff9e64; } .kp-dark .src-4 { color: #9ad86b; } .kp-dark .src-5 { color: #f28ce0; }
 </style>
 
 @code {
@@ -226,6 +270,21 @@
     private int _errors;
     private int _warnings;
     private bool _saving;
+
+    // JSON lines: their message is shown, their fields a click away (unless Raw JSON is on); field=value searches
+    private bool _rawJson;
+    private bool _hasJson;
+    private readonly HashSet<long> _expanded = [];
+    private LogFieldQuery? _searchQuery;
+    private LogFieldQuery? _excludeQuery;
+
+    private void ToggleFields(long sequence)
+    {
+        if (!_expanded.Remove(sequence))
+        {
+            _expanded.Add(sequence);
+        }
+    }
 
     // optional: the host registers one where it can show a Save dialog
     private IFileSaver? FileSaver => Services.GetService<IFileSaver>();
@@ -542,6 +601,10 @@
     {
         (_pattern, _regexError) = Compile(_search);
         (_excludePattern, _excludeError) = Compile(_exclude);
+
+        // "status>=500" is a field query (on JSON lines); not with Regex on, where it's a pattern
+        _searchQuery = !_regex && LogFieldQuery.TryParse(_search, out var search) ? search : null;
+        _excludeQuery = !_regex && LogFieldQuery.TryParse(_exclude, out var exclude) ? exclude : null;
         Filter();
     }
 
@@ -568,24 +631,61 @@
         var excluding = !string.IsNullOrEmpty(_exclude) && _excludeError is null;
         var minimum = _level.Minimum;
 
+        // counts are of entries: an exception and its 40 stack frames is one error
         _errors = 0;
         _warnings = 0;
+        _hasJson = false;
         foreach (var line in _all)
         {
-            if (line.Level == LogLevel.Error) _errors++;
-            else if (line.Level == LogLevel.Warning) _warnings++;
+            if (!line.IsContinuation)
+            {
+                if (line.Level == LogLevel.Error) _errors++;
+                else if (line.Level == LogLevel.Warning) _warnings++;
+            }
+
+            if (!_hasJson && line.Text.Length > 1 && line.Text[0] == '{' && line.Structured is not null)
+            {
+                _hasJson = true;
+            }
         }
 
-        _visible = onlyMatching || excluding || minimum != LogLevel.Unknown
-            ? _all.Where(l => l.Level >= minimum && (!excluding || !IsExcluded(l.Text)) && (!onlyMatching || Matches(l.Text))).ToList()
-            : _all as List<LogLine> ?? _all.ToList();
+        if (!onlyMatching && !excluding && minimum == LogLevel.Unknown)
+        {
+            _visible = _all as List<LogLine> ?? _all.ToList();
+            return;
+        }
+
+        // Filtering is by entry, so an error keeps its stack trace: the level and Hide go by the entry's first line,
+        // and an entry is a search match if any of its lines is. (A continuation whose first line has been dropped
+        // from the buffer stands for itself.)
+        var heads = new Dictionary<long, bool>();   // entry -> passes the level and Hide
+        var matched = new HashSet<long>();           // entries with a line that matches the search
+        foreach (var line in _all)
+        {
+            if (!line.IsContinuation || !heads.ContainsKey(line.Entry))
+            {
+                heads[line.Entry] = line.Level >= minimum && (!excluding || !IsExcluded(line));
+            }
+
+            if (onlyMatching && !matched.Contains(line.Entry) && Matches(line))
+            {
+                matched.Add(line.Entry);
+            }
+        }
+
+        _visible = _all.Where(l => heads[l.Entry] && (!onlyMatching || matched.Contains(l.Entry))).ToList();
     }
 
-    private bool IsExcluded(string text)
+    private bool IsExcluded(LogLine line)
     {
+        if (_excludeQuery is not null && line.Structured is { } json)
+        {
+            return _excludeQuery.Matches(json);
+        }
+
         try
         {
-            return _excludePattern?.IsMatch(text) ?? text.Contains(_exclude, StringComparison.OrdinalIgnoreCase);
+            return _excludePattern?.IsMatch(line.Text) ?? line.Text.Contains(_exclude, StringComparison.OrdinalIgnoreCase);
         }
         catch (RegexMatchTimeoutException)
         {
@@ -601,6 +701,10 @@
         _ => null
     };
 
+    // a field query on a JSON line; text (or the regex) on everything else
+    private bool Matches(LogLine line) =>
+        _searchQuery is not null && line.Structured is { } json ? _searchQuery.Matches(json) : Matches(line.Text);
+
     private bool Matches(string text)
     {
         try
@@ -615,7 +719,8 @@
 
     private RenderFragment Highlight(string text) => builder =>
     {
-        if (string.IsNullOrEmpty(_search) || _regexError is not null)
+        // a field query ("status>=500") isn't text to mark
+        if (string.IsNullOrEmpty(_search) || _regexError is not null || _searchQuery is not null)
         {
             builder.AddContent(0, text);
             return;
@@ -715,6 +820,8 @@
 
         _all = [];
         _visible = [];
+        _expanded.Clear();
+        _hasJson = false;
         _lineCount = 0;
         _problems = [];
         _renderedVersion = -1;

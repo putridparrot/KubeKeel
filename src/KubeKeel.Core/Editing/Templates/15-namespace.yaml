@@ -1,0 +1,18 @@
+# title: Namespace
+# description: A namespace, with a ResourceQuota capping what it can use
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: my-team
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: my-team-quota
+  namespace: my-team
+spec:
+  hard:
+    requests.cpu: "4"
+    requests.memory: 8Gi
+    limits.memory: 16Gi
+    pods: "50"

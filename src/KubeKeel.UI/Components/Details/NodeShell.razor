@@ -1,0 +1,51 @@
+@using KubeKeel.Debugging
+@inject IClusterManager ClusterManager
+@inject IKubernetesClientService KubernetesClientService
+@inject KubeKeel.Actions.PermissionChecker Permissions
+
+@* A node's Shell tab: a privileged debug pod on the node, and a shell chrooted into the node's filesystem *@
+<DebugShell ContextName="@ContextName" Start="StartAsync" StartLabel="Start node shell" CanStartOptions="@(!string.IsNullOrWhiteSpace(_namespace))">
+    <Intro>
+        <span>
+            Creates a <strong>privileged pod</strong> on @Item.Name (host network, processes and IPC, the node's files at <code>/host</code>)
+            and opens a shell on the node itself, as root. It's <strong>deleted when you close this shell</strong> (or the tab), and stops by itself
+            after @DebugPods.NodePodLifetime.TotalHours.ToString("0") hours if it's ever left behind.
+        </span>
+    </Intro>
+    <Options>
+        <label class="debug-field">
+            <span>In namespace</span>
+            <input class="kp-select" value="@_namespace" @onchange="@(e => _namespace = (e.Value as string)?.Trim())" spellcheck="false"
+                   aria-label="Namespace for the debug pod" title="It must allow privileged pods (Pod Security level 'privileged')" />
+        </label>
+    </Options>
+</DebugShell>
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    private string? _namespace;
+
+    protected override void OnInitialized()
+    {
+        var current = KubernetesClientService.GetCurrentNamespace();
+        _namespace = string.IsNullOrEmpty(current) ? "default" : current;
+    }
+
+    private async Task<DebugShell.DebugTarget> StartAsync(string image, IProgress<string> progress, CancellationToken cancellationToken)
+    {
+        var ns = _namespace!;
+        var api = ClusterManager.GetConnection(ContextName).Api;
+
+        var permission = new KubeKeel.Actions.Permission("create", "", "pods", null, ns);
+        if (await Permissions.CanAsync(ContextName, api, permission) == false)
+        {
+            throw new InvalidOperationException($"You're not allowed to create pods in {ns} ({permission.Label}). Check with: {permission.Kubectl}");
+        }
+
+        var name = await DebugPods.StartNodePodAsync(api, ns, Item.Name, image, progress, cancellationToken: cancellationToken);
+        return new DebugShell.DebugTarget(ns, name, "debugger", DebugPods.NodeShellCommand, Delete: true,
+            $"Node shell on {Item.Name} via {ns}/{name} ({image}); deleted when you close it.");
+    }
+}

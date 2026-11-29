@@ -49,6 +49,76 @@ public class LogSessionTests
     }
 
     [Fact]
+    public async Task StackTraceLines_JoinTheirEntry_AndTakeItsLevel()
+    {
+        var api = new FakeKubeApi();
+        await using var session = Create(api);
+
+        session.SetTargets([Web], new LogOptions());
+        var stream = await api.NextStreamAsync();
+        stream.Send(
+            Line(1, "ERROR Unhandled exception"),
+            Line(1, "java.lang.IllegalStateException: boom", nanos: 1),
+            Line(1, "\tat com.shop.Cart.add(Cart.java:42)", nanos: 2),
+            Line(1, "Caused by: java.io.IOException: disk full", nanos: 3),
+            Line(5, "    indented, but four seconds later: a new entry"),
+            Line(6, "INFO recovered"));
+
+        await Eventually.TrueAsync(() => session.Snapshot().Count == 6);
+        var lines = session.Snapshot();
+
+        // the unindented exception line belongs to the ERROR line too, so "Errors only" keeps the whole exception
+        Assert.Equal([false, true, true, true, false, false], lines.Select(l => l.IsContinuation));
+        Assert.All(lines.Take(4), l => Assert.Equal(lines[0].Sequence, l.Entry));
+        Assert.All(lines.Take(4), l => Assert.Equal(LogLevel.Error, l.Level));
+        Assert.Equal(LogLevel.Info, lines[5].Level);
+    }
+
+    [Fact]
+    public async Task ContinuationLines_TakeTheEntrysLevel()
+    {
+        var api = new FakeKubeApi();
+        await using var session = Create(api);
+
+        session.SetTargets([Web], new LogOptions());
+        var stream = await api.NextStreamAsync();
+        // the .NET console logger: the level line, then the message and exception indented beneath it
+        stream.Send(
+            Line(1, "fail: Shop.Api.Orders[0]"),
+            Line(1, "      Order 42 failed", nanos: 1),
+            Line(1, "      System.InvalidOperationException: no stock", nanos: 2),
+            Line(1, "         at Shop.Api.Orders.Place() in Orders.cs:line 12", nanos: 3));
+
+        await Eventually.TrueAsync(() => session.Snapshot().Count == 4);
+        var lines = session.Snapshot();
+
+        Assert.All(lines, l => Assert.Equal(LogLevel.Error, l.Level));
+        Assert.All(lines, l => Assert.Equal(lines[0].Sequence, l.Entry));
+    }
+
+    [Fact]
+    public async Task PythonTraceback_EndsWithItsExceptionLine()
+    {
+        var api = new FakeKubeApi();
+        await using var session = Create(api);
+
+        session.SetTargets([Web], new LogOptions());
+        var stream = await api.NextStreamAsync();
+        stream.Send(
+            Line(1, "ERROR:root:request failed"),
+            Line(1, "Traceback (most recent call last):", nanos: 1),
+            Line(1, "  File \"app.py\", line 3, in <module>", nanos: 2),
+            Line(1, "ValueError: bad input", nanos: 3),
+            Line(9, "ValueError: much later: its own entry"));
+
+        await Eventually.TrueAsync(() => session.Snapshot().Count == 5);
+        var lines = session.Snapshot();
+
+        Assert.Equal([false, true, true, true, false], lines.Select(l => l.IsContinuation));
+        Assert.All(lines.Take(4), l => Assert.Equal(LogLevel.Error, l.Level));
+    }
+
+    [Fact]
     public void BuildPath_NewLinesOnly_FollowsWithoutHistory()
     {
         Assert.Equal("/api/v1/namespaces/shop/pods/web-1/log?timestamps=true&container=app&follow=true&tailLines=0",

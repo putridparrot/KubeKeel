@@ -1,0 +1,11 @@
+# title: PodDisruptionBudget
+# description: Keeps a minimum of pods running during voluntary disruptions (node drains, upgrades)
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: my-app
+spec:
+  minAvailable: 1        # or maxUnavailable: 1 (one of the two)
+  selector:
+    matchLabels:
+      app: my-app

@@ -56,6 +56,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<StatusBarState>();
         services.AddSingleton<UpdateService>();
         services.AddScoped<HistoryService>(); // back/forward: per window, like NavigationManager
+        services.AddScoped<AppCommands>();    // the command palette's requests to the layout and header
         services.AddSingleton<KubeKeel.Actions.PermissionChecker>(); // kubectl auth can-i, cached per context
         services.AddSingleton(sp =>
         {
