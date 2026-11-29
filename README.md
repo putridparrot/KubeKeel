@@ -8,7 +8,7 @@ A fast desktop cockpit for Kubernetes, for Windows, macOS and Linux. It watches 
 broken up front, explains why, and fixes it in a click, or shows you the kubectl that would. It uses your kubeconfig
 and your permissions, and installs nothing in the cluster.
 
-**[Website](https://kubekeel.co.uk)** · **[User guide](https://kubekeel.co.uk/guide.html)** · **[Download](https://github.com/putridparrot/KubeKeel/releases/latest)**
+**[Website](https://www.kubekeel.com)** · **[User guide](https://www.kubekeel.com/guide.html)** · **[Download](https://github.com/putridparrot/KubeKeel/releases/latest)**
 
 ![The Overview page](website/img/screens/overview.webp)
 
