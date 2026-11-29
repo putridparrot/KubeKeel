@@ -3,7 +3,8 @@
 @inject IKubernetesClientService KubernetesClientService
 @inject IClusterManager ClusterManager
 
-<ListComponent Title="Clusters" IsLoading="@_loading" Selected="@_selected?.Context" IsCluster="true" OnRefresh="ReloadAsync">
+@* busy while the selected (just switched-to) cluster connects: a missing one can take a while to fail *@
+<ListComponent Title="Clusters" IsLoading="@_loading" IsBusy="@Connecting" Selected="@_selected?.Context" IsCluster="true" OnRefresh="ReloadAsync">
     <ChildContent>
         @foreach (var error in ClusterManager.LastLoad.Errors)
         {
@@ -66,6 +67,8 @@
     private bool _loading;
     private IQueryable<Selectable<ClusterViewModel>>? _list;
     private ClusterViewModel? _selected;
+
+    private bool Connecting => _selected is { Namespaces: null, NamespacesError: null };
     private string _activeContext = string.Empty;
     private string _activeNamespace = string.Empty;
 

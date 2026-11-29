@@ -155,8 +155,10 @@ public class KubernetesClientService : IKubernetesClientService
 
     public async Task<IResult<V1NamespaceList>> GetNamespacesAsync(string? contextName = null)
     {
-        return await GetOrDefault(contextName is null ? Client : ClientFor(contextName),
-            k => k.CoreV1.ListNamespaceAsync(), () => new V1NamespaceList { Items = [] });
+        // the client is resolved off the caller's (often the UI's) thread: opening a connection can be slow
+        var name = contextName ?? _contextName;
+        var client = await Task.Run(() => ClientFor(name));
+        return await GetOrDefault(client, k => k.CoreV1.ListNamespaceAsync(), () => new V1NamespaceList { Items = [] });
     }
 
     private static async Task<IResult<T>> GetOrDefault<T>(IKubernetes? k, Func<IKubernetes, Task<T>> getter, Func<T> defaultResult)

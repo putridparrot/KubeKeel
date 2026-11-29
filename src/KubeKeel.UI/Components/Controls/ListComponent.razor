@@ -27,6 +27,11 @@
 </div>
 
 <Loading IsLoading="@IsLoading">
+    @if (IsBusy)
+    {
+        @* above the content, which stays usable; appears only if the wait goes past a moment *@
+        <FluentProgress Class="kp-delayed" Style="margin-bottom: 4px" />
+    }
     @ChildContent
 </Loading>
 
@@ -34,6 +39,9 @@
     [Parameter] public string? Title { get; set; }
     [Parameter] public string? KubectlHint { get; set; }
     [Parameter] public bool IsLoading { get; set; } = true;
+
+    /// <summary>Work in progress that doesn't replace the content (e.g. connecting to a cluster): a progress bar above it.</summary>
+    [Parameter] public bool IsBusy { get; set; }
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public object? Selected { get; set; }
     [Parameter] public bool IsCluster { get; set; } = false;

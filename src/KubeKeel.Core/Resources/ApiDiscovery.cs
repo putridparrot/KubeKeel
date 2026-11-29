@@ -71,7 +71,9 @@ public sealed class ApiDiscovery : IApiDiscovery
             _cache.TryRemove(contextName, out _);
         }
 
-        var entry = _cache.GetOrAdd(contextName, name => new Lazy<Task<DiscoveryResult>>(() => DiscoverAsync(_apiFor(name))));
+        // off the caller's thread: opening a connection can be slow (an exec auth plugin, an unreachable host), and
+        // the caller is usually the UI
+        var entry = _cache.GetOrAdd(contextName, name => new Lazy<Task<DiscoveryResult>>(() => Task.Run(() => DiscoverAsync(_apiFor(name)))));
         try
         {
             var result = await entry.Value.WaitAsync(cancellationToken);
