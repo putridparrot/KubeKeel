@@ -1,41 +1,37 @@
 name: Website
 
-# Publishes website/ (static HTML/CSS) to GitHub Pages when it changes on main. One-time setup: in the repository's
-# Settings → Pages, set Source to "GitHub Actions". website/CNAME holds the custom domain.
+# Deploys website/ (static HTML/CSS/JS, no build) to Azure Static Web Apps:
+#   - on a v* tag, alongside the release (the Download links point at releases/latest, so they follow by themselves)
+#   - by hand (Actions → Website → Run workflow), to publish a website fix between releases
+# The deployment token is the repository secret AZURE_STATIC_WEB_APPS_API_TOKEN_WONDERFUL_DUNE_05288A803 (from the
+# Static Web App's "Manage deployment token" in the Azure portal).
 
 on:
   push:
-    branches: [ "main" ]
-    paths: [ "website/**", ".github/workflows/website.yml" ]
+    tags:
+      - "v*"
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: website
   cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
     - name: Checkout
       uses: actions/checkout@v4
 
-    - name: Configure Pages
-      uses: actions/configure-pages@v5
-
-    - name: Upload the site
-      uses: actions/upload-pages-artifact@v3
+    - name: Deploy to Azure Static Web Apps
+      uses: Azure/static-web-apps-deploy@v1
       with:
-        path: website
-
-    - name: Deploy
-      id: deployment
-      uses: actions/deploy-pages@v4
+        azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_WONDERFUL_DUNE_05288A803 }}
+        action: "upload"
+        app_location: "website"   # served as-is
+        skip_app_build: true
+        api_location: ""
+        output_location: ""
