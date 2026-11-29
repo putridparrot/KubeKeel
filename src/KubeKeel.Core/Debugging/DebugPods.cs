@@ -118,9 +118,14 @@ public static class DebugPods
         await api.PatchAsync($"{PodPath(ns, pod)}/ephemeralcontainers", "application/strategic-merge-patch+json",
             EphemeralContainerPatch(name, image, targetContainer), cancellationToken);
 
-        await WaitAsync(api, ns, pod, json => EphemeralState(json, name), progress, delay, cancellationToken);
+        await WaitForEphemeralAsync(api, ns, pod, name, progress, delay, cancellationToken);
         return name;
     }
+
+    /// <summary>Waits for an ephemeral container (just added, or found in the pod) to be running.</summary>
+    public static Task WaitForEphemeralAsync(IKubeApi api, string ns, string pod, string name, IProgress<string>? progress = null,
+        Func<TimeSpan, CancellationToken, Task>? delay = null, CancellationToken cancellationToken = default) =>
+        WaitAsync(api, ns, pod, json => EphemeralState(json, name), progress, delay, cancellationToken);
 
     /// <summary>Creates a node debug pod and waits for it to run; returns its name (delete it with <see cref="DeletePodAsync"/>).</summary>
     public static async Task<string> StartNodePodAsync(IKubeApi api, string ns, string node, string image,

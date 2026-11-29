@@ -1,0 +1,68 @@
+# .NET diagnostics through dotnet-monitor (Microsoft's official image), added to a running pod as a debug container.
+# It finds the app through the runtime's diagnostics socket in the app's /tmp (seen through /proc/1/root), so
+# nothing in the app or its Deployment changes and nothing restarts. Its API listens on localhost only: KubeKeel
+# reaches it through a tunnel, the rest of the cluster can't. The image has no shell, so every action is HTTP.
+id: dotnet
+name: .NET (dotnet-monitor)
+description: Memory and heap dumps, CPU traces, live counters and logs from a running .NET app (6 or later), with no restart.
+hints:
+  images: [ "mcr.microsoft.com/dotnet/", "dotnet/aspnet", "dotnet/runtime", "dotnet" ]
+  env: [ "DOTNET_", "ASPNETCORE_" ]
+  commands: [ "dotnet" ]
+container:
+  image: mcr.microsoft.com/dotnet/monitor:9
+  args: [ "collect", "--urls", "http://127.0.0.1:52323", "--metricUrls", "http://127.0.0.1:52325", "--no-auth" ]
+  env:
+    TMPDIR: /proc/1/root/tmp                          # where the app's diagnostics socket is
+    DOTNET_EnableDiagnostics: "0"                     # dotnet-monitor itself doesn't need one
+    DotnetMonitor_Storage__DumpTempFolder: /proc/1/root/tmp
+  runAsUser: target                                   # the socket only lets the app's own user in
+  defaultUser: 1654                                   # the "app" user of Microsoft's .NET 8+ images
+check:
+  http: { port: 52323, path: /processes }
+actions:
+  - id: counters
+    name: Live counters (10s)
+    description: CPU, memory, GC, thread pool, exceptions and request rates, sampled for 10 seconds.
+    http: { port: 52323, path: "/livemetrics?durationSeconds=10" }
+    output: text
+    format: metrics
+  - id: logs
+    name: Logs at Information (30s)
+    description: The app's ILogger output for 30 seconds, at Information level even if its own config logs less.
+    http: { port: 52323, path: "/logs?durationSeconds=30&level=Information", accept: application/x-ndjson }
+    output: text
+    format: logs
+  - id: trace
+    name: CPU trace (30s)
+    description: Where the CPU time goes, sampled for 30 seconds. Open the .nettrace in Visual Studio, PerfView or speedscope.app.
+    http: { port: 52323, path: "/trace?durationSeconds=30&profile=Cpu" }
+    output: file
+    saveAs: "{pod}-cpu-{time}.nettrace"
+  - id: gcdump
+    name: GC heap snapshot
+    description: Which types hold the managed memory, and how much (small; quick). Open the .gcdump in Visual Studio or PerfView.
+    http: { port: 52323, path: /gcdump }
+    output: file
+    saveAs: "{pod}-{time}.gcdump"
+    warning: The app pauses briefly while the heap is walked.
+  - id: minidump
+    name: Mini dump
+    description: Threads, stacks and modules, without the heap. Open with dotnet-dump analyze or Visual Studio.
+    http: { port: 52323, path: "/dump?type=Mini" }
+    output: file
+    saveAs: "{pod}-mini-{time}.dmp"
+  - id: dump
+    name: Full memory dump (with heap)
+    description: Everything needed to investigate memory or a hang, offline. Can be large (the app's memory size).
+    http: { port: 52323, path: "/dump?type=WithHeap" }
+    output: file
+    saveAs: "{pod}-{time}.dmp"
+    warning: The app pauses while the dump is written, and the dump holds whatever is in memory (tokens, personal data).
+  - id: env
+    name: Environment variables
+    description: The process's environment as the runtime sees it.
+    http: { port: 52323, path: /env }
+    output: text
+    format: json
+    warning: Environment variables often hold secrets.

@@ -15,6 +15,8 @@
   <ItemGroup>
     <!-- Apply YAML's starter manifests (YamlTemplates); add a file here to add a template -->
     <EmbeddedResource Include="Editing\Templates\*.yaml" LogicalName="KubeKeel.Templates.%(Filename)%(Extension)" />
+    <!-- the built-in diagnostics recipes (DiagnosticRecipes); users add their own in ~/.kubekeel/diagnostics -->
+    <EmbeddedResource Include="Diagnostics\Recipes\*.yaml" LogicalName="KubeKeel.Diagnostics.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>
