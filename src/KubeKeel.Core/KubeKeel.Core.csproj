@@ -17,6 +17,7 @@
     <EmbeddedResource Include="Editing\Templates\*.yaml" LogicalName="KubeKeel.Templates.%(Filename)%(Extension)" />
     <!-- the built-in diagnostics recipes (DiagnosticRecipes); users add their own in ~/.kubekeel/diagnostics -->
     <EmbeddedResource Include="Diagnostics\Recipes\*.yaml" LogicalName="KubeKeel.Diagnostics.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Insights\Rules\*.yaml" LogicalName="KubeKeel.Insights.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

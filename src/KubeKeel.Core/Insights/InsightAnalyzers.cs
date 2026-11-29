@@ -1,0 +1,190 @@
+using System.Text.Json;
+using KubeKeel.Metrics;
+using KubeKeel.Resources;
+
+namespace KubeKeel.Insights;
+
+/// <param name="Kinds">What it needs listed.</param>
+/// <param name="NeedsEverything">
+/// It looks across objects ("no NetworkPolicy in the namespace"), so it only runs on a full scan, never on one object.
+/// </param>
+public sealed record InsightAnalyzer(string Name, IReadOnlyList<string> Kinds, bool NeedsEverything, Func<InsightRule, InsightInput, IEnumerable<InsightFinding>> Run);
+
+/// <summary>
+/// The built-in checks a YAML condition can't express: across objects, against metrics, or comparing two fields.
+/// Their rule (title, why, fix, severity) is still YAML, so it can be replaced or turned off like any other.
+/// </summary>
+public static class InsightAnalyzers
+{
+    private static readonly IReadOnlyList<InsightAnalyzer> All =
+    [
+        new("oom-killed", ["Pod"], false, OomKilled),
+        new("memory-near-limit", ["Pod"], false, MemoryNearLimit),
+        new("quota-nearly-used", ["ResourceQuota"], false, QuotaNearlyUsed),
+        new("no-disruption-budget", ["Deployment", "StatefulSet", "PodDisruptionBudget"], true, NoDisruptionBudget),
+        new("no-network-policy", ["Namespace", "Pod", "NetworkPolicy"], true, NoNetworkPolicy),
+    ];
+
+    public static IReadOnlyList<string> Names { get; } = All.Select(a => a.Name).ToList();
+
+    public static InsightAnalyzer Get(string name) => All.Single(a => a.Name == name);
+
+    /// <summary>Above this share of its memory limit, a container is close to being killed.</summary>
+    public const decimal NearLimit = 0.9m;
+
+    // ---------- killed for running out of memory ----------
+
+    private static IEnumerable<InsightFinding> OomKilled(InsightRule rule, InsightInput input)
+    {
+        foreach (var pod in input.OfKind("Pod"))
+        {
+            var resources = ResourceMetrics.Containers(pod, input.PodMetrics.GetValueOrDefault(pod.Key)).ToDictionary(c => c.Container);
+            foreach (var status in pod.GetArray("status", "containerStatuses"))
+            {
+                var name = Str(status, "name");
+                var last = Terminated(status, "lastState") ?? Terminated(status, "state");
+                if (name is null || last is not { } terminated || Str(terminated, "reason") != "OOMKilled")
+                {
+                    continue;
+                }
+
+                var r = resources.GetValueOrDefault(name);
+                var limit = r?.Limits.Memory;
+                var evidence = new List<InsightEvidence>
+                {
+                    new("memory limit", limit is { } l ? ResourceMetrics.FormatMemory(l) : "(not set: the node ran out)"),
+                    new("memory request", r?.Requests.Memory is { } q ? ResourceMetrics.FormatMemory(q) : "(not set)"),
+                    new("restarts", status.TryGetProperty("restartCount", out var rc) ? rc.GetRawText() : "?"),
+                    new("last killed", Str(terminated, "finishedAt") ?? "?")
+                };
+                if (r?.Used?.Memory is { } used)
+                {
+                    evidence.Add(new("using now", ResourceMetrics.FormatMemory(used)));
+                }
+
+                yield return new InsightFinding(rule, pod, name,
+                    limit is { } lim
+                        ? $"{name} was killed for using more than its {ResourceMetrics.FormatMemory(lim)} memory limit"
+                        : $"{name} was killed when the node ran out of memory (it has no memory limit)",
+                    evidence);
+            }
+        }
+    }
+
+    private static JsonElement? Terminated(JsonElement status, string which) =>
+        status.TryGetProperty(which, out var state) && state.ValueKind == JsonValueKind.Object && state.TryGetProperty("terminated", out var t) ? t : null;
+
+    // ---------- close to the memory limit now ----------
+
+    private static IEnumerable<InsightFinding> MemoryNearLimit(InsightRule rule, InsightInput input)
+    {
+        foreach (var pod in input.OfKind("Pod"))
+        {
+            if (input.PodMetrics.GetValueOrDefault(pod.Key) is not { } metrics)
+            {
+                continue;
+            }
+
+            foreach (var c in ResourceMetrics.Containers(pod, metrics))
+            {
+                if (c.MemoryOfLimit is { } share && share >= NearLimit)
+                {
+                    yield return new InsightFinding(rule, pod, c.Container,
+                        $"{c.Container} is using {share:P0} of its memory limit",
+                        [
+                            new("using now", ResourceMetrics.FormatMemory(c.Used!.Value.Memory!.Value)),
+                            new("memory limit", ResourceMetrics.FormatMemory(c.Limits.Memory!.Value)),
+                            new("memory request", c.Requests.Memory is { } q ? ResourceMetrics.FormatMemory(q) : "(not set)")
+                        ]);
+                }
+            }
+        }
+    }
+
+    // ---------- a ResourceQuota nearly (or) used up ----------
+
+    private static IEnumerable<InsightFinding> QuotaNearlyUsed(InsightRule rule, InsightInput input)
+    {
+        foreach (var quota in input.OfKind("ResourceQuota"))
+        {
+            if (quota.Get("status", "hard") is not { ValueKind: JsonValueKind.Object } hard || quota.Get("status", "used") is not { ValueKind: JsonValueKind.Object } used)
+            {
+                continue;
+            }
+
+            foreach (var limit in hard.EnumerateObject())
+            {
+                var max = ResourceMetrics.Parse(limit.Value.GetString());
+                var now = used.TryGetProperty(limit.Name, out var u) ? ResourceMetrics.Parse(u.GetString()) : null;
+                if (max is not > 0 || now is not { } n || n / max < NearLimit)
+                {
+                    continue;
+                }
+
+                var full = n >= max;
+                yield return new InsightFinding(rule, quota, limit.Name,
+                    full ? $"{limit.Name} is used up ({u.GetString()} of {limit.Value.GetString()}): new pods that need it are refused"
+                         : $"{limit.Name} is {n / max:P0} used ({u.GetString()} of {limit.Value.GetString()})",
+                    [new("used", u.GetString() ?? "?"), new("hard limit", limit.Value.GetString() ?? "?")])
+                {
+                    Severity = full ? InsightSeverity.Critical : rule.Severity
+                };
+            }
+        }
+    }
+
+    // ---------- several replicas, but nothing keeps them up during a node drain ----------
+
+    private static IEnumerable<InsightFinding> NoDisruptionBudget(InsightRule rule, InsightInput input)
+    {
+        var budgets = input.OfKind("PodDisruptionBudget").ToLookup(p => p.Namespace);
+        foreach (var workload in input.OfKind("Deployment").Concat(input.OfKind("StatefulSet")))
+        {
+            var replicas = workload.GetInt64("spec", "replicas") ?? 1;
+            if (replicas < 2)
+            {
+                continue; // one replica can't stay up through a drain anyway (that's another rule)
+            }
+
+            var labels = Labels(workload.Get("spec", "template", "metadata", "labels"));
+            var covered = budgets[workload.Namespace].Any(b => b.Get("spec", "selector") is { } selector && LabelSelector.Matches(selector, labels));
+            if (!covered)
+            {
+                yield return new InsightFinding(rule, workload, null,
+                    $"{replicas} replicas, but no PodDisruptionBudget: a node drain can take them all down at once",
+                    [
+                        new("spec.replicas", replicas.ToString()),
+                        new("PodDisruptionBudgets in the namespace", budgets[workload.Namespace].Any() ? string.Join(", ", budgets[workload.Namespace].Select(b => b.Name)) + " (none select its pods)" : "(none)")
+                    ]);
+            }
+        }
+    }
+
+    // ---------- a namespace whose pods any other pod can reach ----------
+
+    private static IEnumerable<InsightFinding> NoNetworkPolicy(InsightRule rule, InsightInput input)
+    {
+        var withPolicy = input.OfKind("NetworkPolicy").Select(p => p.Namespace).ToHashSet();
+        var podCounts = input.OfKind("Pod").GroupBy(p => p.Namespace).ToDictionary(g => g.Key ?? "", g => g.Count());
+
+        foreach (var ns in input.OfKind("Namespace"))
+        {
+            if (podCounts.GetValueOrDefault(ns.Name) is var pods and > 0 && !withPolicy.Contains(ns.Name))
+            {
+                yield return new InsightFinding(rule, ns, null,
+                    $"No NetworkPolicy: any pod in the cluster can reach its {pods} pod{(pods == 1 ? "" : "s")}",
+                    [new("NetworkPolicies", "(none)"), new("pods", pods.ToString())]);
+            }
+        }
+    }
+
+    // ---------- helpers ----------
+
+    private static string? Str(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static IReadOnlyDictionary<string, string> Labels(JsonElement? map) =>
+        map is { ValueKind: JsonValueKind.Object } m
+            ? m.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString() ?? "")
+            : new Dictionary<string, string>();
+}

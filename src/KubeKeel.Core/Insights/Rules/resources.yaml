@@ -1,0 +1,63 @@
+# Requests, limits and quotas: what keeps the scheduler honest and one app from starving the rest.
+rules:
+  - id: no-memory-limit
+    title: No memory limit
+    category: resources
+    severity: warning
+    target: podSpec
+    each: containers[*]
+    when:
+      - path: resources.limits.memory
+        exists: false
+    show: [ resources.requests.memory ]
+    message: "{name} has no memory limit"
+    why: >-
+      Without a limit, one container can use all of its node's memory: the node comes under pressure and the kubelet
+      evicts other pods, which may be unrelated to the one at fault.
+    fix: |
+      Set a limit a little above what it uses at its busiest (and a request near what it normally uses):
+        resources:
+          requests: { memory: 256Mi }
+          limits:   { memory: 512Mi }
+
+  - id: no-requests
+    title: No CPU or memory request
+    category: resources
+    severity: warning
+    target: podSpec
+    each: containers[*]
+    when:
+      any:
+        - path: resources.requests.cpu
+          exists: false
+        - path: resources.requests.memory
+          exists: false
+    message: "{name} doesn't say how much CPU and memory it needs"
+    why: >-
+      The scheduler places pods by their requests. Without them it can pack too many onto a node; the pod is first to
+      be evicted under pressure (BestEffort); and a HorizontalPodAutoscaler can't scale on CPU use, which is measured
+      against the request.
+    fix: |
+      Set requests near what it normally uses (the Metrics in its overview show that):
+        resources:
+          requests: { cpu: 100m, memory: 256Mi }
+
+  - id: memory-near-limit
+    title: Close to its memory limit
+    category: resources
+    severity: warning
+    analyzer: memory-near-limit
+    message: (from the analyzer)
+    why: Over its limit, it's killed (OOMKilled). It's using 90% or more of it now. Needs metrics-server.
+    fix: Raise the memory limit (and request), or find out what's using the memory (a heap dump from the Diagnostics tab).
+
+  - id: quota-nearly-used
+    title: Quota nearly used up
+    category: resources
+    severity: warning
+    analyzer: quota-nearly-used
+    message: (from the analyzer)
+    why: >-
+      A ResourceQuota caps what a namespace can use. Once a resource is used up, new pods (and scale-ups and rollouts,
+      which start new pods first) are refused.
+    fix: Raise the quota, or free up what's counted against it (scale down, or delete what's no longer needed).

@@ -69,6 +69,12 @@ public sealed record AppSettings
     /// <summary>With DebugImage = "custom": the image reference (e.g. from your own registry, ideally pinned by @sha256: digest).</summary>
     public string? DebugImageCustom { get; init; }
 
+    /// <summary>Insight rules (by id) the user has turned off.</summary>
+    public IReadOnlyList<string> DisabledInsights { get; init; } = [];
+
+    /// <summary>Insights shows findings in kube-system and other system namespaces (add-ons there often need privileges by design).</summary>
+    public bool InsightsIncludeSystem { get; init; }
+
     /// <summary><see cref="ConnectTimeoutSeconds"/>, kept within the allowed range (the file may be hand-edited).</summary>
     [JsonIgnore]
     public TimeSpan ConnectTimeout => TimeSpan.FromSeconds(Math.Clamp(ConnectTimeoutSeconds, MinConnectTimeoutSeconds, MaxConnectTimeoutSeconds));
@@ -87,6 +93,8 @@ public sealed record AppSettings
         ConnectTimeoutSeconds == other.ConnectTimeoutSeconds &&
         DebugImage == other.DebugImage &&
         DebugImageCustom == other.DebugImageCustom &&
+        InsightsIncludeSystem == other.InsightsIncludeSystem &&
+        DisabledInsights.SequenceEqual(other.DisabledInsights) &&
         Namespaces.Count == other.Namespaces.Count &&
         Namespaces.All(p => other.Namespaces.TryGetValue(p.Key, out var value) && value == p.Value);
 

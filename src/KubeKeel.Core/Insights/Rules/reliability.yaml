@@ -1,0 +1,54 @@
+# What keeps an app up through rollouts, node drains and failures.
+rules:
+  - id: single-replica
+    title: Only one replica
+    category: reliability
+    severity: info
+    kinds: [ Deployment ]
+    when:
+      any:
+        - path: spec.replicas
+          exists: false
+        - path: spec.replicas
+          equals: 1
+    message: Runs one pod, so it's down whenever that pod is
+    why: >-
+      A node drain (upgrades, scaling down), an eviction or a crash takes the only pod down until a new one is ready.
+      Fine for something that can be briefly unavailable; not for a service others depend on.
+    fix: Run two or more replicas (spec.replicas, or a HorizontalPodAutoscaler with minReplicas 2) and add a PodDisruptionBudget.
+
+  - id: no-disruption-budget
+    title: No PodDisruptionBudget
+    category: reliability
+    severity: info
+    analyzer: no-disruption-budget
+    message: (from the analyzer)
+    why: >-
+      A node drain evicts every pod on the node at once. If several replicas share a node, or nodes are drained
+      quickly one after another, they can all be down together. A PodDisruptionBudget makes drains wait.
+    fix: |
+      Add one selecting its pods (Apply YAML has a template):
+        apiVersion: policy/v1
+        kind: PodDisruptionBudget
+        spec:
+          minAvailable: 1
+          selector: { matchLabels: { app: my-app } }
+
+  - id: no-readiness-probe
+    title: No readiness probe
+    category: reliability
+    severity: info
+    target: podSpec
+    kinds: [ Deployment, StatefulSet ]
+    each: containers[*]
+    when:
+      - path: readinessProbe
+        exists: false
+    message: "{name} gets traffic as soon as it starts, ready or not"
+    why: >-
+      Without a readiness probe a pod is sent traffic the moment its containers start, before the app is listening,
+      and a rollout moves on without knowing the new pods work. Requests fail during every rollout.
+    fix: |
+      Add a probe on an endpoint that answers once the app can serve:
+        readinessProbe:
+          httpGet: { path: /healthz, port: http }

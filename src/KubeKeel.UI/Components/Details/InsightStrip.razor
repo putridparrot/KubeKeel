@@ -1,0 +1,118 @@
+@implements IDisposable
+@inject InsightRulesService Rules
+@using KubeKeel.Insights
+
+@*
+    The details drawer's insights for one object: the rules that can be judged from the object alone (not "is
+    there a PodDisruptionBudget", which needs a scan), re-run as the object updates. One line, opened for the list.
+*@
+
+@if (_findings.Count > 0)
+{
+    var worst = _findings.Max(f => f.Severity);
+    <div class="is-strip sev-@worst.ToString().ToLowerInvariant()">
+        <button class="is-head" @onclick="@(() => _open = !_open)" aria-expanded="@_open">
+            <span class="is-dot"></span>
+            <span>@_findings.Count insight@(_findings.Count == 1 ? "" : "s"): @Summary</span>
+            <span class="is-chevron">@(_open ? "▾" : "▸")</span>
+        </button>
+        @if (_open)
+        {
+            <ul class="is-list">
+                @foreach (var f in _findings)
+                {
+                    <li class="sev-@f.Severity.ToString().ToLowerInvariant()" title="@f.Rule.Why">
+                        <span class="is-dot"></span><strong>@f.Rule.Title</strong> — @f.Message
+                    </li>
+                }
+            </ul>
+            <a class="is-more" href="@($"/insights?q={Uri.EscapeDataString(InsightsQuery)}")">Why, and what to do, on Insights</a>
+        }
+    </div>
+}
+
+<style>
+    .is-strip { border: 1px solid var(--neutral-stroke-rest); border-left-width: 3px; border-radius: 4px; font-size: 12px; }
+    .is-strip.sev-critical { border-left-color: var(--kp-bad); }
+    .is-strip.sev-warning { border-left-color: var(--kp-warn); }
+    .is-strip.sev-info { border-left-color: var(--accent-fill-rest); }
+    .is-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; border: 0; background: transparent; color: inherit;
+               font: inherit; cursor: pointer; text-align: left; }
+    .is-head > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .is-chevron { color: var(--neutral-foreground-hint); }
+    .is-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; margin-right: 4px; background: var(--neutral-foreground-hint); }
+    .sev-critical > .is-dot, .is-strip.sev-critical > .is-head .is-dot { background: var(--kp-bad); }
+    .sev-warning > .is-dot, .is-strip.sev-warning > .is-head .is-dot { background: var(--kp-warn); }
+    .sev-info > .is-dot, .is-strip.sev-info > .is-head .is-dot { background: var(--accent-fill-rest); }
+    .is-list { margin: 0; padding: 0 8px 4px 8px; list-style: none; display: flex; flex-direction: column; gap: 3px; }
+    .is-more { display: block; padding: 0 8px 6px; }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+
+    /// <summary>The pod's PodMetrics, for rules on memory use.</summary>
+    [Parameter] public KubeObject? Metrics { get; set; }
+
+    private IReadOnlyList<InsightFinding> _findings = [];
+    private bool _open;
+    private string? _itemKey;
+
+    // a scan reports a Deployment's pods on the Deployment: "web" finds both web and web-7d4f9-abcde
+    private string InsightsQuery
+    {
+        get
+        {
+            var owner = Item.GetArray("metadata", "ownerReferences").FirstOrDefault(r => r.TryGetProperty("controller", out var c) && c.ValueKind == System.Text.Json.JsonValueKind.True);
+            if (owner.ValueKind != System.Text.Json.JsonValueKind.Object || owner.GetProperty("name").GetString() is not { } name)
+            {
+                return Item.Name;
+            }
+
+            // a ReplicaSet is named after its Deployment plus a hash
+            return owner.GetProperty("kind").GetString() == "ReplicaSet" && name.LastIndexOf('-') is > 0 and var dash ? name[..dash] : name;
+        }
+    }
+
+    private string Summary => string.Join(", ", _findings.Select(f => f.Rule.Title).Distinct());
+
+    protected override void OnInitialized() => Rules.Changed += OnRulesChanged;
+
+    protected override void OnParametersSet()
+    {
+        var key = $"{Item.Kind}|{Item.Key}";
+        if (key != _itemKey)
+        {
+            _itemKey = key;
+            _open = false;
+        }
+
+        Evaluate();
+    }
+
+    private void OnRulesChanged(object? sender, EventArgs e) => InvokeAsync(() =>
+    {
+        Evaluate();
+        StateHasChanged();
+    });
+
+    private void Evaluate()
+    {
+        var input = new InsightInput([Item], DateTimeOffset.UtcNow)
+        {
+            Complete = false,
+            PodMetrics = Metrics is null ? new Dictionary<string, KubeObject>() : new Dictionary<string, KubeObject> { [Item.Key] = Metrics }
+        };
+
+        try
+        {
+            _findings = InsightEngine.Evaluate(Rules.Enabled, input).OrderByDescending(f => f.Severity).ToList();
+        }
+        catch (Exception)
+        {
+            _findings = []; // a user rule that trips on this object shouldn't break the drawer
+        }
+    }
+
+    public void Dispose() => Rules.Changed -= OnRulesChanged;
+}
