@@ -1,3 +1,4 @@
+@using System.Globalization
 @using System.Text.RegularExpressions
 @implements IAsyncDisposable
 @inject IClusterManager ClusterManager
@@ -8,10 +9,12 @@
 
 <div class="log-viewer">
     <div class="log-toolbar">
+        @* OptionValue is needed: without it FluentSelect reports the option's text ("Last 100") as its value *@
         <FluentSelect TOption="string" Items="@_containerChoices" Value="@_container" ValueChanged="OnContainerChanged"
-                      OptionText="@(c => c == AllContainers ? "All containers" : c)" Width="180px" AriaLabel="Container" />
+                      OptionValue="@(c => c)" OptionText="@(c => c == AllContainers ? "All containers" : c)" Width="180px" AriaLabel="Container" />
 
-        <FluentSelect TOption="int" Items="@TailChoices" Value="@_tail.ToString()" ValueChanged="@(v => SetOptions(tail: int.Parse(v)))"
+        <FluentSelect TOption="int" Items="@TailChoices" Value="@_tail.ToString(CultureInfo.InvariantCulture)" ValueChanged="OnTailChanged"
+                      OptionValue="@(n => n.ToString(CultureInfo.InvariantCulture))"
                       OptionText="@(n => n == 0 ? "New lines only" : $"Last {n:N0}")" Width="140px" AriaLabel="Lines to load per container" />
 
         @if (_isPod)
@@ -359,6 +362,14 @@
     {
         _container = container ?? AllContainers;
         ApplyTargets();
+    }
+
+    private void OnTailChanged(string? value)
+    {
+        if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var tail))
+        {
+            SetOptions(tail: tail);
+        }
     }
 
     private void SetOptions(int? tail = null, bool? previous = null)
