@@ -46,6 +46,16 @@ if (-not $SkipApply) {
         foreach ($i in 1..2) { # two revisions
             helm --kube-context $Context upgrade --install status-page $chart -n $namespace --set replicaCount=2 --set image.tag=1.27-alpine | Out-Null
         }
+
+        # a release whose upgrade failed (an image that doesn't exist, so --wait times out): for Helm's "why it failed"
+        $failing = Join-Path $work "orders-api"
+        if (-not (Test-Path $failing)) { helm create $failing | Out-Null }
+        $status = (helm --kube-context $Context status orders-api -n $namespace -o json 2>$null | ConvertFrom-Json)
+        if ($status.info.status -ne "failed") {
+            helm --kube-context $Context upgrade --install orders-api $failing -n $namespace --set image.tag=1.27-alpine --wait --timeout 120s | Out-Null
+            Write-Host "Upgrading orders-api to a broken image (fails after 45s, on purpose)..."
+            helm --kube-context $Context upgrade orders-api $failing -n $namespace --set image.tag=1.27-does-not-exist --wait --timeout 45s 2>&1 | Out-Null
+        }
     } else {
         Write-Warning "helm isn't installed: the Helm screenshot will have no release to show."
     }

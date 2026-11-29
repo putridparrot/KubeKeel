@@ -87,6 +87,23 @@ const SITE = {
         });
     }
 
+    // the guide's contents: the section being read is marked
+    const tocLinks = Array.from(document.querySelectorAll(".guide-toc a[href^='#']"));
+    if (tocLinks.length && "IntersectionObserver" in window) {
+        const byId = new Map(tocLinks.map(function (a) { return [a.getAttribute("href").slice(1), a]; }));
+        const observer = new IntersectionObserver(function (entries) {
+            entries.forEach(function (entry) {
+                if (entry.isIntersecting) {
+                    tocLinks.forEach(function (a) { a.classList.toggle("current", a === byId.get(entry.target.id)); });
+                }
+            });
+        }, { rootMargin: "-20% 0px -70% 0px" });
+        byId.forEach(function (_, id) {
+            const section = document.getElementById(id);
+            if (section) { observer.observe(section); }
+        });
+    }
+
     // copy buttons on install commands
     document.querySelectorAll("button.copy").forEach(function (button) {
         button.addEventListener("click", async function () {

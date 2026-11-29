@@ -1,11 +1,41 @@
-
 [![KubeKeel Build](https://github.com/putridparrot/KubeKeel/actions/workflows/dotnet-desktop.yml/badge.svg?branch=main)](https://github.com/putridparrot/KubeKeel/actions/workflows/dotnet-desktop.yml)
 
 # KubeKeel
 
-A Blazor based Kubernetes UI along the lines of kubectl.
+A fast desktop cockpit for Kubernetes, for Windows, macOS and Linux. It watches every resource live, puts what's
+broken up front, explains why, and fixes it in a click, or shows you the kubectl that would. It uses your kubeconfig
+and your permissions, and installs nothing in the cluster.
 
-# Operating Systems
+**[Website](https://kubekeel.co.uk)** · **[User guide](https://kubekeel.co.uk/guide.html)** · **[Download](https://github.com/putridparrot/KubeKeel/releases/latest)**
+
+![The Overview page](website/img/screens/overview.webp)
+
+## What it does
+
+- **Every resource, live**: discovers what the cluster serves (CRDs included) and keeps each list current with watches;
+  kubectl-like columns, CPU and memory with metrics-server, problems flagged, the kubectl behind every view and action.
+- **Insights**: 29 rules for health, resources, reliability and security (crash loops, OOM kills, missing limits, root
+  containers, unpinned images, wide-open RBAC, no NetworkPolicy...), each with why it matters and the values behind it.
+- **One-click fixes, with undo**: memory limits, requests, replicas, `runAsNonRoot`, PodDisruptionBudgets and more;
+  previewed, dry-run on the server, applied, and undoable.
+- **Why did my Helm release fail?**: Helm's error in plain words, the pod behind it with its last log lines, failed
+  hooks, events, and a rollback.
+- **Runtime diagnostics**: dumps, traces, counters and stack dumps from running .NET, Java and Python apps, no
+  restart; more runtimes as YAML recipes.
+- **Logs** that follow every pod matching a name: merged, levels, stack traces folded, JSON as filterable fields.
+- **Shells, debug containers, node shells and port-forwards** (forwards survive pod restarts).
+- **Helm**: releases, history, values, manifests, diffs, health of what they created; roll back, uninstall.
+- **Apply YAML** with server-side apply and dry runs, from templates that ask for their values.
+- **Ctrl+K**: search every object by name, or run commands (`>`), like VS Code.
+- **Safe on production**: protect a context and KubeKeel changes nothing there until you allow it for a while; every
+  change it makes is in a change log, with what it was before and undo.
+- **Yours to extend**: Insights rules, templates and diagnostics recipes are YAML files in `~/.kubekeel`.
+
+The [user guide](website/guide.html) covers every page. Formats for your own files:
+[Insights rules](docs/insights-rules.md), [YAML templates](docs/yaml-templates.md),
+[diagnostics recipes](docs/diagnostics-recipes.md).
+
+# Operating systems
 
 KubeKeel is a Blazor desktop app hosted in [Photino](https://www.tryphotino.io/), so it runs on **Windows, macOS and Linux** using the operating system's own web view.
 
@@ -14,6 +44,9 @@ KubeKeel is a Blazor desktop app hosted in [Photino](https://www.tryphotino.io/)
 - **Linux** – uses WebKitGTK; needs glibc 2.38 or later (Ubuntu 24.04+, Debian 13+, Fedora 39+). On Debian/Ubuntu the
   `.deb` installs everything it needs: `sudo apt install ./kubekeel_<version>_amd64.deb`. Elsewhere, install WebKitGTK 4.1
   and libnotify, then run the app from the `.tar.gz`.
+
+Cloud clusters that sign in through a credential plugin (`kubelogin` for AKS, `aws eks get-token`, `gke-gcloud-auth-plugin`)
+work as they do with kubectl; when a sign-in fails, the app says what the plugin said and what to do.
 
 # Building and running
 
@@ -28,6 +61,9 @@ To produce a self-contained build for a platform, use one of `win-x64`, `linux-x
 ```
 dotnet publish src/KubeKeel.Desktop -c Release -r linux-x64 --self-contained
 ```
+
+Tests: `dotnet test KubeKeel.slnx` (Core and UI components; no cluster needed). Live tests against a cluster, the
+smoke test and the website screenshots are described in [docs/testing.md](docs/testing.md).
 
 ## Packages and releases
 
@@ -49,16 +85,19 @@ git push origin v0.2.0
 ```
 
 The packages are then versioned `0.2.0` and attached to a new GitHub Release (a tag with a suffix, such as
-`v0.2.0-beta.1`, makes a pre-release).
+`v0.2.0-beta.1`, makes a pre-release). The same tag redeploys the website (`.github/workflows/website.yml`).
 
-Projects:
+## Projects
 
-<!-- the projects keep the app's first name, KubeKeel -->
-- `src/KubeKeel.Core` – Kubernetes access (no UI)
+- `src/KubeKeel.Core` – Kubernetes access and the logic (no UI): resources, Insights, diagnostics, Helm, logs
 - `src/KubeKeel.UI` – Razor components, pages and static assets (FluentUI)
 - `src/KubeKeel.Desktop` – the Photino desktop host
+- `tests/KubeKeel.Core.Tests`, `tests/KubeKeel.UI.Tests` (bUnit)
+- `website/` – the static website and user guide; `tools/` – packaging, screenshots, smoke test
 
-# Resource views
+# How it works
+
+## Resource views
 
 There are no hand-written pages per resource type. KubeKeel discovers what each cluster serves
 (`/api` and `/apis`, including CRDs) and shows every listable type in one generic, live view:
@@ -73,24 +112,24 @@ There are no hand-written pages per resource type. KubeKeel discovers what each 
 To give a built-in kind better columns, add an entry to `ResourceColumns` and a test in
 `tests/KubeKeel.Core.Tests`.
 
-# Port forwarding and shells
+## Changes to clusters
+
+Every write (patch, create, delete) goes through one place, `GuardedKubeApi`: refused for a protected context unless
+changes are allowed, and recorded in the change log (`~/.kubekeel/changes.jsonl`) with the object as it was before.
+Secrets' contents are never written to it.
+
+## Port forwarding and shells
 
 - **Port forward** (drawer of a Pod, Service or workload): listens on `127.0.0.1` and tunnels each connection
   like `kubectl port-forward`. For a Service or workload a ready pod is picked again for every connection, so a
-  forward survives pod restarts. Running forwards are listed in the drawer and under **Port Forwards** in the
-  navigation, and last until stopped or the app exits.
+  forward survives pod restarts.
 - **Shell** (Pod drawer tab): an interactive terminal (xterm.js, vendored in `src/KubeKeel.UI/wwwroot/lib/xterm`)
   running bash if the image has it, otherwise sh. Ctrl+Shift+C copies the selection.
 
 The streaming logic is in `src/KubeKeel.Core/Streaming` behind `IPodStreams`, so it's tested without a cluster.
 
-# Other views
+## Your data
 
-- **Namespace**: one picker in the navigation; every list, Search, Events and Helm follow it.
-- **Metrics**: pods and nodes get CPU/Memory columns when the cluster runs metrics-server
-  (pods: usage / requests; nodes: usage and % of allocatable).
-- **Search**: finds objects by name across every type. Names are loaded once (metadata only) and matched
-  locally; a term can name the kind, e.g. `deploy web`.
-- **Events**: live cluster events, warnings only by default, linking to the object each one is about.
-- **Helm Releases**: read straight from Helm's storage (no helm CLI needed): status, values, manifest, notes
-  and history for each revision.
+Everything the app keeps is in `~/.kubekeel`: `settings.json`, `changes.jsonl`, `logs/` (its own log, a week),
+and your `insights/`, `templates/` and `diagnostics/` files. Nothing is sent anywhere, except an optional check of
+GitHub for a newer release.

@@ -1,0 +1,355 @@
+<!doctype html>
+<!--
+  KubeKeel user guide: static, no build step, the same styles and site.js as index.html (name and repo from site.js).
+  Screenshots are the website's (img/screens, retaken with tools/screenshots/run.ps1).
+-->
+<html lang="en" data-default-name="KubeKeel" data-accent="amber">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>KubeKeel · User guide</title>
+    <meta name="description" content="How to use KubeKeel: clusters and namespaces, resource views, Insights and one-click fixes, logs, Helm, diagnostics, protected contexts and the change log.">
+    <meta name="theme-color" content="#08090b">
+    <link rel="icon" type="image/svg+xml" href="img/kubekeel.svg">
+    <link rel="icon" type="image/png" sizes="256x256" href="img/appicon.png">
+    <link rel="stylesheet" href="styles.css">
+    <script src="site.js" defer></script>
+</head>
+<body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+        <symbol id="logo" viewBox="0 0 256 256">
+            <g fill="currentColor" stroke="currentColor">
+                <g id="spoke"><line x1="128" y1="128" x2="128" y2="26" stroke-width="12" stroke-linecap="round"/><circle cx="128" cy="20" r="13"/></g>
+                <use href="#spoke" transform="rotate(45 128 128)"/><use href="#spoke" transform="rotate(90 128 128)"/>
+                <use href="#spoke" transform="rotate(135 128 128)"/><use href="#spoke" transform="rotate(180 128 128)"/>
+                <use href="#spoke" transform="rotate(225 128 128)"/><use href="#spoke" transform="rotate(270 128 128)"/>
+                <use href="#spoke" transform="rotate(315 128 128)"/>
+            </g>
+            <circle cx="128" cy="128" r="72" style="fill: var(--bg)" stroke="currentColor" stroke-width="18"/>
+            <g stroke="currentColor" stroke-width="6" stroke-linecap="round" opacity="0.7">
+                <line x1="128" y1="70" x2="128" y2="80"/><line x1="186" y1="128" x2="176" y2="128"/>
+                <line x1="128" y1="186" x2="128" y2="176"/><line x1="70" y1="128" x2="80" y2="128"/>
+            </g>
+            <g transform="rotate(-30 128 128)">
+                <polygon points="128,72 144,128 112,128" style="fill: var(--accent)"/>
+                <polygon points="128,184 144,128 112,128" fill="currentColor" opacity="0.45"/>
+            </g>
+            <circle cx="128" cy="128" r="8" style="fill: var(--bg)" stroke="currentColor" stroke-width="4"/>
+        </symbol>
+    </svg>
+
+    <div class="grid-bg" aria-hidden="true"></div>
+
+    <header class="site-nav">
+        <a class="brand" href="index.html">
+            <svg class="logo" width="30" height="30" aria-hidden="true"><use href="#logo"/></svg>
+            <span data-name>KubeKeel</span>
+        </a>
+        <nav aria-label="Site">
+            <a href="index.html#features">Features</a>
+            <a href="index.html#tour">Tour</a>
+            <a href="index.html#install">Install</a>
+            <a href="guide.html" aria-current="page">Guide</a>
+            <a class="nav-gh" data-repo="" href="https://github.com/putridparrot/KubeKeel">GitHub ↗</a>
+        </nav>
+    </header>
+
+    <main>
+        <div class="guide">
+            <nav class="guide-toc" aria-label="Contents">
+                <p>// contents</p>
+                <ol>
+                    <li><a href="#start">Getting started</a></li>
+                    <li><a href="#clusters">Clusters and namespaces</a></li>
+                    <li><a href="#finding">Finding your way</a></li>
+                    <li><a href="#details">The details panel</a></li>
+                    <li><a href="#overview">Overview</a></li>
+                    <li><a href="#insights">Insights and fixes</a></li>
+                    <li><a href="#logs">Logs</a></li>
+                    <li><a href="#events">Events</a></li>
+                    <li><a href="#helm">Helm</a></li>
+                    <li><a href="#apply">Apply YAML and templates</a></li>
+                    <li><a href="#forwards">Port forwards</a></li>
+                    <li><a href="#debug">Debugging and diagnostics</a></li>
+                    <li><a href="#safety">Protected contexts and the change log</a></li>
+                    <li><a href="#settings">Settings and troubleshooting</a></li>
+                    <li><a href="#keys">Keyboard</a></li>
+                    <li><a href="#files">Your files, and extending it</a></li>
+                </ol>
+            </nav>
+
+            <div class="guide-body">
+                <p class="kicker">// user guide</p>
+                <h1>Using <span data-name>KubeKeel</span></h1>
+                <p class="lead small">
+                    Everything the app does, page by page. <span data-name>KubeKeel</span> works with your existing kubeconfig and
+                    your own permissions, and installs nothing in the cluster: if kubectl works, so does it.
+                </p>
+
+                <!-- ============================================================================================ -->
+                <section id="start">
+                    <h2>Getting started</h2>
+                    <ol>
+                        <li><b>Install</b> the package for your system from the <a data-repo="/releases/latest" href="https://github.com/putridparrot/KubeKeel/releases/latest">latest release</a> (see <a href="index.html#install">Install</a>).</li>
+                        <li><b>Open it.</b> It reads the kubeconfig kubectl uses: <code>KUBECONFIG</code> if set, otherwise <code>~/.kube/config</code>. It opens on the cluster you used last.</li>
+                        <li><b>Pick a cluster</b> on the Clusters page, and a namespace beside it (or <i>All namespaces</i>).</li>
+                    </ol>
+                    <p>Along the header: the current <b>context</b> and <b>namespace</b>, then the cluster-wide pages (Overview, Insights, Events, Logs,
+                        Helm Releases, Port Forwards, Apply YAML, Changes), <b>Search</b> (<kbd>Ctrl K</kbd>), a terminal set up for this cluster, the theme and Settings.
+                        On the left, every type the cluster serves, grouped. Along the bottom, the status bar: the connection, what the current page is doing,
+                        and whether metrics are available.</p>
+                    <div class="note"><b>Your kubeconfig is never changed.</b> Switching cluster or namespace in the app changes the app only; kubectl in
+                        your terminal carries on as it was. The terminal button opens one with the app's cluster and namespace.</div>
+                </section>
+
+                <!-- ============================================================================================ -->
+                <section id="clusters">
+                    <h2>Clusters and namespaces</h2>
+                    <p>The <b>Clusters</b> page lists every context in your kubeconfig. Select one to switch to it; a slow or missing cluster shows a progress
+                        line, then says it can't be reached (how long it waits is in Settings). Each cluster remembers its namespace.</p>
+                    <p>The <b>namespace</b> picker (header, or the Clusters row) is followed by every list, Search, Events, Logs, Helm and Insights.</p>
+                    <p>The <b>🔒 Protected</b> column marks a context <span data-name>KubeKeel</span> mustn't change, such as production: see
+                        <a href="#safety">Protected contexts</a>.</p>
+                    <h3>Signing in to cloud clusters</h3>
+                    <p>AKS (with Entra ID), EKS and GKE sign in through a tool your kubeconfig names: <code>kubelogin</code>, <code>aws eks get-token</code>,
+                        <code>gke-gcloud-auth-plugin</code>. <span data-name>KubeKeel</span> runs it just as kubectl does. When it fails, the app says what it said
+                        and what to do: <i>sign in to Azure again (az login), then retry</i>, or which tool to install. Once you've signed in again, the
+                        live views pick up by themselves.</p>
+                </section>
+
+                <!-- ============================================================================================ -->
+                <section id="finding">
+                    <h2>Finding your way</h2>
+                    <h3>Resource lists</h3>
+                    <p>Every type the cluster serves, custom resources included, has a live list: changes appear as they happen, with no refresh. Columns
+                        follow kubectl's (custom resources use their CRD's), plus CPU and memory when the cluster runs metrics-server. Problems are flagged
+                        in the row; <b>Problems only</b> hides the rest. Type in the filter to narrow by name; tick rows to act on several at once (restart, delete, cordon...).
+                        The <b>kubectl</b> button shows the command for what you're looking at.</p>
+                    <figure>
+                        <div class="window"><img src="img/screens/deployments.webp" width="3360" height="2100" loading="lazy" alt="The Deployments list with a Deployment's details open"></div>
+                        <figcaption>A list, with a row's details panel open on the right.</figcaption>
+                    </figure>
+                    <h3>Search and commands: <kbd>Ctrl K</kbd></h3>
+                    <p>Finds any object by name across every type. A word can name the kind: <code>deploy web</code>, <code>svc api</code>, <code>cm config</code>.
+                        Start with <code>&gt;</code> for commands only, as in VS Code: go to a page, <i>New Deployment</i> (from a template), follow logs,
+                        switch cluster or namespace, open a terminal, stop port-forwards, change theme. Arrow keys and Enter.</p>
+                </section>
+
+                <!-- ============================================================================================ -->
+                <section id="details">
+                    <h2>The details panel</h2>
+                    <p>Select a row to open its panel. At the top, its <b>actions</b> (scale, restart, pause rollout, roll back, cordon and drain a node,
+                        delete...), each with its kubectl, disabled with the reason when your permissions don't allow it; and a one-line <b>insights</b> strip
+                        when something about it needs a look (open it for the list, and Fix… where there's a fix).</p>
+                    <table>
+                        <tr><th>Tab</th><th>What it does</th></tr>
+                        <tr><td>Overview</td><td>Status and conditions, owner and related objects (a Deployment's pods, a Service's endpoints, the pods using a Secret), containers, probes, resources against usage. A Service that reaches no pods says which label differs, and the kubectl that fixes it.</td></tr>
+                        <tr><td>YAML</td><td>The object; edit it and see the diff before you save. Secret values are hidden until you reveal them.</td></tr>
+                        <tr><td>Events</td><td>Its events, newest first.</td></tr>
+                        <tr><td>Logs</td><td>Its logs (a workload's, from all its pods). See <a href="#logs">Logs</a>.</td></tr>
+                        <tr><td>Shell</td><td>A terminal in a container (pods), or on the node itself (nodes).</td></tr>
+                        <tr><td>Debug</td><td>A debug container beside the app's, for images with no shell. See <a href="#debug">Debugging</a>.</td></tr>
+                        <tr><td>Diagnostics</td><td>Dumps, traces and counters from the running app. See <a href="#debug">Diagnostics</a>.</td></tr>
+                    </table>
+                    <figure>
+                        <div class="window"><img src="img/screens/service-diagnosis.webp" width="3360" height="2100" loading="lazy" alt="A Service's details explaining why it reaches no pods"></div>
+                        <figcaption>A Service that reaches no pods: the closest pod, the label that differs, and the fix.</figcaption>
+                    </figure>
+                </section>
+
+                <!-- ============================================================================================ -->
+                <section id="overview">
+                    <h2>Overview</h2>
+                    <p>The cluster (or namespace) at a glance: nodes, pods and workloads with what's failing, capacity against requests and usage,
+                        Services that reach nothing, recent warnings, Helm releases that failed. Everything links to its details.</p>
+                    <figure>
+                        <div class="window"><img src="img/screens/overview.webp" width="3360" height="2100" loading="lazy" alt="The Overview page"></div>
+                    </figure>
+                </section>
+
+                <!-- ============================================================================================ -->
+                <section id="insights">
+                    <h2>Insights and fixes</h2>
+                    <p><b>Insights</b> checks the cluster (or namespace) against 29 rules and lists what it finds, grouped by rule, most serious first:</p>
+                    <ul>
+                        <li><b>Health</b>: crash loops, images that won't pull, many restarts, stuck pending, unavailable replicas, failed Jobs, unbound volumes, nodes not ready or under pressure, containers killed for running out of memory.</li>
+                        <li><b>Resources</b>: no memory limit, no requests, close to the memory limit, quotas nearly used up.</li>
+                        <li><b>Reliability</b>: one replica, no PodDisruptionBudget, no readiness probe.</li>
+                        <li><b>Security</b>: privileged containers, may run as root, privilege escalation, powerful capabilities, writable root filesystems, host namespaces and paths, unpinned images, secrets in plain environment variables, cluster-admin bindings, wildcard roles, no NetworkPolicy.</li>
+                    </ul>
+                    <p>Open a rule for <b>why it matters</b> and <b>what to do</b>; <b>why?</b> on a finding shows the values it's based on. Filter by severity,
+                        category or text. <b>System namespaces</b> (kube-system and the like) are hidden by default, since add-ons there often need privileges
+                        by design. <b>Turn off this rule</b> stops checking one (turn it back on at the bottom). A scan only reads; <b>Scan again</b> refreshes it.</p>
+                    <figure>
+                        <div class="window"><img src="img/screens/insights.webp" width="3360" height="2100" loading="lazy" alt="The Insights page with a rule opened"></div>
+                    </figure>
+                    <h3>One-click fixes</h3>
+                    <p>Where a fix can be automated safely, a finding has <b>Fix…</b>, and a rule <b>Fix all</b>. The dialog asks for any value it needs (a memory
+                        limit, a replica count), says what could go wrong, and shows the exact patch. <b>Dry run</b> has the server check it, admission policies
+                        and permissions included, without saving; <b>Apply fix</b> makes it; <b>Undo</b> puts back exactly what it changed.</p>
+                    <ul>
+                        <li>Changed in place, on the Deployment (or StatefulSet, CronJob...): memory limit, requests, replicas, <code>runAsNonRoot</code>, <code>allowPrivilegeEscalation: false</code>, read-only root filesystem, and a higher limit for a container killed for memory.</li>
+                        <li>New objects, opened in Apply YAML to review: a PodDisruptionBudget, a NetworkPolicy.</li>
+                    </ul>
+                    <figure>
+                        <div class="window"><img src="img/screens/insight-fix.webp" width="3360" height="2100" loading="lazy" alt="A fix dialog with a memory limit to set and the patch it will apply"></div>
+                    </figure>
+                    <p>Changes that need judgement (removing privileges or host access, pinning images, moving secrets) stay as advice.</p>
+                </section>
+
+                <!-- ============================================================================================ -->
+                <section id="logs">
+                    <h2>Logs</h2>
+                    <p>Type part of a pod name to follow every matching pod's logs, merged and colour-coded by pod; pods that start later join in.
+                        Pick a time range or the last N lines; filter by text and by level (error, warning...); stack traces fold into the line they belong
+                        to; JSON logs can be shown as fields, and filtered on them (<code>status=500</code>, <code>duration&gt;=1000</code>). <b>Download</b>
+                        saves what's shown.</p>
+                    <figure>
+                        <div class="window"><img src="img/screens/logs.webp" width="3360" height="2100" loading="lazy" alt="Logs from two pods merged"></div>
+                    </figure>
+                </section>
+
+                <!-- ============================================================================================ -->
+                <section id="events">
+                    <h2>Events</h2>
+                    <p>The cluster's events, live: warnings only by default, each linking to the object it's about. Filter by reason, message or object.</p>
+                </section>
+
+                <!-- ============================================================================================ -->
+                <section id="helm">
+                    <h2>Helm</h2>
+                    <p>Releases are read from Helm's own storage, so the helm CLI is only needed to change them. For each: status, values, manifest, notes,
+                        the objects it created and their health, the history, and a diff between revisions. <b>Roll back</b> and <b>Uninstall</b> run helm
+                        (with a dry run first).</p>
+                    <h3>Why it failed</h3>
+                    <p>A failed or stuck release opens on <b>Why it failed</b>: Helm's message in plain words (timed out waiting, a hook failed, stuck pending,
+                        a field that can't change, an object that already exists, a missing CRD, a policy refusal, quota), then the evidence: its objects that
+                        aren't ready and why, a failed hook Job, the last lines a failing pod logged, the warning events, and a rollback to the last revision
+                        that worked.</p>
+                    <figure>
+                        <div class="window"><img src="img/screens/helm-why.webp" width="3360" height="2100" loading="lazy" alt="A failed Helm release explained"></div>
+                    </figure>
+                </section>
+
+                <!-- ============================================================================================ -->
+                <section id="apply">
+                    <h2>Apply YAML and templates</h2>
+                    <p>Paste or write manifests (several, separated by <code>---</code>) and <b>Apply</b> them with server-side apply, or <b>Dry run</b> to
+                        have the server check them first. The results link to what was created or changed.</p>
+                    <p><b>Insert a template…</b> starts from one of 15 (Deployment, Service, Ingress, StatefulSet, CronJob, NetworkPolicy, RBAC...). A template
+                        asks for its values (name, image, port) before it's inserted.</p>
+                    <figure>
+                        <div class="window"><img src="img/screens/templates.webp" width="3360" height="2100" loading="lazy" alt="A Deployment template asking for its values"></div>
+                    </figure>
+                    <h3>Your own templates</h3>
+                    <p><b>Save as template…</b> keeps what's in the editor. Write <code>{{name}}</code> or <code>{{name:default}}</code> where a value should be
+                        asked for each time. They're files in <code>~/.kubekeel/templates</code>; one named like a built-in replaces it.
+                        The format: <a data-repo="/blob/main/docs/yaml-templates.md" href="https://github.com/putridparrot/KubeKeel/blob/main/docs/yaml-templates.md">docs/yaml-templates.md</a>.</p>
+                </section>
+
+                <!-- ============================================================================================ -->
+                <section id="forwards">
+                    <h2>Port forwards</h2>
+                    <p><b>Port forward</b> on a pod, Service or workload listens on <code>127.0.0.1</code> and tunnels to it, like
+                        <code>kubectl port-forward</code>. For a Service or workload, a ready pod is picked for each connection, so a forward survives restarts.
+                        <b>Port Forwards</b> in the header lists the running ones (its badge counts them), with open and stop.</p>
+                </section>
+
+                <!-- ============================================================================================ -->
+                <section id="debug">
+                    <h2>Debugging and diagnostics</h2>
+                    <h3>Debug containers and node shells</h3>
+                    <p>A pod's <b>Debug</b> tab adds a container beside the app's (an ephemeral container), sharing its processes: a shell for images that
+                        have none. Choose its image (busybox, alpine, or your own). A node's <b>Shell</b> tab runs a privileged pod on that node, with the
+                        node's filesystem at <code>/host</code>; it's deleted when you close it.</p>
+                    <h3>Runtime diagnostics</h3>
+                    <p>A pod's <b>Diagnostics</b> tab collects from the running app with no restart. Choose the runtime, <b>Connect</b>, then:</p>
+                    <ul>
+                        <li><b>.NET</b> (dotnet-monitor): live counters, logs, a CPU trace, a GC heap snapshot, memory dumps.</li>
+                        <li><b>Java</b> (jcmd): thread dumps, heap summary and histogram, heap dumps, a 30-second flight recording.</li>
+                        <li><b>Python</b> (py-spy): stack dumps (with locals), CPU profiles and flame graphs.</li>
+                    </ul>
+                    <p>Dumps and traces stream straight to a file you pick. Anything that pauses the app or captures secrets asks first.</p>
+                    <figure>
+                        <div class="window"><img src="img/screens/diagnostics.webp" width="3360" height="2100" loading="lazy" alt="A pod's Diagnostics tab"></div>
+                    </figure>
+                    <div class="note"><b>Worth knowing:</b> Kubernetes can't remove an ephemeral container, so a debug or diagnostics container stays
+                        (idle) until the pod is replaced; connecting again reuses it. Python needs the <code>SYS_PTRACE</code> capability, which namespaces
+                        with the stricter Pod Security levels refuse.</div>
+                    <p>Other runtimes are a YAML recipe in <code>~/.kubekeel/diagnostics</code>: <a data-repo="/blob/main/docs/diagnostics-recipes.md" href="https://github.com/putridparrot/KubeKeel/blob/main/docs/diagnostics-recipes.md">docs/diagnostics-recipes.md</a>.</p>
+                </section>
+
+                <!-- ============================================================================================ -->
+                <section id="safety">
+                    <h2>Protected contexts and the change log</h2>
+                    <h3>Protected contexts</h3>
+                    <p>Protect a context on the Clusters page (🔒). The header then shows <b>🔒 Protected</b>, and <span data-name>KubeKeel</span> won't change,
+                        create or delete anything in that cluster, from any page: fixes, Apply YAML, actions, debug containers, Helm rollbacks. Dry runs,
+                        reading, logs, shells and port-forwards still work.</p>
+                    <p>To make a change, click the badge: changes are allowed for 15 minutes (<b>🔓 Changes allowed · 14m</b>), then it locks itself again.
+                        Click it to lock sooner.</p>
+                    <h3>The change log</h3>
+                    <p><b>Changes</b> in the header lists everything <span data-name>KubeKeel</span> has changed in any cluster, newest first: patches,
+                        creates, deletes, Helm rollbacks. Each shows what was sent and the object as it was before. <b>Undo</b> puts back a change where that
+                        can be worked out exactly; <b>Old version…</b> opens the object as it was in Apply YAML, for anything else. It keeps the last 500, in
+                        <code>~/.kubekeel/changes.jsonl</code>. Secrets' contents are never written to it.</p>
+                    <figure>
+                        <div class="window"><img src="img/screens/changes.webp" width="3360" height="2100" loading="lazy" alt="The change log with one change opened"></div>
+                    </figure>
+                </section>
+
+                <!-- ============================================================================================ -->
+                <section id="settings">
+                    <h2>Settings and troubleshooting</h2>
+                    <p>Settings (⚙ in the header): theme; labels on the header buttons; revealing the current list in the navigation; what the details
+                        panel does when you change type; checking for updates (asks GitHub for the latest release; nothing about you is sent); the connect
+                        timeout; which terminal the terminal button opens.</p>
+                    <h3>Something's wrong?</h3>
+                    <ul>
+                        <li><b>A cluster won't connect:</b> the Clusters page says why. For cloud clusters, see <a href="#clusters">signing in</a>.</li>
+                        <li><b>A button is disabled:</b> hover it: it's usually your permissions (with the <code>kubectl auth can-i</code> to check), or a protected context.</li>
+                        <li><b>Reporting a bug:</b> Settings → <b>Copy diagnostics…</b> shows a report (app and OS, how your kubeconfig is set up, tools, settings and the recent log), then copies or saves it. Context names, servers and credentials are left out. <b>Open log folder</b> shows <code>~/.kubekeel/logs</code> (kept a week).</li>
+                    </ul>
+                </section>
+
+                <!-- ============================================================================================ -->
+                <section id="keys">
+                    <h2>Keyboard</h2>
+                    <table>
+                        <tr><th>Keys</th><th>Does</th></tr>
+                        <tr><td><kbd>Ctrl</kbd> <kbd>K</kbd></td><td>Search, and commands (type <code>&gt;</code>)</td></tr>
+                        <tr><td><kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd></td><td>Move through results, open one</td></tr>
+                        <tr><td><kbd>Esc</kbd></td><td>Close the details panel or a dialog</td></tr>
+                        <tr><td><kbd>Alt</kbd> <kbd>←</kbd> / <kbd>→</kbd></td><td>Back and forward</td></tr>
+                        <tr><td><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>C</kbd></td><td>Copy in a shell</td></tr>
+                        <tr><td><kbd>Ctrl</kbd> <kbd>Z</kbd></td><td>Undo an edit (in the YAML editor, a template insert too)</td></tr>
+                    </table>
+                </section>
+
+                <!-- ============================================================================================ -->
+                <section id="files">
+                    <h2>Your files, and extending it</h2>
+                    <p>Everything <span data-name>KubeKeel</span> keeps is in <code>~/.kubekeel</code>:</p>
+                    <table>
+                        <tr><th>File or folder</th><th>Holds</th></tr>
+                        <tr><td><code>settings.json</code></td><td>Settings, each cluster's namespace, protected contexts, rules turned off</td></tr>
+                        <tr><td><code>changes.jsonl</code></td><td>The change log</td></tr>
+                        <tr><td><code>logs/</code></td><td>The app's own log, a file a day, kept a week</td></tr>
+                        <tr><td><code>insights/</code></td><td>Your Insights rules (<a data-repo="/blob/main/docs/insights-rules.md" href="https://github.com/putridparrot/KubeKeel/blob/main/docs/insights-rules.md">format</a>): your own checks, with fixes</td></tr>
+                        <tr><td><code>templates/</code></td><td>Your Apply YAML templates (<a data-repo="/blob/main/docs/yaml-templates.md" href="https://github.com/putridparrot/KubeKeel/blob/main/docs/yaml-templates.md">format</a>)</td></tr>
+                        <tr><td><code>diagnostics/</code></td><td>Your diagnostics recipes (<a data-repo="/blob/main/docs/diagnostics-recipes.md" href="https://github.com/putridparrot/KubeKeel/blob/main/docs/diagnostics-recipes.md">format</a>)</td></tr>
+                    </table>
+                    <p>Rules, templates and recipes are YAML, the same format as the built-in ones; one with a built-in's id replaces it. Share them with your
+                        team by sharing the files.</p>
+                </section>
+            </div>
+        </div>
+    </main>
+
+    <footer class="site-footer">
+        <span class="brand small"><svg class="logo" width="20" height="20" aria-hidden="true"><use href="#logo"/></svg> <span data-name>KubeKeel</span></span>
+        <span><a href="index.html">Home</a> · MIT licensed · <a data-repo="" href="https://github.com/putridparrot/KubeKeel" data-repo-text>github.com/putridparrot/KubeKeel</a></span>
+        <span class="muted">Kubernetes is a trademark of the Linux Foundation. <span data-name>KubeKeel</span> is an independent project.</span>
+    </footer>
+</body>
+</html>
