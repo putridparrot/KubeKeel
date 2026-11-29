@@ -93,6 +93,7 @@ else
 
                 <FluentTabs @bind-ActiveTabId="_tab" Size="TabSize.Medium">
                     <FluentTab Id="overview" Label="Overview" />
+                    <FluentTab Id="diagnose" Label="@(selected.Latest.IsFailed || selected.Latest.IsPending ? "Why it failed" : "Diagnose")" />
                     <FluentTab Id="resources" Label="Resources" />
                     <FluentTab Id="values" Label="Values" />
                     <FluentTab Id="manifest" Label="Manifest" />
@@ -117,6 +118,11 @@ else
                             break;
                         case "manifest":
                             <YamlEditor @key="@($"manifest|{release.StorageName}")" Value="@release.Manifest" ReadOnly="true" />
+                            break;
+                        case "diagnose":
+                            @* always about the latest revision: that's the one Helm is stuck on or failed at *@
+                            <HelmDiagnosisView @key="@($"{_context}|{selected.Latest.StorageName}")" History="selected" ContextName="@(_context!)"
+                                               OnRollback="@(target => _action = (target.Revision, target))" />
                             break;
                         case "resources":
                             <HelmResources Release="release" ContextName="@(_context!)" />
@@ -328,6 +334,16 @@ else
     {
         _selected = _selected?.Latest.Key == history.Latest.Key ? null : history;
         _revision = null;
+
+        // a failed or stuck release opens on why; others where they were (Diagnose stays available)
+        if (_selected is { Latest: { } latest } && (latest.IsFailed || latest.IsPending))
+        {
+            _tab = "diagnose";
+        }
+        else if (_tab == "diagnose")
+        {
+            _tab = "overview";
+        }
     }
 
     private string Command(HelmRelease r) => _tab switch
@@ -337,6 +353,7 @@ else
         "history" => HelmReleases.HelmCommand("history", r),
         "changes" => HelmReleases.HelmCommand("get values", r, $"--revision {r.Revision}"),
         "resources" => HelmReleases.HelmCommand("get manifest", r, $"--revision {r.Revision}"),
+        "diagnose" => HelmReleases.HelmCommand("status", r, "--show-desc"),
         _ => HelmReleases.HelmCommand("status", r, $"--revision {r.Revision}")
     };
 

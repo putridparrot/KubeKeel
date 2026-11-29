@@ -59,6 +59,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<AppCommands>();    // the command palette's requests to the layout and header
         services.AddSingleton<KubeKeel.Actions.PermissionChecker>(); // kubectl auth can-i, cached per context
         services.AddSingleton<InsightRulesService>();                // shared by the Insights page and the drawer
+        services.AddScoped<ApplyYamlDraft>();                        // YAML handed to Apply YAML to review (an Insights fix)
         services.AddSingleton(sp =>
         {
             var clusters = sp.GetRequiredService<IClusterManager>();

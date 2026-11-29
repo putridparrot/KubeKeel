@@ -59,7 +59,7 @@
 
     @if (!Deleted)
     {
-        <InsightStrip Item="Item" Metrics="Metrics" />
+        <InsightStrip Item="Item" Metrics="Metrics" ContextName="@ContextName" Discovery="Discovery" />
     }
 
     @if (_openAction is not null)

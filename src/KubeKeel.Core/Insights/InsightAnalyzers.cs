@@ -66,9 +66,30 @@ public static class InsightAnalyzers
                     limit is { } lim
                         ? $"{name} was killed for using more than its {ResourceMetrics.FormatMemory(lim)} memory limit"
                         : $"{name} was killed when the node ran out of memory (it has no memory limit)",
-                    evidence);
+                    evidence)
+                {
+                    Item = status, // has the container's name, for the fix
+                    Suggestions = new Dictionary<string, string> { ["memory"] = SuggestLimit(limit, r?.Used?.Memory) }
+                };
             }
         }
+    }
+
+    /// <summary>
+    /// A new memory limit: half as much again as the larger of the current limit and what it's using, rounded up
+    /// to 64Mi; 512Mi when there's nothing to go on.
+    /// </summary>
+    public static string SuggestLimit(decimal? limit, decimal? used)
+    {
+        const decimal Mi = 1024 * 1024;
+        var basis = Math.Max(limit ?? 0, used ?? 0);
+        if (basis <= 0)
+        {
+            return "512Mi";
+        }
+
+        var mi = Math.Ceiling(basis * 1.5m / Mi / 64) * 64;
+        return $"{mi:0}Mi";
     }
 
     private static JsonElement? Terminated(JsonElement status, string which) =>
@@ -95,7 +116,11 @@ public static class InsightAnalyzers
                             new("using now", ResourceMetrics.FormatMemory(c.Used!.Value.Memory!.Value)),
                             new("memory limit", ResourceMetrics.FormatMemory(c.Limits.Memory!.Value)),
                             new("memory request", c.Requests.Memory is { } q ? ResourceMetrics.FormatMemory(q) : "(not set)")
-                        ]);
+                        ])
+                    {
+                        Item = pod.GetArray("spec", "containers").FirstOrDefault(e => Str(e, "name") == c.Container),
+                        Suggestions = new Dictionary<string, string> { ["memory"] = SuggestLimit(c.Limits.Memory, c.Used?.Memory) }
+                    };
                 }
             }
         }

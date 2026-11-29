@@ -87,3 +87,51 @@ A path is from the current item (`each`), or the target: `securityContext.privil
 | `olderThan: 5m` | a timestamp is longer ago than this (`30s`, `5m`, `2h`, `1d`) |
 
 Every value a test looks at is shown with the finding, so it's clear why it was reported.
+
+## One-click fixes
+
+A rule can carry an `autofix:`, shown as **Fix…** beside each finding (and **Fix all** under a rule, for the same
+change to every one). Nothing changes until you've seen the exact patch and pressed Apply; **Dry run** first asks the
+server to check it (validation, admission webhooks, your permissions) without saving anything.
+
+The built-in fixes are the ones safe to automate: set a memory limit or requests (you pick the values), run more
+replicas, `runAsNonRoot`, `allowPrivilegeEscalation: false`, a read-only root filesystem, and (opened in Apply YAML
+to review, since they're new objects) a PodDisruptionBudget or a NetworkPolicy. Changes that need judgement, such as
+removing privileges or host access, stay as advice.
+
+```yaml
+id: no-cpu-limit-for-batch
+title: Batch job without a CPU limit
+category: resources
+severity: info
+target: podSpec
+kinds: [ CronJob ]
+each: "containers[*]"
+when:
+  - path: resources.limits.cpu
+    exists: false
+message: "{name} can take every core on its node"
+why: Our batch jobs share nodes with the APIs.
+autofix:
+  title: Set a CPU limit
+  ask:                                   # asked for first, as {{name}} in the patch
+    - name: cpu
+      label: CPU limit
+      default: "{resources.requests.cpu|500m}"   # {path|fallback}: from the finding, else 500m
+  patch: |                               # merged into the pod template (the object itself without target: podSpec)
+    containers:
+      - name: "{name}"
+        resources:
+          limits:
+            cpu: "{{cpu}}"
+  warning: The job runs slower if it needs more than this.
+```
+
+- **`patch:`** is merged into the object as a *strategic merge patch* for built-in kinds: lists such as `containers`
+  merge by `name`, so naming one container leaves the others alone. Custom resources get a JSON merge patch. For a
+  `target: podSpec` rule it's written relative to the pod spec, and lands in the workload's pod template (a running
+  Pod's spec can't be changed, so bare Pods aren't offered the fix).
+- **`create:`** is a new object instead (YAML, comments allowed), opened in Apply YAML to review and apply.
+- `{path}` placeholders are filled in from the finding as in a message; `{{name}}` from `ask:`. Write YAML flow
+  maps with a space after the brace (`{ app: web }`) so they aren't taken for a placeholder.
+- **`warning:`** is shown above the preview: say what could break.

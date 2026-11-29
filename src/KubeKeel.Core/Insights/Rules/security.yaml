@@ -43,6 +43,16 @@ rules:
         securityContext:
           runAsNonRoot: true
           runAsUser: 1000
+    autofix:
+      title: Refuse to run it as root (runAsNonRoot)
+      patch: |
+        containers:
+          - name: "{name}"
+            securityContext:
+              runAsNonRoot: true
+      warning: >-
+        If its image does run as root, the new pods won't start (CreateContainerConfigError); a Deployment keeps the
+        old pods running, but its rollout stalls until the image or a runAsUser is changed.
 
   - id: privilege-escalation
     title: Privilege escalation allowed
@@ -60,6 +70,14 @@ rules:
     fix: |
       securityContext:
         allowPrivilegeEscalation: false
+    autofix:
+      title: Set allowPrivilegeEscalation false
+      patch: |
+        containers:
+          - name: "{name}"
+            securityContext:
+              allowPrivilegeEscalation: false
+      warning: Anything in it that relies on setuid programs (sudo, ping in some images) stops working. The pods restart (a rollout).
 
   - id: dangerous-capabilities
     title: Powerful capabilities added
@@ -93,6 +111,16 @@ rules:
       securityContext:
         readOnlyRootFilesystem: true
       (with an emptyDir volume mounted wherever it needs to write, such as /tmp)
+    autofix:
+      title: Make the root filesystem read-only
+      patch: |
+        containers:
+          - name: "{name}"
+            securityContext:
+              readOnlyRootFilesystem: true
+      warning: >-
+        An app that writes to its own filesystem (temp files, caches, a pid file) will fail. Try it with a dry run, then
+        watch the new pods; it may need an emptyDir volume for /tmp first.
 
   - id: host-namespaces
     title: Shares the node's namespaces
@@ -216,3 +244,20 @@ rules:
         spec:
           podSelector: {}
           policyTypes: [ Ingress ]
+    autofix:
+      title: Allow traffic from this namespace only
+      create: |
+        # Lets the pods in {$object.metadata.name} be reached only from pods in the same namespace.
+        # Anything else is blocked once this is applied: an ingress controller, other namespaces, monitoring.
+        # Add an entry under ingress: for each of those before applying (or straight after).
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata:
+          name: same-namespace-only
+          namespace: {$object.metadata.name}
+        spec:
+          podSelector: {}
+          policyTypes: [ Ingress ]
+          ingress:
+            - from:
+                - podSelector: {}

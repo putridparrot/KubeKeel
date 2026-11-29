@@ -273,6 +273,14 @@ public class InsightTests
 
         Assert.Equal(["approved-registry", "team-label"], findings.Select(f => f.Rule.Id).Order());
         Assert.Contains(findings, f => f.Message == "api pulls docker.io/nginx:1.27");
+
+        // the autofix example: parses, asks with its fallback, and patches the CronJob's pod template
+        var fixExample = System.Text.RegularExpressions.Regex.Matches(markdown, "```yaml\n(.*?)```", System.Text.RegularExpressions.RegexOptions.Singleline)[1].Groups[1].Value;
+        var rule = Assert.Single(InsightRules.Parse(fixExample, "docs"));
+        var cron = Obj("""{"kind":"CronJob","metadata":{"name":"nightly","namespace":"shop"},"spec":{"jobTemplate":{"spec":{"template":{"spec":{"containers":[{"name":"job","image":"j:1"}]}}}}}}""");
+        var finding = Assert.Single(InsightEngine.Evaluate([rule], new InsightInput([cron], Now)));
+        Assert.Equal("500m", Assert.Single(InsightFixes.Inputs(finding)).Default);
+        Assert.Contains("\"cpu\":\"2\"", InsightFixes.PatchJson(finding, new Dictionary<string, string> { ["cpu"] = "2" }));
     }
 
     [Fact]
