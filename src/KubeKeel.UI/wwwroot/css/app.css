@@ -1,4 +1,4 @@
-﻿/*#if (SampleContent)*/
+/*#if (SampleContent)*/
 html, body {
     font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
 }
@@ -255,18 +255,18 @@ table.mini tbody tr:first-child td { border-top: none; }
 
 /* status colours, one set for the whole app (FluentUI's --error reads pinkish on the light theme). light-dark()
    picks by the color-scheme set on .kp-root from the app's theme. Status always comes with an icon (✗ ⚠ ✓) too. */
-:root, .kp-root { --kp-bad: #c50f1f; --kp-warn: #c25400; --kp-ok: #0e700e; } /* engines without light-dark() */
+:root, .kp-root { --kp-bad: #c50f1f; --kp-warn: #a16207; --kp-ok: #0e700e; } /* engines without light-dark() */
 @supports (color: light-dark(red, red)) {
     :root, .kp-root {
         --kp-bad: light-dark(#c50f1f, #ff6b6b);
-        --kp-warn: light-dark(#c25400, #ffaa44);
+        --kp-warn: light-dark(#a16207, #facc15);
         --kp-ok: light-dark(#0e700e, #6ccb5f);
     }
 }
 /* The dark values by class too (MainLayout sets kp-dark from the app's theme): light-dark() isn't in every web view
    the app runs in (older WebKitGTK and WKWebView), and there the light colours showed dark-on-dark. All three are
    over 5:1 on the dark theme's greys. */
-.kp-root.kp-dark { --kp-bad: #ff6b6b; --kp-warn: #ffaa44; --kp-ok: #6ccb5f; }
+.kp-root.kp-dark { --kp-bad: #ff6b6b; --kp-warn: #facc15; --kp-ok: #6ccb5f; }
 
 /* a filled "danger" button (Delete, Uninstall): white text needs a dark red behind it in either theme (the dark
    theme's --kp-bad is a light red, for text) */
@@ -291,3 +291,7 @@ a[data-kp-href] { cursor: pointer; }
 .kp-history-btn:hover:not(:disabled) { background: var(--neutral-fill-stealth-hover); }
 .kp-history-btn:focus-visible { outline: none; border-color: var(--accent-fill-rest); }
 .kp-history-btn:disabled { color: var(--neutral-foreground-hint); opacity: 0.45; cursor: default; }
+
+/* FluentDataGrid's table is a CSS grid: when it's taller than its rows (a short list, e.g. Problems only) the rows
+   would stretch to fill it, pushing the header down. Keep them at the top. */
+.kp-root .fluent-data-grid { align-content: start; }

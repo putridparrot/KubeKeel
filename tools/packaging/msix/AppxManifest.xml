@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Microsoft Store package (MSIX) for KubeKeel. build-msix.ps1 fills in $VERSION$ (a.b.c.0: the Store wants the
+  last part 0) and packs this with the win-x64 publish output and Assets/. The identity values are the ones Partner
+  Center gives for the reserved name (Product management → Product identity): they must match exactly.
+  runFullTrust: KubeKeel is an ordinary desktop app (it reads ~/.kube/config, writes ~/.kubekeel, and runs kubectl,
+  helm and cluster credential plugins); the Store asks for a reason for it at submission.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap rescap">
+
+  <Identity
+    Name="mtbsoftware.KubeKeel"
+    Publisher="CN=53CAFECD-C486-41BB-A459-7CC1D27FD85D"
+    Version="$VERSION$"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>KubeKeel</DisplayName>
+    <PublisherDisplayName>mtbsoftware</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>A desktop cockpit for Kubernetes: live views, Insights and one-click fixes, logs, Helm and diagnostics.</Description>
+  </Properties>
+
+  <Dependencies>
+    <!-- Windows 10 1809 and later: WebView2 (which the app's window uses) is part of Windows 11 and current Windows 10 -->
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-gb" />
+  </Resources>
+
+  <Applications>
+    <Application Id="KubeKeel" Executable="KubeKeel.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="KubeKeel"
+        Description="A desktop cockpit for Kubernetes"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

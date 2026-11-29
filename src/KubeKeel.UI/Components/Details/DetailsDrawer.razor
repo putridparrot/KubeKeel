@@ -12,6 +12,12 @@
         <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => ClipboardService.ToClipboardAsync(Item.Name))" Title="Copy name">
             <FluentIcon Value="@(new Icons.Regular.Size16.Copy())" />
         </FluentButton>
+        @if (OnToggleMaximized.HasDelegate)
+        {
+            <FluentButton Appearance="Appearance.Stealth" OnClick="OnToggleMaximized" Title="@(Maximized ? "Restore: show the list again" : "Maximise: the details across the whole page")">
+                <FluentIcon Value="@(Maximized ? (Icon)new Icons.Regular.Size16.ArrowMinimize() : new Icons.Regular.Size16.ArrowMaximize())" />
+            </FluentButton>
+        }
         <FluentButton Appearance="Appearance.Stealth" OnClick="OnClose" Title="Close (Esc)">
             <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" />
         </FluentButton>
@@ -158,6 +164,12 @@
 
     [Parameter] public bool MetricsAvailable { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
+
+    /// <summary>Shown across the whole page (the list hidden), to concentrate on the details.</summary>
+    [Parameter] public bool Maximized { get; set; }
+
+    /// <summary>Maximise or restore; without it, there's no button.</summary>
+    [Parameter] public EventCallback OnToggleMaximized { get; set; }
 
     /// <summary>The object no longer exists in the cluster (the list removed it).</summary>
     [Parameter] public bool Deleted { get; set; }

@@ -228,6 +228,14 @@
                             data-alt="Logs from two checkout pods merged into one live view, each line prefixed with its pod">
                         <b>Logs</b><span>Follow every pod matching a name, merged and colour-coded, live.</span>
                     </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="events" data-title="Events"
+                            data-alt="The Events page: recent warnings with their reason, object and message">
+                        <b>Events</b><span>The cluster's events, live: warnings first, each linking to its object.</span>
+                    </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="port-forwards" data-title="Port Forwards"
+                            data-alt="The Port Forwards page with a forward to the storefront Service running">
+                        <b>Port forwards</b><span>Every running forward, its traffic, and open or stop.</span>
+                    </button>
                     <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="helm" data-title="Helm Releases"
                             data-alt="A Helm release at revision 2 with a roll back button, tabs for resources, values, manifest, changes and history, and the chart's notes">
                         <b>Helm</b><span>Releases with history, values, manifests and diffs between revisions. Roll back in a click.</span>
@@ -326,7 +334,7 @@
 
     <footer class="site-footer">
         <span class="brand small"><svg class="logo" width="20" height="20" aria-hidden="true"><use href="#logo"/></svg> <span data-name>KubeKeel</span></span>
-        <span><a href="guide.html">User guide</a> · MIT licensed · <a data-repo="" href="https://github.com/putridparrot/KubeKeel" data-repo-text>github.com/putridparrot/KubeKeel</a></span>
+        <span><a href="guide.html">User guide</a> · <a href="privacy.html">Privacy</a> · MIT licensed · <a data-repo="" href="https://github.com/putridparrot/KubeKeel" data-repo-text>github.com/putridparrot/KubeKeel</a></span>
         <span class="muted">Kubernetes is a trademark of the Linux Foundation. <span data-name>KubeKeel</span> is an independent project.</span>
     </footer>
 </body>

@@ -104,6 +104,15 @@ const SITE = {
         });
     }
 
+    // paths in the user's home (~/.kubekeel, ~/.kube/config) as Windows writes them, for Windows visitors
+    if (/Windows/i.test(navigator.userAgent)) {
+        document.querySelectorAll("code").forEach(function (code) {
+            if (code.children.length === 0 && /^~\/\.kube/.test(code.textContent)) {
+                code.textContent = "%USERPROFILE%\\" + code.textContent.slice(2).replace(/\//g, "\\");
+            }
+        });
+    }
+
     // copy buttons on install commands
     document.querySelectorAll("button.copy").forEach(function (button) {
         button.addEventListener("click", async function () {

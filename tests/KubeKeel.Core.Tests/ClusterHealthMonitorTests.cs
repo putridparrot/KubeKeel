@@ -32,11 +32,23 @@ public class ClusterHealthMonitorTests
     [Fact]
     public async Task Watch_ChecksStraightAway_AndStopsOnNull()
     {
-        var api = new FakeKubeApi { OnGet = _ => Json("""{"gitVersion":"v1.30.0"}""") };
+        // the check runs on a background thread: held until the test has seen the state before it (on a fast machine
+        // an instant answer could otherwise land first, which made this flaky)
+        using var answer = new ManualResetEventSlim();
+        var api = new FakeKubeApi
+        {
+            OnGet = _ =>
+            {
+                answer.Wait(TimeSpan.FromSeconds(10));
+                return Json("""{"gitVersion":"v1.30.0"}""");
+            }
+        };
         await using var monitor = new ClusterHealthMonitor(_ => api);
 
         monitor.Watch("dev");
         Assert.Equal(("dev", ClusterHealthState.Unknown), (monitor.Current.Context, monitor.Current.State));
+
+        answer.Set(); // straight away: no waiting for the first interval
         await Eventually.TrueAsync(() => monitor.Current.State == ClusterHealthState.Connected);
 
         monitor.Watch(null);

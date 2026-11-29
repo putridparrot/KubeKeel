@@ -31,7 +31,8 @@ public sealed class UpdateService(ISettingsService settings)
         var checker = new UpdateChecker(Http, AppIdentity.Repository, AppIdentity.Version);
         while (true)
         {
-            var found = settings.Current.CheckForUpdates ? await checker.CheckAsync() : null;
+            // a Store install is updated by the Store: never check GitHub
+            var found = settings.Current.CheckForUpdates && !AppIdentity.IsStoreInstall ? await checker.CheckAsync() : null;
             if (found != Available)
             {
                 Available = found;

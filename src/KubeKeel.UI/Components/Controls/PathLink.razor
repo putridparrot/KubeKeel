@@ -1,0 +1,49 @@
+@inject IClipboardService Clipboard
+@inject IExternalBrowser Browser
+@inject StatusBarState StatusBar
+
+@*
+    A file or folder KubeKeel keeps (in ~/.kubekeel), shown as people on this system write it, with buttons to copy
+    its full path and open it (a file's folder) in the file manager.
+*@
+
+<span class="kp-path"><code>@AppIdentity.DisplayPath(Name)</code><button type="button" class="kp-path-button" @onclick="CopyAsync" @onclick:stopPropagation="true"
+        title="@($"Copy the full path: {FullPath}")" aria-label="Copy the path"><FluentIcon Value="@(new Icons.Regular.Size16.Copy())" Color="Color.Custom" CustomColor="currentColor" /></button><button
+        type="button" class="kp-path-button" @onclick="Open" @onclick:stopPropagation="true" title="@(IsFile ? "Show it in the file manager" : "Open the folder")"
+        aria-label="Open the folder"><FluentIcon Value="@(new Icons.Regular.Size16.FolderOpen())" Color="Color.Custom" CustomColor="currentColor" /></button></span>
+
+<style>
+    .kp-path { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+    .kp-path code { margin-right: 2px; }
+    .kp-path-button { border: 0; background: none; padding: 2px 3px; cursor: pointer; color: var(--neutral-foreground-hint); display: inline-flex; border-radius: 3px; }
+    .kp-path-button:hover { color: var(--neutral-foreground-rest); background: var(--neutral-fill-stealth-hover); }
+</style>
+
+@code {
+    /// <summary>The file or folder inside the data folder ("logs", "settings.json").</summary>
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+
+    private string FullPath => AppIdentity.DataFile(Name);
+
+    private bool IsFile => Path.HasExtension(Name);
+
+    private async Task CopyAsync()
+    {
+        await Clipboard.ToClipboardAsync(FullPath);
+        StatusBar.Post($"Copied {FullPath}");
+    }
+
+    private void Open()
+    {
+        try
+        {
+            var folder = IsFile ? Path.GetDirectoryName(FullPath)! : FullPath;
+            Directory.CreateDirectory(folder); // a folder of your own files may not exist yet
+            Browser.OpenFolder(folder);
+        }
+        catch (Exception e)
+        {
+            StatusBar.Post($"Couldn't open it: {e.Message}", success: false);
+        }
+    }
+}

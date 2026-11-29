@@ -6,7 +6,7 @@
 @inject ISettingsService Settings
 
 @* busy while the selected (just switched-to) cluster connects: a missing one can take a while to fail *@
-<ListComponent Title="Clusters" IsLoading="@_loading" IsBusy="@Connecting" Selected="@_selected?.Context" IsCluster="true" OnRefresh="ReloadAsync">
+<ListComponent Title="Clusters" IsLoading="@_loading" IsBusy="@Connecting" Selected="@_selected?.Context" IsCluster="true" OnRefresh="ReloadAsync" RefreshTitle="Read the kubeconfig again (after adding or changing contexts)">
     <ChildContent>
         @foreach (var error in ClusterManager.LastLoad.Errors)
         {
@@ -60,7 +60,7 @@
                     <button class="cluster-protect @(isProtected ? "on" : "")" @onclick="@(() => ToggleProtected(name))" @onclick:stopPropagation="true"
                             aria-pressed="@isProtected"
                             title="@(isProtected ? $"{name} is protected: KubeKeel won't change anything there until you allow it (header). Click to unprotect." : $"Protect {name} (production, say): KubeKeel won't change anything there until you allow it for a while.")">
-                        @(isProtected ? "🔒" : "🔓")
+                        <FluentIcon Value="@(isProtected ? (Icon)new Icons.Filled.Size16.LockClosed() : new Icons.Regular.Size16.LockOpen())" Color="Color.Custom" CustomColor="@(isProtected ? "var(--kp-bad)" : "currentColor")" />
                     </button>
                 </TemplateColumn>
             </ChildContent>        </FluentDataGrid>
@@ -68,11 +68,10 @@
 </ListComponent>
 
 <style>
-    .cluster-protect { border: 0; background: none; cursor: pointer; font-size: 14px; opacity: .45; }
-    .cluster-protect.on { opacity: 1; }
-    .highlight-row {
-        font-weight: bold;
-    }
+    .cluster-protect { border: 0; background: none; cursor: pointer; padding: 2px 4px; color: var(--neutral-foreground-hint); display: inline-flex; }
+    .cluster-protect:hover { color: var(--neutral-foreground-rest); }
+
+    .highlight-row { background: var(--neutral-fill-secondary-rest); }
 </style>
 
 @code {

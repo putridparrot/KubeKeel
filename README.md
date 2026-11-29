@@ -1,5 +1,7 @@
 [![KubeKeel Build](https://github.com/putridparrot/KubeKeel/actions/workflows/dotnet-desktop.yml/badge.svg?branch=main)](https://github.com/putridparrot/KubeKeel/actions/workflows/dotnet-desktop.yml)
 
+**This project is currently maintained by a single developer. Issues and feature requests are welcome, but pull requests are not currently being accepted**
+
 # KubeKeel
 
 A fast desktop cockpit for Kubernetes, for Windows, macOS and Linux. It watches every resource live, puts what's

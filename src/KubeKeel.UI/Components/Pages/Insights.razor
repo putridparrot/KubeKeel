@@ -202,7 +202,7 @@
     }
     <div>
         @Rules.Enabled.Count rules (@Rules.All.Count(r => r.Source != "built-in") yours). Add your own as .yaml files in
-        <code>@InsightRulesService.DisplayFolder</code> (see docs/insights-rules.md).
+        <PathLink Name="insights" /> (see docs/insights-rules.md).
         <button class="in-link" @onclick="ReloadRulesAsync">Reload rules</button>
     </div>
     @if (_scan is not null)

@@ -1,4 +1,4 @@
-﻿@inherits LayoutComponentBase
+@inherits LayoutComponentBase
 @implements IDisposable
 @inject ISettingsService Settings
 @inject ThemeState Theme
@@ -79,7 +79,26 @@
         if (new Uri(Navigation.Uri).AbsolutePath.TrimEnd('/') == string.Empty
             && !string.IsNullOrEmpty(context) && ClusterManager.Contexts.Any(c => c.Name == context))
         {
-            Navigation.NavigateTo("/overview", replace: true);
+            // or the page last shown, if that's what the user prefers (Settings)
+            var last = Settings.Current.OpenLastPage ? Settings.Current.LastPage : null;
+            Navigation.NavigateTo(string.IsNullOrEmpty(last) || last == "/" ? "/overview" : last, replace: true);
+        }
+
+        Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    // the page shown, kept for "open the last page" on the next start (only while that's on: no writes otherwise)
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+    {
+        if (!Settings.Current.OpenLastPage)
+        {
+            return;
+        }
+
+        var page = "/" + Navigation.ToBaseRelativePath(e.Location);
+        if (page != "/" && page != Settings.Current.LastPage)
+        {
+            Settings.Update(s => s with { LastPage = page });
         }
     }
 
@@ -164,6 +183,7 @@
 
     public void Dispose()
     {
+        Navigation.LocationChanged -= OnLocationChanged;
         Settings.Changed -= OnSettingsChanged;
         Commands.SettingsRequested -= OnSettingsRequested;
         _self?.Dispose();

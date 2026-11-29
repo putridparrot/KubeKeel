@@ -26,7 +26,7 @@
         }
     </select>
     <FilterBox Placeholder="Filter by object or verb" OnChanged="@(q => { _filter = q; StateHasChanged(); })" />
-    <span class="ch-hint">Kept in <code>@AppIdentity.DisplayPath("changes.jsonl")</code>, the last @ChangeLog.MaxEntries. Secrets' contents are never written to it.</span>
+    <span class="ch-hint">Kept in <PathLink Name="changes.jsonl" />, the last @ChangeLog.MaxEntries. Secrets' contents are never written to it.</span>
     <span class="kp-spacer"></span>
     @if (Log.Entries.Count > 0)
     {
