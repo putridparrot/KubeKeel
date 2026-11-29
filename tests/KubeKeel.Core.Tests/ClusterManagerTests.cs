@@ -19,6 +19,33 @@ public class ClusterManagerTests
     }
 
     [Fact]
+    public async Task Requests_GiveUpConnectingAfterTheConnectTimeout()
+    {
+        // a listener that's there to connect to: only the (zero) timeout can make the connect fail
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+            using var temp = new TempKubeConfig();
+            var path = temp.Write("config", TempKubeConfig.SingleContext("dev", "c", "u", $"https://127.0.0.1:{port}"));
+            var asked = 0;
+            using var manager = new ClusterManager([path], () => { asked++; return TimeSpan.Zero; });
+
+            var error = await Assert.ThrowsAnyAsync<Exception>(() => manager.GetConnection("dev").Api.GetAsync("/api/v1"));
+
+            Assert.True(asked > 0, "the connect timeout should be read for each connection attempt");
+            Assert.Contains("Couldn't reach 127.0.0.1", Flatten(error));
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    private static string Flatten(Exception e) => e.InnerException is null ? e.Message : e.Message + " | " + Flatten(e.InnerException);
+
+    [Fact]
     public void GetConnection_IsSharedForTheSameContext()
     {
         using var temp = new TempKubeConfig();

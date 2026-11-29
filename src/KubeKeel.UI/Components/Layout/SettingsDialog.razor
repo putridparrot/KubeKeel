@@ -45,6 +45,17 @@
         </section>
 
         <section class="setting">
+            <label class="setting-name" for="kp-connect-timeout">Connect timeout: @ConnectSeconds s</label>
+            @* saved on release (onchange), shown while dragging (oninput) *@
+            <input id="kp-connect-timeout" type="range" class="setting-range"
+                   min="@AppSettings.MinConnectTimeoutSeconds" max="@AppSettings.MaxConnectTimeoutSeconds" step="1"
+                   value="@ConnectSeconds"
+                   @oninput="@(e => _dragSeconds = ParseSeconds(e.Value))"
+                   @onchange="@(e => SaveConnectTimeout(e.Value))" />
+            <div class="setting-hint">How long to wait to reach a cluster before saying it can't be reached. Lower fails faster on a missing cluster; raise it for slow VPNs. Requests to a connected cluster aren't affected.</div>
+        </section>
+
+        <section class="setting">
             <label class="setting-name" for="kp-terminal">Terminal</label>
             <select id="kp-terminal" class="kp-select" value="@TerminalChoice" @onchange="@(e => Settings.Update(s => s with { Terminal = e.Value?.ToString() ?? "auto" }))">
                 @foreach (var (value, label) in Terminals.Choices)
@@ -80,6 +91,7 @@
     .setting { display: flex; flex-direction: column; gap: 6px; }
     .setting-name { font-weight: 600; }
     .setting-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .setting-range { width: 100%; accent-color: var(--accent-fill-rest); }
 </style>
 
 @code {
@@ -93,6 +105,23 @@
     private static string CustomExample => OperatingSystem.IsWindows()
         ? "\"C:\\Program Files\\Alacritty\\alacritty.exe\" --title {title}"
         : OperatingSystem.IsMacOS() ? "open -na Alacritty --args --title {title}" : "kitty --title {title}";
+
+    private int? _dragSeconds;
+
+    private int ConnectSeconds => _dragSeconds ?? (int)Current.ConnectTimeout.TotalSeconds;
+
+    private static int? ParseSeconds(object? value) => int.TryParse(value?.ToString(), out var seconds)
+        ? Math.Clamp(seconds, AppSettings.MinConnectTimeoutSeconds, AppSettings.MaxConnectTimeoutSeconds)
+        : null;
+
+    private void SaveConnectTimeout(object? value)
+    {
+        _dragSeconds = null;
+        if (ParseSeconds(value) is { } seconds)
+        {
+            Settings.Update(s => s with { ConnectTimeoutSeconds = seconds });
+        }
+    }
 
     private Task Close() => OnClose.InvokeAsync();
 

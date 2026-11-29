@@ -54,6 +54,19 @@ public sealed record AppSettings
     /// </summary>
     public string? LastContext { get; init; }
 
+    public const int MinConnectTimeoutSeconds = 2;
+    public const int MaxConnectTimeoutSeconds = 120;
+
+    /// <summary>
+    /// How long to wait to reach a cluster's API server before giving up (e.g. a missing or switched-off cluster).
+    /// Only the connection itself: slow requests and long-running watches on a reachable cluster aren't cut short.
+    /// </summary>
+    public int ConnectTimeoutSeconds { get; init; } = 10;
+
+    /// <summary><see cref="ConnectTimeoutSeconds"/>, kept within the allowed range (the file may be hand-edited).</summary>
+    [JsonIgnore]
+    public TimeSpan ConnectTimeout => TimeSpan.FromSeconds(Math.Clamp(ConnectTimeoutSeconds, MinConnectTimeoutSeconds, MaxConnectTimeoutSeconds));
+
     // records compare dictionaries by reference; compare the namespaces by content so "no change" is detected
     public bool Equals(AppSettings? other) =>
         other is not null &&
@@ -65,6 +78,7 @@ public sealed record AppSettings
         Terminal == other.Terminal &&
         TerminalCommand == other.TerminalCommand &&
         LastContext == other.LastContext &&
+        ConnectTimeoutSeconds == other.ConnectTimeoutSeconds &&
         Namespaces.Count == other.Namespaces.Count &&
         Namespaces.All(p => other.Namespaces.TryGetValue(p.Key, out var value) && value == p.Value);
 
