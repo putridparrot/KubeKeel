@@ -77,7 +77,7 @@ public sealed record WatchEvent(string Type, JsonElement Object)
     public const string Error = "ERROR";
 }
 
-public sealed class KubeApiException(HttpStatusCode statusCode, string message, string? reason = null)
+public class KubeApiException(HttpStatusCode statusCode, string message, string? reason = null)
     : Exception(message)
 {
     public HttpStatusCode StatusCode { get; } = statusCode;

@@ -72,6 +72,9 @@ public sealed class ResourceWatcher : IAsyncDisposable
     private readonly TimeSpan _pollInterval;
     private readonly TimeSpan _unavailableRetry;
 
+    /// <summary>How often a watch refused for sign-in (401) tries again: soon after the user has signed in again.</summary>
+    public TimeSpan SignInRetry { get; init; } = TimeSpan.FromSeconds(30);
+
     // Metrics come from an add-on (metrics-server) behind the API server: when it isn't running or isn't ready, its
     // types answer 503 (or 404), and that's not a dropped connection to hurry back from. Only metrics: a 503 from a
     // core type is more likely a momentary overload, which the normal backoff handles.
@@ -197,13 +200,14 @@ public sealed class ResourceWatcher : IAsyncDisposable
             }
             catch (KubeApiException e) when (e.IsDenied)
             {
-                // no permission: asking again won't change that, so wait for an explicit Resync (or stop) instead of
-                // retrying in a loop
+                // 403, no permission: asking again won't change that, so wait for an explicit Resync (or stop) instead
+                // of retrying in a loop. 401, not signed in (an expired cloud login, a credential plugin failing): that
+                // changes when the user signs in again (az login...), so try again now and then
                 needList = true;
                 SetStatus(WatcherStatus.Denied, e.Message);
                 try
                 {
-                    await Task.Delay(Timeout.Infinite, iteration.Token);
+                    await Task.Delay(e.StatusCode == System.Net.HttpStatusCode.Unauthorized ? SignInRetry : Timeout.InfiniteTimeSpan, iteration.Token);
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested)
                 {

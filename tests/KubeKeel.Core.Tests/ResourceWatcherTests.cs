@@ -191,6 +191,25 @@ public class ResourceWatcherTests
     }
 
     [Fact]
+    public async Task NotSignedIn_ReportsDenied_ButTriesAgain_SoSigningInBringsItBack()
+    {
+        var signedIn = false;
+        var api = new FakeKubeApi
+        {
+            OnGet = _ => signedIn ? List("100", null, Pod("a")) : throw new KubeApiException(HttpStatusCode.Unauthorized, "Sign in to Azure again (az login)")
+        };
+        await using var watcher = new ResourceWatcher(() => api, Pods, null, backoff: _ => TimeSpan.Zero) { SignInRetry = TimeSpan.FromMilliseconds(100) };
+
+        watcher.Start();
+        await Eventually.TrueAsync(() => watcher.Status == WatcherStatus.Denied);
+        Assert.Equal("Sign in to Azure again (az login)", watcher.LastError);
+
+        signedIn = true; // az login, in a terminal: no refresh needed
+        await api.NextWatchAsync();
+        Assert.Equal(WatcherStatus.Synced, watcher.Status);
+    }
+
+    [Fact]
     public async Task MetricsServiceUnavailable_ReportsUnavailableAndWaitsBeforeCheckingAgain()
     {
         var podMetrics = new ResourceType

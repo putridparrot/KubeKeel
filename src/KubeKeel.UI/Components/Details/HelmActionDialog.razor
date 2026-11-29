@@ -1,6 +1,8 @@
 @using KubeKeel.Helm
 @inject HelmCli Helm
 @inject StatusBarState StatusBar
+@inject KubeKeel.Clusters.ChangeGuard Guard
+@inject KubeKeel.Changes.ChangeLog ChangeLog
 
 @* Confirms and runs a Helm release change through the helm CLI: roll back to a revision, or uninstall. *@
 <div class="action-backdrop" @onclick="CloseAsync">
@@ -90,9 +92,17 @@
 
     private async Task RunAsync(bool dryRun)
     {
-        _busy = true;
         _dryRun = dryRun;
         _result = null;
+
+        // helm runs outside KubeKeel's API client, so the protected-context guard is checked here
+        if (!dryRun && !Guard.IsAllowed(ContextName))
+        {
+            _result = new HelmResult(false, "", new KubeKeel.Clusters.ProtectedContextException(ContextName, IsUninstall ? "uninstall releases" : "roll back releases").Message);
+            return;
+        }
+
+        _busy = true;
         try
         {
             _result = await Helm.RunAsync(Args(dryRun));
@@ -105,6 +115,8 @@
         if (!dryRun && _result.Success)
         {
             _changed = true;
+            ChangeLog.Record(ContextName, IsUninstall ? "helm uninstall" : "helm rollback",
+                $"{Release.Namespace}/{Release.Name}{(IsUninstall ? "" : $" to revision {Revision}")}", null, HelmCli.Display(Args(false)), null, null);
             StatusBar.Post(IsUninstall ? $"Uninstalled {Release.Name}" : $"Rolled back {Release.Name} to revision {Revision}");
             await CloseAsync();
         }

@@ -1,0 +1,219 @@
+@page "/changes"
+@implements IDisposable
+@inject KubeKeel.Changes.ChangeLog Log
+@inject IClusterManager ClusterManager
+@inject IKubernetesClientService KubernetesClientService
+@inject ApplyYamlDraft Draft
+@inject NavigationManager Navigation
+@inject StatusBarState StatusBar
+@using KubeKeel.Changes
+@using System.Text.Json
+
+@*
+    The change log: everything KubeKeel has changed in any cluster (patches, creates, deletes, helm rollbacks),
+    newest first, kept in ~/.kubekeel/changes.jsonl. Each shows what was sent and the object as it was before;
+    a merge patch can be undone, and anything with a "before" can be opened in Apply YAML to put back by hand.
+*@
+
+<PageHeading>Change log</PageHeading>
+
+<div class="ch-toolbar">
+    <select class="kp-select" @bind="_contextFilter" aria-label="Context">
+        <option value="">Every context</option>
+        @foreach (var context in Log.Entries.Select(e => e.Context).Distinct().Order())
+        {
+            <option value="@context">@context</option>
+        }
+    </select>
+    <FilterBox Placeholder="Filter by object or verb" OnChanged="@(q => { _filter = q; StateHasChanged(); })" />
+    <span class="ch-hint">Kept in <code>@AppIdentity.DisplayPath("changes.jsonl")</code>, the last @ChangeLog.MaxEntries. Secrets' contents are never written to it.</span>
+    <span class="kp-spacer"></span>
+    @if (Log.Entries.Count > 0)
+    {
+        <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => _confirmClear = true)">Clear…</FluentButton>
+    }
+</div>
+
+@if (_confirmClear)
+{
+    <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">
+        Forget all @Log.Entries.Count recorded changes? (Nothing in the clusters changes.)
+        <button class="ch-link" @onclick="@(() => { Log.Clear(); _confirmClear = false; })">Clear the log</button>
+        <button class="ch-link" @onclick="@(() => _confirmClear = false)">Keep it</button>
+    </FluentMessageBar>
+}
+
+@if (_message is not null)
+{
+    <FluentMessageBar Intent="@(_messageOk ? MessageIntent.Success : MessageIntent.Error)" AllowDismiss="true" OnDismissed="@(() => _message = null)">@_message</FluentMessageBar>
+}
+
+@{ var entries = Visible().ToList(); }
+@if (entries.Count == 0)
+{
+    <div class="ch-empty">@(Log.Entries.Count == 0 ? "KubeKeel hasn't changed anything yet. Every patch, create, delete and Helm rollback it makes is listed here." : "Nothing matches.")</div>
+}
+else
+{
+    <table class="mini ch-table">
+        <thead><tr><th>When</th><th>Context</th><th>Change</th><th></th></tr></thead>
+        <tbody>
+            @foreach (var e in entries.Take(_shown))
+            {
+                var open = _open == e.Id;
+                <tr class="@(e.UndoneAt is not null ? "ch-undone" : "")" @onclick="@(() => _open = open ? null : e.Id)" title="Show what was sent, and what it was before">
+                    <td class="ch-when" title="@e.Time.ToLocalTime().ToString("G")">@e.Time.ToLocalTime().ToString("dd MMM HH:mm:ss")</td>
+                    <td>@e.Context</td>
+                    <td>@e.What@(e.UndoneAt is not null ? " (undone)" : "")</td>
+                    <td class="ch-actions" @onclick:stopPropagation="true">
+                        @if (e.Undo is not null && e.UndoneAt is null)
+                        {
+                            <button class="ch-link" @onclick="@(() => UndoAsync(e))" disabled="@_busy" title="Put back the values it changed, as they were just before">Undo</button>
+                        }
+                        @if (Restorable(e) is not null)
+                        {
+                            <button class="ch-link" @onclick="@(() => OpenBefore(e))" title="Open the object as it was before, in Apply YAML, to review and apply">Old version…</button>
+                        }
+                    </td>
+                </tr>
+                @if (open)
+                {
+                    <tr class="ch-detail">
+                        <td colspan="4">
+                            <div class="ch-detail-grid">
+                                <div>
+                                    <div class="ch-label">Sent (@(e.ContentType ?? e.Verb))</div>
+                                    <pre>@(e.Body is null ? "(not kept: a Secret's contents, or nothing sent)" : Pretty(e.Body))</pre>
+                                </div>
+                                <div>
+                                    <div class="ch-label">Before</div>
+                                    <pre>@(e.Before is null ? "(nothing: it's new, a Secret, or couldn't be read)" : Yaml(e.Before))</pre>
+                                </div>
+                            </div>
+                            <div class="ch-label">@e.Path</div>
+                        </td>
+                    </tr>
+                }
+            }
+        </tbody>
+    </table>
+    @if (entries.Count > _shown)
+    {
+        <button class="ch-link" @onclick="@(() => _shown += 100)">Show more (@(entries.Count - _shown) older)</button>
+    }
+}
+
+<style>
+    .ch-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+    .ch-toolbar select { width: 220px; }
+    .ch-hint, .ch-label, .ch-when { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .ch-empty { color: var(--neutral-foreground-hint); padding: 12px 0; }
+    .ch-table { width: 100%; }
+    .ch-table tbody tr:not(.ch-detail) { cursor: pointer; }
+    .ch-table tbody tr:not(.ch-detail):hover { background: var(--neutral-fill-stealth-hover); }
+    .ch-undone td { color: var(--neutral-foreground-hint); text-decoration: line-through; }
+    .ch-undone td.ch-actions { text-decoration: none; }
+    .ch-actions { white-space: nowrap; text-align: right; }
+    .ch-link { border: 0; background: none; padding: 0 0 0 8px; color: var(--accent-foreground-rest); cursor: pointer; font: inherit; font-size: 12px; }
+    .ch-detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .ch-detail pre { margin: 2px 0 6px; padding: 8px; max-height: 320px; overflow: auto; font-size: 12px; background: var(--neutral-fill-secondary-rest); border-radius: 4px; }
+</style>
+
+@code {
+    private string _contextFilter = "";
+    private string _filter = "";
+    private string? _open;
+    private int _shown = 100;
+    private bool _busy;
+    private bool _confirmClear;
+    private string? _message;
+    private bool _messageOk;
+
+    protected override void OnInitialized()
+    {
+        _contextFilter = KubernetesClientService.GetCurrentContext() is { Length: > 0 } c && Log.Entries.Any(e => e.Context == c) ? c : "";
+        Log.Changed += OnLogChanged;
+    }
+
+    private void OnLogChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
+
+    private IEnumerable<ChangeEntry> Visible() =>
+        Log.Entries.Where(e => (_contextFilter.Length == 0 || e.Context == _contextFilter)
+                               && (_filter.Length == 0 || e.What.Contains(_filter, StringComparison.OrdinalIgnoreCase)));
+
+    private async Task UndoAsync(ChangeEntry entry)
+    {
+        _busy = true;
+        try
+        {
+            // through the guarded API: a protected context has to be unlocked to undo too; the undo is logged as well
+            await ClusterManager.GetConnection(entry.Context).Api.PatchAsync(entry.Path.Split('?')[0], entry.ContentType!, entry.Undo!);
+            Log.MarkUndone(entry.Id);
+            (_message, _messageOk) = ($"Undone: {entry.What}.", true);
+        }
+        catch (Exception e)
+        {
+            (_message, _messageOk) = ($"Couldn't undo {entry.What}: {e.Message}", false);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>The object as it was, without what the server owns (so Apply YAML can put it back): null when there's no "before".</summary>
+    private static string? Restorable(ChangeEntry entry)
+    {
+        if (entry.Before is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var node = System.Text.Json.Nodes.JsonNode.Parse(entry.Before)!.AsObject();
+            node.Remove("status");
+            if (node["metadata"] is System.Text.Json.Nodes.JsonObject meta)
+            {
+                foreach (var key in new[] { "uid", "resourceVersion", "creationTimestamp", "generation", "managedFields", "selfLink" })
+                {
+                    meta.Remove(key);
+                }
+            }
+
+            return Yaml(node.ToJsonString());
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private void OpenBefore(ChangeEntry entry)
+    {
+        if (Restorable(entry) is { } yaml)
+        {
+            Draft.Set($"# {entry.What} ({entry.Context}, {entry.Time.ToLocalTime():g}): the object as it was before.\n" +
+                      "# Check the context before applying: Apply YAML applies to the current one.\n" + yaml, "Old version");
+            Navigation.NavigateTo("/apply");
+        }
+    }
+
+    private static string Yaml(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return KubeObject.YamlOf(doc.RootElement);
+        }
+        catch (JsonException)
+        {
+            return json;
+        }
+    }
+
+    // JSON bodies as YAML; YAML (server-side apply) as it is
+    private static string Pretty(string body) => body.TrimStart().StartsWith('{') || body.TrimStart().StartsWith('[') ? Yaml(body) : body;
+
+    public void Dispose() => Log.Changed -= OnLogChanged;
+}

@@ -22,10 +22,21 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IClipboardService, ClipboardService>();
         services.AddScoped<ITooltipService, TooltipService>();
         // one kubeconfig + connection pool for the whole app; the typed service tracks the "active" context
+        // every change to a cluster goes through GuardedKubeApi: refused for protected contexts (until unlocked) and
+        // recorded in the change log (~/.kubekeel/changes.jsonl)
+        services.AddSingleton(sp =>
+        {
+            var settings = sp.GetRequiredService<ISettingsService>();
+            return new KubeKeel.Clusters.ChangeGuard(() => settings.Current.ProtectedContexts);
+        });
+        services.AddSingleton(_ => new KubeKeel.Changes.ChangeLog(AppIdentity.DataFile("changes.jsonl")));
         services.AddSingleton<IClusterManager>(sp =>
         {
             var settings = sp.GetRequiredService<ISettingsService>();
-            return new ClusterManager(connectTimeout: () => settings.Current.ConnectTimeout);
+            var guard = sp.GetRequiredService<KubeKeel.Clusters.ChangeGuard>();
+            var log = sp.GetRequiredService<KubeKeel.Changes.ChangeLog>();
+            return new ClusterManager(connectTimeout: () => settings.Current.ConnectTimeout,
+                wrapApi: (context, api) => new KubeKeel.Api.GuardedKubeApi(context, api, guard, log));
         });
         services.AddScoped<IKubernetesClientService, KubernetesClientService>();
 
