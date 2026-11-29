@@ -63,6 +63,12 @@ public sealed record AppSettings
     /// </summary>
     public int ConnectTimeoutSeconds { get; init; } = 10;
 
+    /// <summary>The image for debug shells (a pod's Debug tab, a node's Shell tab): "busybox", "alpine" or "custom".</summary>
+    public string DebugImage { get; init; } = "busybox";
+
+    /// <summary>With DebugImage = "custom": the image reference (e.g. from your own registry, ideally pinned by @sha256: digest).</summary>
+    public string? DebugImageCustom { get; init; }
+
     /// <summary><see cref="ConnectTimeoutSeconds"/>, kept within the allowed range (the file may be hand-edited).</summary>
     [JsonIgnore]
     public TimeSpan ConnectTimeout => TimeSpan.FromSeconds(Math.Clamp(ConnectTimeoutSeconds, MinConnectTimeoutSeconds, MaxConnectTimeoutSeconds));
@@ -79,6 +85,8 @@ public sealed record AppSettings
         TerminalCommand == other.TerminalCommand &&
         LastContext == other.LastContext &&
         ConnectTimeoutSeconds == other.ConnectTimeoutSeconds &&
+        DebugImage == other.DebugImage &&
+        DebugImageCustom == other.DebugImageCustom &&
         Namespaces.Count == other.Namespaces.Count &&
         Namespaces.All(p => other.Namespaces.TryGetValue(p.Key, out var value) && value == p.Value);
 

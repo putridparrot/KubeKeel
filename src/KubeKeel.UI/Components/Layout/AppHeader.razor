@@ -5,6 +5,7 @@
 @inject ITerminalLauncher Terminals
 @inject StatusBarState StatusBar
 @inject PortForwardManager PortForwards
+@inject AppCommands Commands
 
 <header class="kp-header">
     <a class="kp-brand" href="/" title="Clusters">
@@ -104,8 +105,12 @@
         Settings.Changed += OnChanged;
         KubernetesClientService.ContextChanged += OnChanged;
         PortForwards.Changed += OnChanged;
+        Commands.TerminalRequested += OnTerminalRequested;
         Read();
     }
+
+    // "Open a terminal" from the command palette: the same as the header's button
+    private void OnTerminalRequested(object? sender, EventArgs e) => InvokeAsync(OpenTerminal);
 
     private int _forwards;
 
@@ -170,5 +175,6 @@
         Settings.Changed -= OnChanged;
         KubernetesClientService.ContextChanged -= OnChanged;
         PortForwards.Changed -= OnChanged;
+        Commands.TerminalRequested -= OnTerminalRequested;
     }
 }

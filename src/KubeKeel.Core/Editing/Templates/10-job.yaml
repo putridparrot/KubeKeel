@@ -1,0 +1,16 @@
+# title: Job
+# description: Runs a pod to completion, retrying on failure
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: my-job
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 3600   # clean up an hour after it finishes
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: job
+          image: busybox:1.37
+          command: [ "sh", "-c", "echo hello from the job" ]

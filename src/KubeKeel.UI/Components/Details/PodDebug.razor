@@ -1,0 +1,79 @@
+@using KubeKeel.Debugging
+@inject IClusterManager ClusterManager
+@inject KubeKeel.Actions.PermissionChecker Permissions
+
+@* A pod's Debug tab: an ephemeral debug container beside one of its containers (kubectl debug -it --target) *@
+<DebugShell ContextName="@ContextName" Start="StartAsync" StartLabel="Start debug container" CanStartOptions="@(IsRunning && _target is not null)">
+    <Intro>
+        @if (!IsRunning)
+        {
+            <span class="debug-warn">The pod is @(Item.GetString("status", "phase") ?? "not running"): a debug container needs a running pod.</span>
+        }
+        else
+        {
+            <span>
+                Adds a <strong>debug container</strong> to @Item.Name, sharing the chosen container's processes: see them with
+                <code>ps</code>, and its files under <code>/proc/1/root</code>. Useful when the app's image has no shell (distroless) or no tools.
+                The container can't be removed afterwards; it goes when the pod does.
+            </span>
+        }
+    </Intro>
+    <Options>
+        @if (_containers.Count > 0)
+        {
+            <label class="debug-field">
+                <span>Alongside container</span>
+                <select class="kp-select" value="@_target" @onchange="@(e => _target = e.Value as string)" aria-label="Container to debug">
+                    @foreach (var container in _containers)
+                    {
+                        <option value="@container">@container</option>
+                    }
+                </select>
+            </label>
+        }
+    </Options>
+</DebugShell>
+
+<style>
+    .debug-warn { color: var(--kp-warn); }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    private List<string> _containers = [];
+    private string? _target;
+
+    private bool IsRunning => Item.GetString("status", "phase") == "Running";
+
+    protected override void OnParametersSet()
+    {
+        _containers = Item.GetArray("spec", "containers")
+            .Select(c => c.TryGetProperty("name", out var name) ? name.GetString() : null)
+            .OfType<string>()
+            .ToList();
+        if (_target is null || !_containers.Contains(_target))
+        {
+            _target = Item.Annotations.TryGetValue("kubectl.kubernetes.io/default-container", out var preferred) && _containers.Contains(preferred)
+                ? preferred
+                : _containers.FirstOrDefault();
+        }
+    }
+
+    private async Task<DebugShell.DebugTarget> StartAsync(string image, IProgress<string> progress, CancellationToken cancellationToken)
+    {
+        var ns = Item.Namespace ?? "default";
+        var api = ClusterManager.GetConnection(ContextName).Api;
+
+        var permission = new KubeKeel.Actions.Permission("patch", "", "pods", "ephemeralcontainers", ns, Item.Name);
+        if (await Permissions.CanAsync(ContextName, api, permission) == false)
+        {
+            throw new InvalidOperationException($"You're not allowed to add debug containers here ({permission.Label} in {ns}). Check with: {permission.Kubectl}");
+        }
+
+        var name = await DebugPods.StartEphemeralAsync(api, ns, Item.Name, image, _target, progress, cancellationToken: cancellationToken);
+        return new DebugShell.DebugTarget(ns, Item.Name, name, null, Delete: false,
+            $"Debug container {name} ({image}) in {Item.Name}, alongside {_target}. It stays until the pod goes.");
+    }
+}

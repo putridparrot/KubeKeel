@@ -12,4 +12,9 @@
     <PackageReference Include="PutridParrot.Results" Version="1.0.0-alpha" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Apply YAML's starter manifests (YamlTemplates); add a file here to add a template -->
+    <EmbeddedResource Include="Editing\Templates\*.yaml" LogicalName="KubeKeel.Templates.%(Filename)%(Extension)" />
+  </ItemGroup>
+
 </Project>

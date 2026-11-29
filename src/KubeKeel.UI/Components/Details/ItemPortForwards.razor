@@ -11,7 +11,9 @@
         @foreach (var forward in Matching)
         {
             <div class="item-forward">
-                <span class="dot @(forward.LastError is null ? "ok" : "warn")" title="@(forward.LastError ?? "Listening")">●</span>
+                @* a CSS dot (as in the status bar): a "●" glyph sits on the text baseline, off-centre beside the URL *@
+                <span class="kp-dot @(forward.LastError is null ? "ok" : "warn")" title="@(forward.LastError ?? "Listening")"
+                      role="img" aria-label="@(forward.LastError is null ? "Listening" : "Last connection failed")"></span>
                 <span class="mono">@forward.Url</span>
                 <span>→ @forward.Request.RemotePort@(forward.LastPod is null ? "" : $" ({forward.LastPod})")</span>
                 @if (forward.LastError is not null)
@@ -36,8 +38,7 @@
     .item-forwards { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
     .item-forward { display: flex; align-items: center; gap: 6px; }
     .item-forward .mono { font-family: Consolas, "Cascadia Mono", Menlo, monospace; }
-    .item-forward .dot.ok { color: var(--kp-ok); }
-    .item-forward .dot.warn, .item-forward .warn { color: var(--kp-warn); font-size: 12px; }
+    .item-forward .warn { color: var(--kp-warn); font-size: 12px; }
 </style>
 
 @code {

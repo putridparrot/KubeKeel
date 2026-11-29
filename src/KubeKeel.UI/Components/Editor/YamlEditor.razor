@@ -4,7 +4,7 @@
 @inject ThemeState Theme
 
 <StandaloneCodeEditor @ref="_editor" Id="@_id" CssClass="yaml-editor" ConstructionOptions="Options"
-                      OnDidChangeModelContent="OnContentChanged" />
+                      OnDidChangeModelContent="OnContentChanged" OnDidInit="@(() => _ready.TrySetResult())" />
 
 <style>
     .yaml-editor {
@@ -79,6 +79,38 @@
     }
 
     public async Task<string> GetValueAsync() => _editor is null ? Value : await _editor.GetValue();
+
+    /// <summary>Replaces all the text as an edit, so Ctrl+Z brings the old text back (SetValue clears the undo history).</summary>
+    public Task ReplaceAllAsync(string text) => EditAsync(text, append: false);
+
+    /// <summary>Adds <paramref name="text"/> at the end as an edit (undoable), and scrolls to it.</summary>
+    public Task AppendAsync(string text) => EditAsync(text, append: true);
+
+    // Monaco starts asynchronously: an edit asked for straight after the page renders (e.g. a ?template= link) waits
+    // for it rather than being dropped
+    private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private async Task EditAsync(string text, bool append)
+    {
+        if (await Task.WhenAny(_ready.Task, Task.Delay(TimeSpan.FromSeconds(10))) != _ready.Task || _editor is null)
+        {
+            return;
+        }
+
+        var model = await _editor.GetModel();
+        var all = await model.GetFullModelRange();
+        var range = append
+            ? new BlazorMonaco.Range(all.EndLineNumber, all.EndColumn, all.EndLineNumber, all.EndColumn)
+            : all;
+
+        await _editor.PushUndoStop();
+        await _editor.ExecuteEdits("kubekeel", [new IdentifiedSingleEditOperation { Range = range, Text = text, ForceMoveMarkers = true }],
+            (List<BlazorMonaco.Selection>?)null);
+        await _editor.PushUndoStop();
+
+        await _editor.RevealLineInCenter(append ? all.EndLineNumber + 1 : 1);
+        await _editor.Focus();
+    }
 
     private async Task OnContentChanged(ModelContentChangedEvent _)
     {

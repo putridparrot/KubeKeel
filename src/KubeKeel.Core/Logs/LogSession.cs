@@ -121,6 +121,7 @@ public sealed class LogSession : IAsyncDisposable
         DateTimeOffset? last = null;
         var seenAtLast = new HashSet<string>(StringComparer.Ordinal);
         var failures = 0;
+        LogLine? entry = null; // the line the next continuation (stack frame...) would belong to
 
         while (!token.IsCancellationRequested)
         {
@@ -159,7 +160,21 @@ public sealed class LogSession : IAsyncDisposable
                         seenAtLast.Add(text);
                     }
 
-                    Append(new LogLine(Interlocked.Increment(ref _sequence), timestamp, timestampText, text, stream.Target));
+                    var line = new LogLine(Interlocked.Increment(ref _sequence), timestamp, timestampText, text, stream.Target);
+
+                    // a stack frame, "Caused by:", an indented message line...: part of the entry before it, so it
+                    // takes that entry's level and filters with it
+                    if (entry is not null && LogContinuation.IsContinuation(text)
+                        && (timestamp is null || entry.Timestamp is null || timestamp.Value - entry.Timestamp.Value <= LogContinuation.MaxGap))
+                    {
+                        line = line with { Entry = entry.Entry, Level = entry.Level };
+                    }
+                    else
+                    {
+                        entry = line;
+                    }
+
+                    Append(line);
                 }
 
                 if (!stream.Options.Follow || stream.Options.Previous)

@@ -9,10 +9,18 @@
       re-render writing an older value back into the box while someone types loses or misplaces letters.
     Clear() empties it from code (it's recreated, rather than written to).
 *@
-<FluentSearch @key="_key" @ref="_box" @oninput="OnInput" ValueChanged="@((string? v) => OnCommitted(v))"
+@inject IJSRuntime JS
+
+<FluentSearch @key="_key" @ref="_box" @oninput="OnInput" ValueChanged="@((string? v) => OnCommitted(v))" @onkeydown="OnKeyDown"
               Placeholder="@Placeholder" AutoComplete="off" @attributes="AdditionalAttributes" />
 
 @code {
+    /// <summary>
+    /// ↑, ↓, Enter and Escape, for a box that drives a list (e.g. the command palette). Enter reports the text first,
+    /// so the handler sees the filter for what's typed.
+    /// </summary>
+    [Parameter] public EventCallback<string> OnKey { get; set; }
+
     /// <summary>Called with the text once typing pauses (or straight away on Enter, blur or clear).</summary>
     [Parameter] public EventCallback<string> OnChanged { get; set; }
 
@@ -74,6 +82,33 @@
 
         _reported = _text;
         return OnChanged.InvokeAsync(_text);
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (!OnKey.HasDelegate || args.Key is not ("ArrowUp" or "ArrowDown" or "Enter" or "Escape"))
+        {
+            return;
+        }
+
+        if (args.Key == "Enter")
+        {
+            _debounce!.Cancel();
+            await ReportAsync();
+        }
+
+        await OnKey.InvokeAsync(args.Key);
+    }
+
+    /// <summary>Puts <paramref name="text"/> in the box (e.g. from a link) without reporting it.</summary>
+    public async Task SetTextAsync(string text)
+    {
+        _debounce?.Cancel();
+        _text = _reported = text;
+        if (_box?.Element is { } element)
+        {
+            await JS.InvokeVoidAsync("KubeKeel.setInputValue", element, text);
+        }
     }
 
     /// <summary>Empties the box without reporting it (the caller has already reset its filter).</summary>

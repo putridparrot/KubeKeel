@@ -13,8 +13,42 @@ public sealed record LogTarget(string Namespace, string Pod, string Container)
 /// <param name="TimestampText">The timestamp as sent, for display.</param>
 public sealed record LogLine(long Sequence, DateTimeOffset? Timestamp, string? TimestampText, string Text, LogTarget Source)
 {
-    /// <summary>Worked out once, when the line arrives (filtering and colouring use it on every render).</summary>
-    public LogLevel Level { get; } = LogLevels.Detect(Text);
+    /// <summary>
+    /// Worked out once, when the line arrives (filtering and colouring use it on every render). A continuation
+    /// line takes its entry's level, so a stack trace shows with its error.
+    /// </summary>
+    public LogLevel Level { get; init; } = LogLevels.Detect(Text);
+
+    /// <summary>The entry this line belongs to: its own <see cref="Sequence"/>, or the first line's for a continuation.</summary>
+    public long Entry { get; init; } = Sequence;
+
+    /// <summary>Continues the line before it from the same container (a stack frame, "Caused by:", ...).</summary>
+    public bool IsContinuation => Entry != Sequence;
+
+    private StructuredLog? _structured;
+    private bool _parsed;
+
+    /// <summary>The fields of a JSON line, parsed on first use; null for anything else.</summary>
+    public StructuredLog? Structured
+    {
+        get
+        {
+            if (!_parsed)
+            {
+                _structured = StructuredLog.TryParse(Text);
+                _parsed = true;
+            }
+
+            return _structured;
+        }
+    }
+
+    // equality by what the line is, not by whether its JSON has been parsed yet
+    public bool Equals(LogLine? other) =>
+        other is not null && Sequence == other.Sequence && Timestamp == other.Timestamp && Text == other.Text
+        && Source == other.Source && Entry == other.Entry && Level == other.Level;
+
+    public override int GetHashCode() => HashCode.Combine(Sequence, Text, Source);
 }
 
 public sealed record LogOptions
