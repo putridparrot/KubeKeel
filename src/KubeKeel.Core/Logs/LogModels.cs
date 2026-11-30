@@ -3,9 +3,34 @@ using System.Globalization;
 namespace KubeKeel.Logs;
 
 /// <summary>One container's log: the unit a log stream is opened for.</summary>
-public sealed record LogTarget(string Namespace, string Pod, string Container)
+/// <param name="Context">The kubeconfig context it's in; null for the session's own (single-cluster use).</param>
+public sealed record LogTarget(string Namespace, string Pod, string Container, string? Context = null)
 {
     public string Label => $"{Pod}/{Container}";
+}
+
+/// <summary>
+/// Where the Logs page looks for pods: a context and a namespace in it (null for all its namespaces). Several of
+/// these make one timeline across namespaces and clusters.
+/// </summary>
+public sealed record LogScope(string Context, string? Namespace)
+{
+    /// <summary>"dev / apps", or "dev / all namespaces".</summary>
+    public string Label => $"{Context} / {Namespace ?? "all namespaces"}";
+
+    /// <summary>
+    /// The scopes with repeats and ones already covered removed: a context's "all namespaces" covers its single
+    /// namespaces. Order is kept.
+    /// </summary>
+    public static IReadOnlyList<LogScope> Normalise(IEnumerable<LogScope> scopes)
+    {
+        var list = scopes.Distinct().ToList();
+        var whole = list.Where(s => s.Namespace is null).Select(s => s.Context).ToHashSet(StringComparer.Ordinal);
+        return list.Where(s => s.Namespace is null || !whole.Contains(s.Context)).ToList();
+    }
+
+    /// <summary>True when a pod in <paramref name="context"/>/<paramref name="ns"/> is in this scope.</summary>
+    public bool Contains(string context, string? ns) => Context == context && (Namespace is null || Namespace == ns);
 }
 
 /// <param name="Sequence">Arrival order; breaks ties between lines with the same timestamp.</param>

@@ -90,6 +90,12 @@ public sealed record AppSettings
     /// </summary>
     public IReadOnlyDictionary<string, string> ContextDisplayNames { get; init; } = new Dictionary<string, string>();
 
+    /// <summary>
+    /// Where the Logs page follows pods, when picked there (several namespaces and/or clusters merged into one
+    /// timeline). Empty: the header's context and namespace, following its changes.
+    /// </summary>
+    public IReadOnlyList<KubeKeel.Logs.LogScope> LogScopes { get; init; } = [];
+
     /// <summary>Insight rules (by id) the user has turned off.</summary>
     public IReadOnlyList<string> DisabledInsights { get; init; } = [];
 
@@ -118,6 +124,7 @@ public sealed record AppSettings
         DisabledInsights.SequenceEqual(other.DisabledInsights) &&
         ProtectedContexts.SequenceEqual(other.ProtectedContexts) &&
         HiddenContexts.SequenceEqual(other.HiddenContexts) &&
+        LogScopes.SequenceEqual(other.LogScopes) &&
         ContextDisplayNames.Count == other.ContextDisplayNames.Count &&
         ContextDisplayNames.All(p => other.ContextDisplayNames.TryGetValue(p.Key, out var name) && name == p.Value) &&
         OpenLastPage == other.OpenLastPage &&
