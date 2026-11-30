@@ -1,4 +1,5 @@
 using System.Text.Json;
+using KubeKeel.Clusters;
 using System.Text.Json.Serialization;
 
 namespace KubeKeel.Settings;
@@ -94,7 +95,14 @@ public sealed record AppSettings
     /// Where the Logs page follows pods, when picked there (several namespaces and/or clusters merged into one
     /// timeline). Empty: the header's context and namespace, following its changes.
     /// </summary>
-    public IReadOnlyList<KubeKeel.Logs.LogScope> LogScopes { get; init; } = [];
+    public IReadOnlyList<ClusterScope> LogScopes { get; init; } = [];
+
+    /// <summary>
+    /// Where the resource lists look, when picked on a list (one list across namespaces and/or clusters, with Cluster
+    /// and Namespace columns). Shared by every list, as the header's namespace is. Empty: the header's context and
+    /// namespace.
+    /// </summary>
+    public IReadOnlyList<ClusterScope> ListScopes { get; init; } = [];
 
     /// <summary>Insight rules (by id) the user has turned off.</summary>
     public IReadOnlyList<string> DisabledInsights { get; init; } = [];
@@ -125,6 +133,7 @@ public sealed record AppSettings
         ProtectedContexts.SequenceEqual(other.ProtectedContexts) &&
         HiddenContexts.SequenceEqual(other.HiddenContexts) &&
         LogScopes.SequenceEqual(other.LogScopes) &&
+        ListScopes.SequenceEqual(other.ListScopes) &&
         ContextDisplayNames.Count == other.ContextDisplayNames.Count &&
         ContextDisplayNames.All(p => other.ContextDisplayNames.TryGetValue(p.Key, out var name) && name == p.Value) &&
         OpenLastPage == other.OpenLastPage &&

@@ -152,7 +152,8 @@ public sealed class ClusterCatalog(IClusterManager clusters, KubeConfigEditor ed
                 Namespaces = before.Namespaces,
                 ContextDisplayNames = before.ContextDisplayNames,
                 HiddenContexts = before.HiddenContexts,
-                LogScopes = before.LogScopes
+                LogScopes = before.LogScopes,
+                ListScopes = before.ListScopes
             });
             clusters.Reload();
         });
@@ -170,7 +171,8 @@ public sealed class ClusterCatalog(IClusterManager clusters, KubeConfigEditor ed
         Namespaces = Rekey(s.Namespaces, from, to),
         ContextDisplayNames = Rekey(s.ContextDisplayNames, from, to),
         HiddenContexts = s.HiddenContexts.Select(c => c == from ? to : c).Distinct().ToList(),
-        LogScopes = KubeKeel.Logs.LogScope.Normalise(s.LogScopes.Select(l => l.Context == from ? l with { Context = to } : l)),
+        LogScopes = Rename(s.LogScopes, from, to),
+        ListScopes = Rename(s.ListScopes, from, to),
         LastContext = s.LastContext == from ? to : s.LastContext
     };
 
@@ -181,8 +183,12 @@ public sealed class ClusterCatalog(IClusterManager clusters, KubeConfigEditor ed
         ContextDisplayNames = s.ContextDisplayNames.Where(p => p.Key != context).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal),
         HiddenContexts = s.HiddenContexts.Where(c => c != context).ToList(),
         LogScopes = s.LogScopes.Where(l => l.Context != context).ToList(),
+        ListScopes = s.ListScopes.Where(l => l.Context != context).ToList(),
         LastContext = s.LastContext == context ? null : s.LastContext
     };
+
+    private static IReadOnlyList<ClusterScope> Rename(IEnumerable<ClusterScope> scopes, string from, string to) =>
+        ClusterScope.Normalise(scopes.Select(s => s.Context == from ? s with { Context = to } : s));
 
     private static Dictionary<string, string> Rekey(IReadOnlyDictionary<string, string> map, string from, string to)
     {

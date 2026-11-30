@@ -5,7 +5,6 @@
 @inject IKubernetesClientService KubernetesClientService
 @inject StatusBarState StatusBar
 @inject ISettingsService Settings
-@inject ClusterCatalog Catalog
 @inject IClusterManager ClusterManager
 
 <div class="logs-page">
@@ -17,68 +16,8 @@
     </div>
 
     @* where to look: the header's context/namespace by default, or several picked here (remembered) *@
-    <div class="logs-where" role="group" aria-label="Where to follow pods">
-        <span class="logs-scope">In:</span>
-        @if (!Picked)
-        {
-            @if (_context is not null)
-            {
-                <span class="logs-chip" title="The header's cluster and namespace (it follows them when they change)">
-                    @ScopeText(new LogScope(_context, _namespace)) <span class="logs-scope">· from the header</span>
-                </span>
-            }
-        }
-        else
-        {
-            @foreach (var scope in _scopes)
-            {
-                var missing = ClusterManager.Contexts.All(c => c.Name != scope.Context);
-                <span class="logs-chip @(missing ? "missing" : null)" title="@(missing ? $"{scope.Context} isn't in your kubeconfig any more" : scope.Label)">
-                    @ScopeText(scope)
-                    <button class="logs-chip-x" @onclick="@(() => RemoveScope(scope))" title="@($"Stop following {ScopeText(scope)}")" aria-label="@($"Remove {ScopeText(scope)}")">×</button>
-                </span>
-            }
-        }
-
-        @if (_adding)
-        {
-            <span class="logs-adder">
-                <select class="kp-select" value="@_addContext" @onchange="OnAddContextChanged" aria-label="Cluster">
-                    @foreach (var c in Catalog.Visible.OrderBy(c => Catalog.DisplayName(c.Name), StringComparer.OrdinalIgnoreCase))
-                    {
-                        <option @key="c.Name" value="@c.Name">@Catalog.DisplayName(c.Name)</option>
-                    }
-                </select>
-                @if (_addNamespaces is null && _addNamespacesError is not null)
-                {
-                    <input class="kp-select" @bind="_addNamespace" placeholder="Namespace (empty: all)" aria-label="Namespace" spellcheck="false"
-                           title="@($"Couldn't list the namespaces: {_addNamespacesError}")" />
-                }
-                else
-                {
-                    <select class="kp-select" value="@(_addNamespace ?? AllValue)" @onchange="@(e => _addNamespace = e.Value as string == AllValue ? null : e.Value as string)" aria-label="Namespace">
-                        <option @key="AllValue" value="@AllValue">All namespaces</option>
-                        @foreach (var ns in _addNamespaces ?? [])
-                        {
-                            <option @key="ns" value="@ns">@ns</option>
-                        }
-                    </select>
-                }
-                <FluentButton Appearance="Appearance.Accent" OnClick="AddScope" Disabled="@string.IsNullOrEmpty(_addContext)">Add</FluentButton>
-                <FluentButton OnClick="@(() => _adding = false)">Cancel</FluentButton>
-            </span>
-        }
-        else
-        {
-            <FluentButton Appearance="Appearance.Lightweight" OnClick="StartAdding"
-                          Title="Follow the same pods in another namespace or cluster too, merged into one timeline">+ Add namespace or cluster…</FluentButton>
-        }
-
-        @if (Picked)
-        {
-            <FluentButton Appearance="Appearance.Lightweight" OnClick="UseHeader" Title="Go back to following the header's cluster and namespace">Use the header's</FluentButton>
-        }
-    </div>
+    <ScopePicker Scopes="@_scopes" ScopesChanged="SaveScopes" HeaderContext="@_context" HeaderNamespace="@_namespace"
+                 AriaLabel="Where to follow pods" AddTitle="Follow the same pods in another namespace or cluster too, merged into one timeline" />
 
     @if (_error is not null)
     {
@@ -108,13 +47,6 @@
 </div>
 
 <style>
-    .logs-where { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .logs-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border: 1px solid var(--neutral-stroke-rest); border-radius: 12px; font-size: 12px; }
-    .logs-chip.missing { opacity: 0.6; text-decoration: line-through; }
-    .logs-chip-x { border: 0; background: none; cursor: pointer; color: var(--neutral-foreground-hint); font-size: 14px; line-height: 1; padding: 0 4px; border-radius: 8px; }
-    .logs-chip-x:hover { color: var(--neutral-foreground-rest); background: var(--neutral-fill-stealth-hover); }
-    .logs-adder { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    .logs-adder .kp-select { width: 200px; }
     /* padding-right: the same gutter as Overview, so the log box, "Following" and the buttons don't touch the edge */
     .logs-page { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - var(--kp-header) - var(--kp-status)); min-height: 0; padding-right: 16px; box-sizing: border-box; }
     .logs-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
@@ -147,105 +79,17 @@
         _scopes = Settings.Current.LogScopes;
     }
 
-    // ---------- where to look ----------
+    // ---------- where to look: the header's, or several picked here (remembered) ----------
 
-    private const string AllValue = "*all*"; // can't be a namespace name (those are lowercase DNS labels)
+    private IReadOnlyList<ClusterScope> _scopes = [];
 
-    private IReadOnlyList<LogScope> _scopes = [];
+    private IReadOnlyList<ClusterScope> ActiveScopes =>
+        ClusterScope.Resolve(_scopes, _context, _namespace, ClusterManager.Contexts.Select(c => c.Name));
 
-    /// <summary>Scopes picked on this page (else the header's context and namespace are followed).</summary>
-    private bool Picked => _scopes.Count > 0;
-
-    // what the viewer follows: the picked scopes whose context still exists, else the header's
-    private IReadOnlyList<LogScope> ActiveScopes =>
-        Picked
-            ? _scopes.Where(s => ClusterManager.Contexts.Any(c => c.Name == s.Context)).ToList()
-            : _context is null ? [] : [new LogScope(_context, _namespace)];
-
-    private string ScopeText(LogScope scope) => $"{Catalog.DisplayName(scope.Context)} / {scope.Namespace ?? "all namespaces"}";
-
-    private bool _adding;
-    private string? _addContext;
-    private string? _addNamespace;
-    private List<string>? _addNamespaces;
-    private string? _addNamespacesError;
-
-    private async Task StartAdding()
+    private void SaveScopes(IReadOnlyList<ClusterScope> scopes)
     {
-        _adding = true;
-        // start from the header's: adding another namespace of the same cluster is the common case
-        _addContext = _context ?? Catalog.Visible.FirstOrDefault()?.Name;
-        await LoadNamespacesAsync();
-    }
-
-    private async Task OnAddContextChanged(ChangeEventArgs e)
-    {
-        _addContext = e.Value as string;
-        await LoadNamespacesAsync();
-    }
-
-    private async Task LoadNamespacesAsync()
-    {
-        _addNamespace = null;
-        _addNamespaces = null;
-        _addNamespacesError = null;
-        if (string.IsNullOrEmpty(_addContext))
-        {
-            return;
-        }
-
-        var context = _addContext;
-        try
-        {
-            var result = await KubernetesClientService.GetNamespacesAsync(context);
-            if (context != _addContext)
-            {
-                return; // another cluster was picked meanwhile
-            }
-
-            if (result.IsSuccess())
-            {
-                _addNamespaces = result.Value.Items.Select(n => n.Metadata.Name).Order(StringComparer.OrdinalIgnoreCase).ToList();
-            }
-            else
-            {
-                _addNamespacesError = "listing them failed or isn't allowed";
-            }
-        }
-        catch (Exception ex)
-        {
-            _addNamespacesError = ex.Message; // a text box instead: you may use a namespace you can't list
-        }
-
-        // the namespace that context was last used with is the likeliest choice
-        var last = KubernetesClientService.GetNamespaceFor(context);
-        _addNamespace = string.IsNullOrEmpty(last) ? null : last;
-    }
-
-    private void AddScope()
-    {
-        if (string.IsNullOrEmpty(_addContext))
-        {
-            return;
-        }
-
-        var ns = string.IsNullOrWhiteSpace(_addNamespace) ? null : _addNamespace.Trim();
-
-        // the first pick starts from what was being followed, so adding TST to DEV gives both
-        var current = Picked ? _scopes : _context is null ? [] : [new LogScope(_context, _namespace)];
-        SaveScopes([.. current, new LogScope(_addContext, ns)]);
-        _adding = false;
-    }
-
-    private void RemoveScope(LogScope scope) => SaveScopes(_scopes.Where(s => s != scope).ToList());
-
-    private void UseHeader() => SaveScopes([]);
-
-    private void SaveScopes(IReadOnlyList<LogScope> scopes)
-    {
-        _scopes = LogScope.Normalise(scopes);
-        var saved = _scopes;
-        Settings.Update(s => s with { LogScopes = saved });
+        _scopes = scopes;
+        Settings.Update(s => s with { LogScopes = scopes });
     }
 
     private string? _appliedQuery;

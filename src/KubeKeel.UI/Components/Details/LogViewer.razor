@@ -250,15 +250,15 @@
     /// with each line tagged with where it came from. Overrides <see cref="ContextName"/>/<see cref="MatchNamespace"/>
     /// for finding pods.
     /// </summary>
-    [Parameter] public IReadOnlyList<LogScope>? MatchScopes { get; set; }
+    [Parameter] public IReadOnlyList<ClusterScope>? MatchScopes { get; set; }
 
     /// <summary>The lines to load per container when streams open (0 = new lines only).</summary>
     [Parameter] public int InitialTail { get; set; } = 500;
 
     // which pods a workload (or a name filter) follows, and where: one pods watcher per scope
     private Func<KubeObject, bool>? _podMatch;
-    private IReadOnlyList<LogScope> _scopes = [];
-    private readonly List<(LogScope Scope, WatcherLease Lease)> _leases = [];
+    private IReadOnlyList<ClusterScope> _scopes = [];
+    private readonly List<(ClusterScope Scope, WatcherLease Lease)> _leases = [];
     private List<string> _scopeProblems = [];
 
     private string? _itemKey;
@@ -376,12 +376,12 @@
 
             var ns = Item.Namespace;
             _podMatch = p => p.Namespace == ns && LabelSelector.Matches(selector, p.Labels);
-            _scopes = [new LogScope(ContextName, ns)];
+            _scopes = [new ClusterScope(ContextName, ns)];
         }
         else if (PodMatch is not null)
         {
             _podMatch = PodMatch;
-            _scopes = MatchScopes is { Count: > 0 } scopes ? LogScope.Normalise(scopes) : [new LogScope(ContextName, MatchNamespace)];
+            _scopes = MatchScopes is { Count: > 0 } scopes ? ClusterScope.Normalise(scopes) : [new ClusterScope(ContextName, MatchNamespace)];
         }
         else
         {
@@ -823,7 +823,7 @@
             : $"{source.Namespace} {source.Label}";
     }
 
-    private string ScopeText(LogScope scope) =>
+    private string ScopeText(ClusterScope scope) =>
         $"{Catalog.DisplayName(scope.Context)} / {scope.Namespace ?? "all namespaces"}";
 
     private int SourceColour(LogTarget source) => (int)((uint)StringComparer.Ordinal.GetHashCode(SourceLabel(source)) % 6);

@@ -1,0 +1,195 @@
+@inject IKubernetesClientService KubernetesClientService
+@inject ClusterCatalog Catalog
+@inject IClusterManager ClusterManager
+
+@*
+    Where a page looks: the header's context and namespace by default (one chip, following the header), or several
+    context/namespace pairs picked here. The page keeps (and saves) the picks; ScopesChanged reports each change, with
+    an empty list for "back to the header's".
+*@
+<div class="scope-picker" role="group" aria-label="@AriaLabel">
+    @if (!(Compact && Scopes.Count == 0))
+    {
+        <span class="scope-hint">In:</span>
+    }
+    @if (Scopes.Count == 0)
+    {
+        @* compact: the header already says where, so just the way to add more *@
+        @if (!Compact && !string.IsNullOrEmpty(HeaderContext))
+        {
+            <span class="scope-chip" title="The header's cluster and namespace (this follows them when they change)">
+                @Text(new ClusterScope(HeaderContext, NullIfEmpty(HeaderNamespace))) <span class="scope-hint">· from the header</span>
+            </span>
+        }
+    }
+    else
+    {
+        @foreach (var scope in Shown)
+        {
+            var missing = ClusterManager.Contexts.All(c => c.Name != scope.Context);
+            <span class="scope-chip @(missing ? "missing" : null)" title="@(missing ? $"{scope.Context} isn't in your kubeconfig any more" : scope.Label)">
+                @Text(scope)
+                <button class="scope-chip-x" @onclick="@(() => RemoveAsync(scope))" title="@($"Remove {Text(scope)}")" aria-label="@($"Remove {Text(scope)}")">×</button>
+            </span>
+        }
+    }
+
+    @if (_adding)
+    {
+        <span class="scope-adder">
+            <select class="kp-select" value="@_addContext" @onchange="OnAddContextChanged" aria-label="Cluster">
+                @foreach (var c in Catalog.Visible.OrderBy(c => Catalog.DisplayName(c.Name), StringComparer.OrdinalIgnoreCase))
+                {
+                    <option @key="c.Name" value="@c.Name">@Catalog.DisplayName(c.Name)</option>
+                }
+            </select>
+            @if (!ClusterWide)
+            {
+                @if (_namespaces is null && _namespacesError is not null)
+                {
+                    <input class="kp-select" @bind="_addNamespace" placeholder="Namespace (empty: all)" aria-label="Namespace" spellcheck="false"
+                           title="@($"Couldn't list the namespaces ({_namespacesError}); type one")" />
+                }
+                else
+                {
+                    <select class="kp-select" value="@(_addNamespace ?? AllValue)" @onchange="@(e => _addNamespace = e.Value as string == AllValue ? null : e.Value as string)" aria-label="Namespace">
+                        <option @key="AllValue" value="@AllValue">All namespaces</option>
+                        @foreach (var ns in _namespaces ?? [])
+                        {
+                            <option @key="ns" value="@ns">@ns</option>
+                        }
+                    </select>
+                }
+            }
+            <FluentButton Appearance="Appearance.Accent" OnClick="AddAsync" Disabled="@string.IsNullOrEmpty(_addContext)">Add</FluentButton>
+            <FluentButton OnClick="@(() => _adding = false)">Cancel</FluentButton>
+        </span>
+    }
+    else
+    {
+        <FluentButton Appearance="Appearance.Lightweight" OnClick="StartAddingAsync" Title="@AddTitle">@(ClusterWide ? "+ Add cluster…" : "+ Add namespace or cluster…")</FluentButton>
+    }
+
+    @if (Scopes.Count > 0)
+    {
+        <FluentButton Appearance="Appearance.Lightweight" OnClick="@(() => SaveAsync([]))" Title="Go back to the header's cluster and namespace">Use the header's</FluentButton>
+    }
+</div>
+
+<style>
+    .scope-picker { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .scope-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .scope-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border: 1px solid var(--neutral-stroke-rest); border-radius: 12px; font-size: 12px; white-space: nowrap; }
+    .scope-chip.missing { opacity: 0.6; text-decoration: line-through; }
+    .scope-chip-x { border: 0; background: none; cursor: pointer; color: var(--neutral-foreground-hint); font-size: 14px; line-height: 1; padding: 0 4px; border-radius: 8px; }
+    .scope-chip-x:hover { color: var(--neutral-foreground-rest); background: var(--neutral-fill-stealth-hover); }
+    .scope-adder { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .scope-adder .kp-select { width: 200px; }
+</style>
+
+@code {
+    private const string AllValue = "*all*"; // can't be a namespace name (those are lowercase DNS labels)
+
+    /// <summary>The scopes picked; empty for the header's context and namespace.</summary>
+    [Parameter] public IReadOnlyList<ClusterScope> Scopes { get; set; } = [];
+
+    [Parameter] public EventCallback<IReadOnlyList<ClusterScope>> ScopesChanged { get; set; }
+
+    [Parameter] public string? HeaderContext { get; set; }
+    [Parameter] public string? HeaderNamespace { get; set; }
+
+    /// <summary>For a cluster-wide type (Nodes, say): only clusters are picked, and chips don't show namespaces.</summary>
+    [Parameter] public bool ClusterWide { get; set; }
+
+    /// <summary>With nothing picked, show only the add button (for a toolbar; the header already says where).</summary>
+    [Parameter] public bool Compact { get; set; }
+
+    [Parameter] public string AddTitle { get; set; } = "Look in another namespace or cluster too";
+    [Parameter] public string AriaLabel { get; set; } = "Where to look";
+
+    private IReadOnlyList<ClusterScope> Shown => ClusterWide ? ClusterScope.ForClusterWide(Scopes) : Scopes;
+
+    private string Text(ClusterScope scope) =>
+        ClusterWide ? Catalog.DisplayName(scope.Context) : $"{Catalog.DisplayName(scope.Context)} / {scope.Namespace ?? "all namespaces"}";
+
+    private bool _adding;
+    private string? _addContext;
+    private string? _addNamespace;
+    private List<string>? _namespaces;
+    private string? _namespacesError;
+
+    private async Task StartAddingAsync()
+    {
+        _adding = true;
+        // start from the header's cluster: another namespace of the same cluster is the common case
+        _addContext = NullIfEmpty(HeaderContext) ?? Catalog.Visible.FirstOrDefault()?.Name;
+        await LoadNamespacesAsync();
+    }
+
+    private async Task OnAddContextChanged(ChangeEventArgs e)
+    {
+        _addContext = e.Value as string;
+        await LoadNamespacesAsync();
+    }
+
+    private async Task LoadNamespacesAsync()
+    {
+        _addNamespace = null;
+        _namespaces = null;
+        _namespacesError = null;
+        if (ClusterWide || string.IsNullOrEmpty(_addContext))
+        {
+            return;
+        }
+
+        var context = _addContext;
+        try
+        {
+            var result = await KubernetesClientService.GetNamespacesAsync(context);
+            if (context != _addContext)
+            {
+                return; // another cluster was picked meanwhile
+            }
+
+            if (result.IsSuccess())
+            {
+                _namespaces = result.Value.Items.Select(n => n.Metadata.Name).Order(StringComparer.OrdinalIgnoreCase).ToList();
+            }
+            else
+            {
+                _namespacesError = "listing them failed or isn't allowed";
+            }
+        }
+        catch (Exception ex)
+        {
+            _namespacesError = ex.Message; // a text box instead: you may use a namespace you can't list
+        }
+
+        // the namespace that context was last used with is the likeliest choice
+        _addNamespace = NullIfEmpty(KubernetesClientService.GetNamespaceFor(context));
+    }
+
+    private async Task AddAsync()
+    {
+        if (string.IsNullOrEmpty(_addContext))
+        {
+            return;
+        }
+
+        var ns = ClusterWide || string.IsNullOrWhiteSpace(_addNamespace) ? null : _addNamespace.Trim();
+
+        // the first pick starts from what was being shown, so adding TST to DEV gives both
+        IReadOnlyList<ClusterScope> current = Scopes.Count > 0 ? Scopes
+            : string.IsNullOrEmpty(HeaderContext) ? [] : [new ClusterScope(HeaderContext, NullIfEmpty(HeaderNamespace))];
+        _adding = false;
+        await SaveAsync([.. current, new ClusterScope(_addContext, ns)]);
+    }
+
+    // on a cluster-wide list a chip stands for every scope of its cluster
+    private Task RemoveAsync(ClusterScope scope) =>
+        SaveAsync(ClusterWide ? Scopes.Where(s => s.Context != scope.Context).ToList() : Scopes.Where(s => s != scope).ToList());
+
+    private Task SaveAsync(IReadOnlyList<ClusterScope> scopes) => ScopesChanged.InvokeAsync(ClusterScope.Normalise(scopes));
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+}

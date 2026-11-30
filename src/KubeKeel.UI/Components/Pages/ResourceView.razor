@@ -9,6 +9,8 @@
 @inject StatusBarState StatusBar
 @inject NavigationManager Navigation
 @inject HistoryService History
+@inject ClusterCatalog Catalog
+@inject IClusterManager ClusterManager
 
 @* a full-height column of its own, so the list and its details panel reach the status bar (the page area can't be a
    flex container: FluentDataGrid has flex: 1 and would stretch its rows) *@
@@ -17,6 +19,13 @@
 {
     <PageHeading>@(_type?.Title ?? Plural)</PageHeading>
     <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
+    @if (Multi)
+    {
+        @* the places picked may be what's wrong: let them be changed from here too *@
+        <div style="margin-top: 8px">
+            <ScopePicker Scopes="@_picked" ScopesChanged="OnScopesChanged" HeaderContext="@HeaderContext" HeaderNamespace="@HeaderNamespace" />
+        </div>
+    }
 }
 else if (_type is null || _lease is null)
 {
@@ -39,19 +48,48 @@ else
                               title="Only objects that are failing, not ready, stuck or restarting a lot" />
             }
             @* the live/polling status and object count are in the status bar (see ReportStatus) *@
+            @if (!Multi)
+            {
+                <ScopePicker Scopes="@_picked" ScopesChanged="OnScopesChanged" HeaderContext="@HeaderContext" HeaderNamespace="@HeaderNamespace"
+                             ClusterWide="@(!_type.Namespaced)" Compact="true"
+                             AddTitle="List these in other namespaces or clusters too, in one list (every list follows the places you pick)" />
+            }
         </Actions>
 
         <ChildContent>
+            @if (Multi)
+            {
+                @* every list shows these places until "Use the header's" *@
+                <div style="margin-bottom: 8px">
+                    <ScopePicker Scopes="@_picked" ScopesChanged="OnScopesChanged" HeaderContext="@HeaderContext" HeaderNamespace="@HeaderNamespace"
+                                 ClusterWide="@(!_type.Namespaced)"
+                                 AddTitle="List these in another namespace or cluster too (every list follows the places you pick)" />
+                </div>
+                @foreach (var problem in ScopeProblems())
+                {
+                    <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-bottom: 8px">@problem</FluentMessageBar>
+                }
+            }
+
             @if (_checked.Count > 0)
             {
                 @* the actions that suit every ticked object (no per-object input) *@
                 var selected = CheckedItems();
+                var bulkContext = BulkContext(selected);
                 <div class="bulk-bar">
                     <strong>@selected.Count selected</strong>
-                    @foreach (var action in KubeKeel.Actions.BulkActions.For(_type, selected))
+                    @if (bulkContext is null)
                     {
-                        <FluentButton Appearance="Appearance.Outline" Class="@(action.IsDangerous ? "danger-outline" : "")"
-                                      OnClick="@(() => _bulkAction = action)">@action.Title</FluentButton>
+                        @* an action runs against one cluster (its permissions, protection and change log) *@
+                        <span class="ns-scope">They're in several clusters: tick objects in one cluster to act on them together.</span>
+                    }
+                    else
+                    {
+                        @foreach (var action in KubeKeel.Actions.BulkActions.For(TypeFor(bulkContext), selected))
+                        {
+                            <FluentButton Appearance="Appearance.Outline" Class="@(action.IsDangerous ? "danger-outline" : "")"
+                                          OnClick="@(() => _bulkAction = action)">@action.Title</FluentButton>
+                        }
                     }
                     <span class="bulk-spacer"></span>
                     <button class="bulk-link" @onclick="SelectAllShown">Select all shown (@_items.Count())</button>
@@ -61,10 +99,16 @@ else
 
             @if (_bulkAction is not null)
             {
-                <BulkActionDialog Action="_bulkAction" Type="_type" Items="@CheckedItems()" ContextName="@(_context!)" OnClose="OnBulkClosed" />
+                var bulkItems = CheckedItems();
+                var bulkOn = BulkContext(bulkItems) ?? _context!;
+                <BulkActionDialog Action="_bulkAction" Type="@TypeFor(bulkOn)" Items="@bulkItems" ContextName="@bulkOn" OnClose="OnBulkClosed" />
             }
 
-            @if (watcher.Status == WatcherStatus.Reconnecting)
+            @if (Multi)
+            {
+                @* each place's own trouble is in ScopeProblems, above *@
+            }
+            else if (watcher.Status == WatcherStatus.Reconnecting)
             {
                 <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-bottom: 8px">
                     Lost connection, showing the last known state: @watcher.LastError
@@ -80,7 +124,7 @@ else
 
             <div class="resource-split @(_maximized && _selected is not null ? "maximized" : "")" tabindex="-1" @onkeydown="OnKeyDown">
                 <div class="resource-grid">
-                    <FluentDataGrid @key="@GridKey" TGridItem="KubeObject" Items="@_items" ItemKey="@(o => o.Key)"
+                    <FluentDataGrid @key="@GridKey" TGridItem="KubeObject" Items="@_items" ItemKey="@RowKey"
                                     Virtualize="true" ItemSize="34" GenerateHeader="GenerateHeaderOption.Sticky"
                                     ResizableColumns="true" GridTemplateColumns="@GridTemplate" OnRowClick="OnRowClick" RowClass="@RowClass">
                         <EmptyContent>
@@ -90,7 +134,7 @@ else
                             @* tick rows to act on several at once (the click doesn't open the row's details) *@
                             <TemplateColumn TGridItem="KubeObject" Title="">
                                 <input type="checkbox" class="bulk-check" aria-label="@($"Select {context.Name}")"
-                                       checked="@_checked.Contains(context.Key)" @onchange="@(e => ToggleChecked(context, e.Value is true))"
+                                       checked="@_checked.Contains(RowKey(context))" @onchange="@(e => ToggleChecked(context, e.Value is true))"
                                        @onclick:stopPropagation="true" />
                             </TemplateColumn>
                             @if (_showHealth)
@@ -126,10 +170,12 @@ else
                                 Pinned from @_pinned.Type.Title · pick a row here to replace it
                             </div>
                         }
-                        <DetailsDrawer Item="_selected" Type="@(_pinned?.Type ?? _type)" ContextName="@(_context!)" Columns="@(_pinned?.Columns ?? _columns)"
-                                       Discovery="_discovery" Deleted="_selectedDeleted" OnClose="CloseDetails"
+                        @* the drawer works on the selected object's own cluster (with several, they differ by row) *@
+                        @{ var drawerContext = _selectedContext ?? _context!; var drawerDiscovery = DiscoveryFor(drawerContext); }
+                        <DetailsDrawer Item="_selected" Type="@(_pinned?.Type ?? TypeFor(drawerContext))" ContextName="@drawerContext" Columns="@(_pinned?.Columns ?? DrawerColumns)"
+                                       Discovery="drawerDiscovery" Deleted="_selectedDeleted" OnClose="CloseDetails"
                                        Maximized="_maximized" OnToggleMaximized="@(() => _maximized = !_maximized)"
-                                       Metrics="@(_pinned is null ? MetricsFor(_selected.Key) : null)" MetricsAvailable="@(_discovery?.Types.Any(t => t.Group == ResourceMetrics.Group) == true)" />
+                                       Metrics="@(_pinned is null ? MetricsFor(_selected.Key) : null)" MetricsAvailable="@(drawerDiscovery?.Types.Any(t => t.Group == ResourceMetrics.Group) == true)" />
                     </div>
                 }
             </div>
@@ -259,13 +305,139 @@ else
     private CancellationTokenSource? _load;
     private int _loadGeneration;
 
-    private string GridKey => $"{_context}|{_type?.RoutePath}|{_namespace}";
+    private string GridKey => $"{_context}|{_type?.RoutePath}|{_namespace}|{_scopesKey}";
 
     // In one namespace every row's Namespace is the same (and it's in the header), so the column only takes space
     // from the others; the details panel still lists it. GridKey includes the namespace, so the grid is rebuilt
-    // with the new columns when it changes.
+    // with the new columns when it changes. Across clusters, a Cluster column comes first.
     private IEnumerable<ResourceColumn> GridColumns =>
-        _namespace is null ? _columns : _columns.Where(c => c != ResourceColumns.Namespace && c.Title != "Namespace");
+        _namespace is null
+            ? (SeveralClusters ? [ClusterColumn, .. _columns] : _columns)
+            : _columns.Where(c => c != ResourceColumns.Namespace && c.Title != "Namespace");
+
+    private IReadOnlyList<ResourceColumn> DrawerColumns => SeveralClusters ? [ClusterColumn, .. _columns] : _columns;
+
+    // ---------- several places at once (Settings.ListScopes) ----------
+
+    // what's picked (shared by every list) and, for this type, where it's listed: empty when following the header
+    private IReadOnlyList<ClusterScope> _picked = [];
+    private IReadOnlyList<ClusterScope> _scopes = [];
+    private string _scopesKey = "";
+    private readonly List<(ClusterScope Scope, WatcherLease Lease)> _extraLeases = [];
+    private readonly Dictionary<string, DiscoveryResult> _discoveries = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ResourceType> _types = new(StringComparer.Ordinal);
+    private readonly List<string> _unavailable = [];
+
+    // which cluster each row came from; by reference, as the same name can be in several clusters
+    private Dictionary<KubeObject, string> _contextOf = new(ReferenceEqualityComparer.Instance);
+    private string? _selectedContext;
+
+    private bool Multi => _picked.Count > 0;
+
+    private bool SeveralClusters => Multi && _scopes.Select(s => s.Context).Distinct().Skip(1).Any();
+
+    private string? HeaderContext => NullIfEmpty(KubernetesClientService.GetCurrentContext());
+    private string? HeaderNamespace => NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
+
+    private ResourceColumn ClusterColumn => _clusterColumn ??= new ResourceColumn("Cluster", o => Catalog.DisplayName(ContextOf(o)));
+    private ResourceColumn? _clusterColumn;
+
+    private string ContextOf(KubeObject o) => Multi && _contextOf.TryGetValue(o, out var context) ? context : _context ?? "";
+
+    /// <summary>A row's identity: the object's key, with its cluster when there are several.</summary>
+    private string RowKey(KubeObject o) => Multi ? $"{ContextOf(o)}|{o.Key}" : o.Key;
+
+    private ResourceType TypeFor(string context) => _types.GetValueOrDefault(context) ?? _type!;
+
+    private DiscoveryResult? DiscoveryFor(string context) => _discoveries.GetValueOrDefault(context) ?? _discovery;
+
+    // every lease with the place it lists: the first is _lease
+    private IEnumerable<(ClusterScope Scope, WatcherLease Lease)> AllLeases =>
+        _lease is null ? _extraLeases
+            : [(Multi && _scopes.Count > 0 ? _scopes[0] : new ClusterScope(_context ?? "", _namespace), _lease), .. _extraLeases];
+
+    // watcher versions only go up, so their sum changes whenever any of them does
+    private long LeasesVersion => AllLeases.Sum(l => l.Lease.Watcher.Version);
+
+    private ResourceWatcher? WatcherFor(string? context, string? ns) =>
+        AllLeases.FirstOrDefault(l => l.Scope.Context == (context ?? _context) && (l.Scope.Namespace is null || l.Scope.Namespace == ns)).Lease?.Watcher;
+
+    // the rows of every place, each noted with its cluster
+    private IReadOnlyList<KubeObject> TakeSnapshot()
+    {
+        if (!Multi)
+        {
+            return _lease?.Watcher.Snapshot() ?? [];
+        }
+
+        var rows = new List<KubeObject>();
+        var contextOf = new Dictionary<KubeObject, string>(ReferenceEqualityComparer.Instance);
+        foreach (var (scope, lease) in AllLeases)
+        {
+            foreach (var item in lease.Watcher.Snapshot())
+            {
+                rows.Add(item);
+                contextOf[item] = scope.Context;
+            }
+        }
+
+        _contextOf = contextOf;
+        return rows;
+    }
+
+    // the cluster every ticked object is in, or null when they're in several
+    private string? BulkContext(IReadOnlyList<KubeObject> items)
+    {
+        var contexts = items.Select(ContextOf).Distinct().ToList();
+        return contexts.Count switch
+        {
+            0 => _context,
+            1 => contexts[0],
+            _ => null
+        };
+    }
+
+    private string ScopeText(ClusterScope scope) =>
+        _type is { Namespaced: false } ? Catalog.DisplayName(scope.Context) : $"{Catalog.DisplayName(scope.Context)} / {scope.Namespace ?? "all namespaces"}";
+
+    // each place's trouble (no permission, unreachable...), so one bad cluster doesn't hide the others' rows
+    private IEnumerable<string> ScopeProblems()
+    {
+        foreach (var problem in _unavailable)
+        {
+            yield return problem;
+        }
+
+        foreach (var (scope, lease) in AllLeases)
+        {
+            var watcher = lease.Watcher;
+            var text = watcher.Status switch
+            {
+                WatcherStatus.Reconnecting => $"lost connection, showing the last known state: {watcher.LastError}",
+                WatcherStatus.Denied => $"no permission to list {_type?.Title.ToLowerInvariant()}. Refresh to try again. ({watcher.LastError})",
+                WatcherStatus.Unavailable => $"not answering: {watcher.LastError}",
+                _ => null
+            };
+
+            if (text is not null)
+            {
+                yield return $"{ScopeText(scope)}: {text}";
+            }
+        }
+    }
+
+    private void OnScopesChanged(IReadOnlyList<ClusterScope> scopes)
+    {
+        Settings.Update(s => s with { ListScopes = scopes });
+        _route = null; // load again for the new places
+        _ = ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        await OnParametersSetAsync();
+        StateHasChanged();
+    }
 
     // Column sizes (see GridWidths): never squeezed below what the title and values need, so with the details panel
     // open the grid scrolls sideways rather than cutting every column to "N…". Built from the data in UpdateItems, so
@@ -279,9 +451,12 @@ else
             .. GridColumns.Select(c => GridWidths.Track(c.Title, _snapshot.Select(c.Value), wide: c.Title == "Name"))
         ]);
 
+    // with several places, one command per place (kubectl lists one context at a time)
     private string KubectlHint => _type is null
         ? string.Empty
-        : $"kubectl get {_type.KubectlName}{(_type.Namespaced ? " " + _namespace.NamespaceParameter() : "")}";
+        : Multi
+            ? string.Join("; ", _scopes.Select(s => $"kubectl get {_type.KubectlName} --context {s.Context}{(_type.Namespaced ? " " + s.Namespace.NamespaceParameter() : "")}"))
+            : $"kubectl get {_type.KubectlName}{(_type.Namespaced ? " " + _namespace.NamespaceParameter() : "")}";
 
     // The grid's rows, rebuilt only when the data, the name filter or "Problems only" changes. A new IQueryable makes
     // FluentDataGrid re-filter and re-sort every row (calling the column functions for each), so building one per
@@ -297,11 +472,11 @@ else
     {
         if (on)
         {
-            _checked.Add(item.Key);
+            _checked.Add(RowKey(item));
         }
         else
         {
-            _checked.Remove(item.Key);
+            _checked.Remove(RowKey(item));
         }
     }
 
@@ -309,12 +484,12 @@ else
     {
         foreach (var item in _items)
         {
-            _checked.Add(item.Key);
+            _checked.Add(RowKey(item));
         }
     }
 
     // the ticked objects that still exist, in their latest state
-    private List<KubeObject> CheckedItems() => _snapshot.Where(o => _checked.Contains(o.Key)).ToList();
+    private List<KubeObject> CheckedItems() => _snapshot.Where(o => _checked.Contains(RowKey(o))).ToList();
 
     private void OnBulkClosed(bool changed)
     {
@@ -331,7 +506,7 @@ else
     {
         if (_checked.Count > 0) // ticked objects that have gone drop out
         {
-            var present = _snapshot.Select(o => o.Key).ToHashSet();
+            var present = _snapshot.Select(RowKey).ToHashSet();
             _checked.RemoveWhere(key => !present.Contains(key));
         }
         var items = string.IsNullOrWhiteSpace(_filter)
@@ -363,13 +538,13 @@ else
             return Health.Ok;
         }
 
-        if (_healthCache.TryGetValue(item.Key, out var cached) && cached.Version == item.ResourceVersion)
+        if (_healthCache.TryGetValue(RowKey(item), out var cached) && cached.Version == item.ResourceVersion)
         {
             return cached.Health;
         }
 
         var health = ResourceHealth.Of(item, DateTimeOffset.UtcNow);
-        _healthCache[item.Key] = (item.ResourceVersion, health);
+        _healthCache[RowKey(item)] = (item.ResourceVersion, health);
         return health;
     }
 
@@ -395,15 +570,24 @@ else
         }
 
         var route = $"{Group}/{Version}/{Plural}";
-        var context = KubernetesClientService.GetCurrentContext();
-        if (route == _route && context == _context)
+
+        // where to look: the places picked on a list (every list shares them), else the header's context
+        var picked = Settings.Current.ListScopes;
+        var places = picked.Count > 0
+            ? ClusterScope.Resolve(picked, HeaderContext, HeaderNamespace, ClusterManager.Contexts.Select(c => c.Name))
+            : [];
+        var scopesKey = string.Join(";", picked.Select(s => s.Label));
+        var context = picked.Count > 0 ? places.FirstOrDefault()?.Context : KubernetesClientService.GetCurrentContext();
+        if (route == _route && context == _context && scopesKey == _scopesKey)
         {
             TrySelectPending();
             return; // same view; navigation within the page doesn't restart the watch
         }
 
-        // switching type: the drawer closes, or (by setting) stays on the object, live, until replaced or closed
-        if (Settings.Current.DrawerOnTypeChange == DrawerOnTypeChange.KeepLast && _selected is not null && _type is not null && context == _context)
+        // switching type: the drawer closes, or (by setting) stays on the object, live, until replaced or closed;
+        // not across several places, where the object's cluster could be any of them
+        if (Settings.Current.DrawerOnTypeChange == DrawerOnTypeChange.KeepLast && _selected is not null && _type is not null && context == _context
+            && !Multi && picked.Count == 0)
         {
             Pin();
         }
@@ -411,13 +595,20 @@ else
         {
             Unpin();
             _selected = null;
+            _selectedContext = null;
         }
 
         _route = route;
         _context = context;
+        _picked = picked;
+        _scopesKey = scopesKey;
         _error = null;
         _type = null;
         ReleaseLease();
+        _scopes = [];
+        _types.Clear();
+        _discoveries.Clear();
+        _unavailable.Clear();
 
         // a newer navigation cancels this load, and a load that's been superseded never applies its result (so a
         // slow Deployments can't replace the Pods the user has since moved to)
@@ -427,7 +618,9 @@ else
 
         if (string.IsNullOrEmpty(context))
         {
-            _error = "No cluster context is selected. Pick one on the Clusters page.";
+            _error = picked.Count > 0
+                ? "None of the clusters picked for the lists is in your kubeconfig any more. Pick others, or use the header's."
+                : "No cluster context is selected. Pick one on the Clusters page.";
             return;
         }
 
@@ -486,8 +679,55 @@ else
 
         _columns = columns;
 
-        // pods and nodes get CPU/Memory columns when the cluster runs metrics-server (kubectl top)
-        _metricsType = type is { IsCore: true, Kind: "Pod" or "Node" }
+        // several places: the type in each of the other clusters (a CRD may be in only some of them)
+        if (picked.Count > 0)
+        {
+            var scopes = type.Namespaced ? places : ClusterScope.ForClusterWide(places);
+            _types[context] = type;
+            _discoveries[context] = discovery;
+            var found = new List<ClusterScope>();
+            foreach (var group in scopes.GroupBy(s => s.Context))
+            {
+                if (group.Key != context)
+                {
+                    try
+                    {
+                        var other = await Discovery.GetAsync(group.Key, cancellationToken: load.Token);
+                        if (other.Find(Group, Version, Plural) is not { CanList: true } otherType)
+                        {
+                            _unavailable.Add($"{Catalog.DisplayName(group.Key)}: doesn't serve {type.Title.ToLowerInvariant()} ({Group}/{Version}).");
+                            continue;
+                        }
+
+                        _types[group.Key] = otherType;
+                        _discoveries[group.Key] = other;
+                    }
+                    catch (Exception) when (load.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (Exception e)
+                    {
+                        _unavailable.Add($"{Catalog.DisplayName(group.Key)}: couldn't read its API resources: {e.Message}");
+                        continue;
+                    }
+                }
+
+                found.AddRange(group);
+            }
+
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
+
+            // in the order picked, the first cluster's first (its lease is _lease)
+            _scopes = scopes.Where(found.Contains).ToList();
+        }
+
+        // pods and nodes get CPU/Memory columns when the cluster runs metrics-server (kubectl top); one list at a
+        // time (the metrics are matched to rows by name, which several clusters can share)
+        _metricsType = picked.Count == 0 && type is { IsCore: true, Kind: "Pod" or "Node" }
             ? _discovery.Types.FirstOrDefault(t => t.Group == ResourceMetrics.Group && t.Plural == type.Plural && t.CanList)
             : null;
         _metricsColumns = _metricsType is null ? [] : ResourceMetrics.Columns(type, MetricsFor);
@@ -500,7 +740,8 @@ else
         _healthCache.Clear();
         _checked.Clear();
         _bulkAction = null;
-        _namespace = type.Namespaced ? NullIfEmpty(KubernetesClientService.GetCurrentNamespace()) : null;
+        // across places every row shows its namespace (and cluster), so there's no single one
+        _namespace = type.Namespaced && picked.Count == 0 ? NullIfEmpty(KubernetesClientService.GetCurrentNamespace()) : null;
         Acquire();
 
         // back on the pinned object's own type: it's just the selection again
@@ -522,6 +763,21 @@ else
         }
 
         var count = $"{_snapshot.Count:N0} {(_snapshot.Count == 1 ? _type.Kind : _type.Title).ToLowerInvariant()}";
+        if (Multi)
+        {
+            // each place's own trouble shows above the list; here, the whole
+            var leases = AllLeases.ToList();
+            var synced = leases.Count(l => l.Lease.Watcher.Status == WatcherStatus.Synced);
+            StatusBar.SetPage(this, synced == leases.Count
+                ? new PageStatus($"Live · {count} in {leases.Count} places", PageStatusKind.Live,
+                    "Live: changes in each cluster appear as they happen. The places are picked above the list.")
+                : leases.Any(l => l.Lease.Watcher.Status == WatcherStatus.Starting)
+                    ? new PageStatus($"Loading {_type.Title.ToLowerInvariant()}… ({synced} of {leases.Count} places)", PageStatusKind.Loading)
+                    : new PageStatus($"{count} · {leases.Count - synced} of {leases.Count} places with problems", PageStatusKind.Warning,
+                        "Some places can't be listed right now; the list says which and why."));
+            return;
+        }
+
         StatusBar.SetPage(this, watcher.Status switch
         {
             WatcherStatus.Synced when watcher.IsPolling => new PageStatus($"Polling · {count}", PageStatusKind.Live,
@@ -559,22 +815,36 @@ else
 
         // an owner link may point into another namespace: switch the app to it (set ours first, so the
         // NamespaceChanged this raises is a no-op here)
-        if (_pendingSelect is { } pending && _type!.Namespaced && _namespace is not null &&
+        if (!Multi && _pendingSelect is { } pending && _type!.Namespaced && _namespace is not null &&
             pending.Contains('/') && pending[..pending.IndexOf('/')] != _namespace)
         {
             _namespace = pending[..pending.IndexOf('/')];
             KubernetesClientService.SetNamespace(_namespace);
         }
 
-        _lease = WatcherPool.Acquire(_context!, _type!, _namespace);
+        if (Multi)
+        {
+            // one watcher per place; the first is _lease (its cluster is _context)
+            _lease = WatcherPool.Acquire(_scopes[0].Context, TypeFor(_scopes[0].Context), _scopes[0].Namespace);
+            foreach (var scope in _scopes.Skip(1))
+            {
+                _extraLeases.Add((scope, WatcherPool.Acquire(scope.Context, TypeFor(scope.Context), scope.Namespace)));
+            }
+        }
+        else
+        {
+            _lease = WatcherPool.Acquire(_context!, _type!, _namespace);
+        }
+
         _metricsLease = _metricsType is null ? null : WatcherPool.Acquire(_context!, _metricsType, _namespace); // polled
         _renderedMetricsVersion = _metricsLease?.Watcher.Version ?? -1;
-        _snapshot = _lease.Watcher.Snapshot();
+        _snapshot = TakeSnapshot();
         UpdateItems();
-        _renderedVersion = _lease.Watcher.Version;
+        _renderedVersion = LeasesVersion;
         if (_pinned is null)
         {
             _selected = null;
+            _selectedContext = null;
             _selectedDeleted = false;
         }
 
@@ -583,10 +853,12 @@ else
 
     private void TrySelectPending()
     {
+        // a link names an object, not a cluster: it's looked for in the first one
         if (_pendingSelect is { } key && _lease?.Watcher.TryGet(key, out var item) == true)
         {
             Unpin();
             _selected = item;
+            _selectedContext = _context;
             _selectedDeleted = false;
             _pendingSelect = null;
         }
@@ -594,6 +866,13 @@ else
 
     private void ReleaseLease()
     {
+        foreach (var (_, lease) in _extraLeases)
+        {
+            lease.Dispose();
+        }
+
+        _extraLeases.Clear();
+        _contextOf = new(ReferenceEqualityComparer.Instance);
         _lease?.Dispose();
         _lease = null;
         _metricsLease?.Dispose();
@@ -644,19 +923,20 @@ else
                     }
 
                     // fresh metrics, or a change to a pinned object, need a re-render too
+                    var version = LeasesVersion;
                     var metricsVersion = _metricsLease?.Watcher.Version ?? -1;
                     var pinnedVersion = _pinned?.Lease.Watcher.Version ?? -1;
-                    if (watcher.Version == _renderedVersion && metricsVersion == _renderedMetricsVersion && pinnedVersion == _renderedPinnedVersion)
+                    if (version == _renderedVersion && metricsVersion == _renderedMetricsVersion && pinnedVersion == _renderedPinnedVersion)
                     {
                         return;
                     }
 
                     // big, busy lists change constantly: rebuild (and re-sort) them at most once a second
                     var throttled = _snapshot.Count > 1000 && DateTime.UtcNow - _lastRebuild < TimeSpan.FromSeconds(1);
-                    if (watcher.Version != _renderedVersion && !throttled)
+                    if (version != _renderedVersion && !throttled)
                     {
-                        _renderedVersion = watcher.Version;
-                        _snapshot = watcher.Snapshot();
+                        _renderedVersion = version;
+                        _snapshot = TakeSnapshot();
                         _lastRebuild = DateTime.UtcNow;
                         UpdateItems();
                         if (_healthCache.Count > _snapshot.Count * 2 + 100)
@@ -676,7 +956,7 @@ else
                     _renderedPinnedVersion = pinnedVersion;
 
                     // keep the drawer on the latest version of the object; if it's deleted, keep showing the last state
-                    var source = _pinned?.Lease.Watcher ?? watcher;
+                    var source = _pinned?.Lease.Watcher ?? (Multi ? WatcherFor(_selectedContext, _selected?.Namespace) : null) ?? watcher;
                     if (_selected is not null)
                     {
                         if (source.TryGet(_selected.Key, out var latest))
@@ -704,7 +984,7 @@ else
     private void OnNamespaceChanged(object? sender, EventArgs e) => InvokeAsync(() =>
     {
         var value = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
-        if (_type is not { Namespaced: true } || _context is null || value == _namespace)
+        if (Multi || _type is not { Namespaced: true } || _context is null || value == _namespace) // several places: picked on the list instead
         {
             return;
         }
@@ -727,7 +1007,9 @@ else
         {
             var wasPinned = _pinned is not null;
             Unpin(); // a row of this list replaces a pinned object
-            _selected = !wasPinned && _selected?.Key == item.Key ? null : item;
+            var same = !wasPinned && _selected is not null && SelectedKey == RowKey(item);
+            _selected = same ? null : item;
+            _selectedContext = same ? null : ContextOf(item);
             _selectedDeleted = false;
             RememberSelection();
         }
@@ -749,13 +1031,14 @@ else
         Unpin();
         _maximized = false; // the list comes back with the panel gone
         _selected = null;
+        _selectedContext = null;
         _selectedDeleted = false;
         RememberSelection();
     }
 
     private string? RowClass(KubeObject item)
     {
-        var classes = _pinned is null && _selected?.Key == item.Key ? "selected-row" : "";
+        var classes = _pinned is null && _selected is not null && SelectedKey == RowKey(item) ? "selected-row" : "";
         return HealthOf(item).Level switch
         {
             HealthLevel.Problem => classes + " problem-row",
@@ -764,7 +1047,16 @@ else
         };
     }
 
-    private void Refresh() => _lease?.Watcher.Resync();
+    // the selected object's row key (the drawer keeps the latest version, a different instance from the row's)
+    private string? SelectedKey => _selected is null ? null : Multi ? $"{_selectedContext}|{_selected.Key}" : _selected.Key;
+
+    private void Refresh()
+    {
+        foreach (var (_, lease) in AllLeases)
+        {
+            lease.Watcher.Resync();
+        }
+    }
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 
