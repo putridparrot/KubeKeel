@@ -1,5 +1,6 @@
 @implements IDisposable
 @inject InsightRulesService Rules
+@inject KubeKeel.Security.ImageScanner Scanner
 @using KubeKeel.Insights
 
 @*
@@ -131,7 +132,8 @@
         var input = new InsightInput([Item], DateTimeOffset.UtcNow)
         {
             Complete = false,
-            PodMetrics = Metrics is null ? new Dictionary<string, KubeObject>() : new Dictionary<string, KubeObject> { [Item.Key] = Metrics }
+            PodMetrics = Metrics is null ? new Dictionary<string, KubeObject>() : new Dictionary<string, KubeObject> { [Item.Key] = Metrics },
+            ImageScans = Scanner.Last // a scan run on the Vulnerabilities tab shows here too
         };
 
         try

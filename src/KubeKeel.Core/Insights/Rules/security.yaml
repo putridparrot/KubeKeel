@@ -261,3 +261,20 @@ rules:
           ingress:
             - from:
                 - podSelector: {}
+
+  - id: vulnerable-image
+    title: Image with known vulnerabilities
+    category: security
+    severity: critical
+    analyzer: vulnerable-image
+    message: (from the analyzer)
+    why: >-
+      A scan of the image (Vulnerabilities tab, with Trivy) found critical or high vulnerabilities in its packages:
+      ones attackers have public details of, often exploits. Critical ones are flagged as critical, high ones as a
+      warning; medium and low stay on the Vulnerabilities tab. Only images that have been scanned are checked, and
+      a scan is kept for a day.
+    fix: >-
+      Move to an image with the fixes: a newer tag of the same image, or rebuild yours on an updated base image
+      (the Vulnerabilities tab lists the version each package is fixed in). Then roll it out and scan again.
+      Where there's no fix yet, check whether the package is used at all, and consider a smaller base image
+      (distroless, alpine) with less in it.

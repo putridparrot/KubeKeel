@@ -6,6 +6,7 @@
 @inject IKubernetesClientService KubernetesClientService
 @inject ClusterCatalog Catalog
 @inject NavigationManager Navigation
+@inject KubeKeel.Security.ImageScanner Scanner
 
 @*
     One place (a context, and a namespace or all) on the Problems page: its Overview at a glance and what's wrong,
@@ -29,7 +30,8 @@
     }
     else if (Summary is null)
     {
-        <div class="sp-hint"><FluentProgressRing Width="14px" /> Connecting…</div>
+        <FluentProgress />
+        <div class="sp-hint">Connecting…</div>
     }
     else
     {
@@ -165,7 +167,7 @@
         _ = RenderLoopAsync(_disposed.Token);
     }
 
-    private long Version => _leases.Sum(l => l.Watcher.Version + (long)l.Watcher.Status) + _helm.Count;
+    private long Version => _leases.Sum(l => l.Watcher.Version + (long)l.Watcher.Status) + _helm.Count + Scanner.Version;
 
     private void Recompute()
     {
@@ -184,7 +186,7 @@
             _nodes?.Watcher.Snapshot() ?? [], _pods?.Watcher.Snapshot() ?? [],
             _workloads.SelectMany(l => l.Watcher.Snapshot()).ToList(),
             _services?.Watcher.Snapshot() ?? [], _claims?.Watcher.Snapshot() ?? [],
-            _helm, _pods?.Watcher.Status == WatcherStatus.Synced, DateTimeOffset.UtcNow);
+            _helm, _pods?.Watcher.Status == WatcherStatus.Synced, DateTimeOffset.UtcNow, Scanner.Last);
     }
 
     // lists that can't be read say so (no permission for nodes, say), so a short list isn't mistaken for a healthy one

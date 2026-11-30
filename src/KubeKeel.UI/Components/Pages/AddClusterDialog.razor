@@ -10,6 +10,10 @@
     <div class="action-dialog add-cluster" role="dialog" aria-modal="true" aria-label="Add cluster" @onclick:stopPropagation="true"
          @onkeydown="OnKeyDown" @onkeydown:stopPropagation="true" tabindex="-1">
         <h3>Add cluster</h3>
+        @if (_testing)
+        {
+            <FluentProgress />
+        }
         <p>
             Paste a kubeconfig (from your cloud console, <code>kind get kubeconfig</code>, a colleague...) or open one.
             It's saved to <PathLink Name="kubeconfigs" />; your own kubeconfig isn't changed.
@@ -70,7 +74,7 @@
                                   Title="Connect to the first context and ask for the Kubernetes version, before adding it (nothing is saved)">Test connection</FluentButton>
                     @if (_testing)
                     {
-                        <FluentProgressRing Width="16px" />
+                        <span class="ac-hint">Testing…</span>
                     }
                     else if (_testResult is not null)
                     {

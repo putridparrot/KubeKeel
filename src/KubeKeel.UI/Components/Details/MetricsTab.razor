@@ -8,6 +8,10 @@
     every minute while it's open; the time range is remembered for the session.
 *@
 <div class="mt">
+    @if (_loading)
+    {
+        <FluentProgress />
+    }
     <div class="mt-bar">
         <span class="mt-ranges" role="group" aria-label="Time range">
             @foreach (var (label, range) in Ranges)
@@ -19,10 +23,6 @@
         <FluentButton OnClick="@(() => LoadAsync())" Disabled="@_loading" Title="Read the values again (they also refresh every minute)">
             <FluentIcon Value="@(new Icons.Regular.Size16.ArrowClockwise())" Color="Color.Custom" CustomColor="currentColor" />
         </FluentButton>
-        @if (_loading)
-        {
-            <FluentProgressRing Width="16px" />
-        }
         <span class="mt-source" title="Queried through the API server's service proxy (no port-forward)">
             @if (_result?.Endpoint is { } endpoint)
             {
@@ -136,9 +136,13 @@
         _error = null;
         try
         {
-            var result = Item.Kind == "Node"
-                ? await Prometheus.NodeAsync(ContextName, Item.Name, _range, load.Token)
-                : await Prometheus.PodAsync(ContextName, Item.Namespace ?? "default", Item.Name, _range, load.Token);
+            var result = Item.Kind switch
+            {
+                "Node" => await Prometheus.NodeAsync(ContextName, Item.Name, _range, load.Token),
+                "Pod" => await Prometheus.PodAsync(ContextName, Item.Namespace ?? "default", Item.Name, _range, load.Token),
+                // a workload: its pods (past ones too), a line each
+                _ => await Prometheus.WorkloadAsync(ContextName, Item.Kind ?? "", Item.Namespace ?? "default", Item.Name, _range, load.Token)
+            };
             if (!load.IsCancellationRequested)
             {
                 _result = result;

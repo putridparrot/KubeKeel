@@ -95,7 +95,7 @@
         {
             <FluentTab Id="logs" Label="Logs" />
         }
-        @if (IsPod || IsNode)
+        @if (HasMetrics)
         {
             <FluentTab Id="metrics" Label="Metrics" />
         }
@@ -148,7 +148,7 @@
                 @* this object's chain: what sends traffic to it, what it runs, each with its health *@
                 <ResourceMapView ContextName="@ContextName" Namespace="@(Item.Namespace ?? "")" Focus="Item" />
                 break;
-            case "metrics" when IsPod || IsNode:
+            case "metrics" when HasMetrics:
                 @* CPU and memory over time, from the cluster's Prometheus *@
                 <MetricsTab Item="Item" ContextName="@ContextName" />
                 break;
@@ -245,7 +245,7 @@
             "shell" => IsPod || IsNode,
             "map" => IsMapped,
             "vulnerabilities" => RunsImages,
-            "metrics" => IsPod || IsNode,
+            "metrics" => HasMetrics,
             _ => false
         };
         if (!has)
@@ -285,6 +285,9 @@
     private bool IsMapped => Item.Namespace is not null &&
         (Item.Kind, Item.ApiVersion) is ("Ingress", "networking.k8s.io/v1") or ("Service", "v1") or ("Pod", "v1")
             or ("Deployment" or "StatefulSet" or "DaemonSet" or "ReplicaSet", "apps/v1");
+
+    // CPU and memory over time (Prometheus): a pod, a node, or a workload's pods together
+    private bool HasMetrics => IsPod || IsNode || (Item.Kind is { } kind && KubeKeel.Metrics.PrometheusMetrics.PodNamePattern(kind, Item.Name) is not null && Item.ApiVersion is "apps/v1" or "batch/v1");
 
     // what runs container images: pods and the workloads that make them (their images can be scanned)
     private bool RunsImages =>
@@ -400,7 +403,7 @@
         }
 
         if ((_tab == "logs" && !HasLogs) || (_tab == "shell" && !IsPod && !IsNode) || (_tab is "debug" or "diagnostics" && !IsPod)
-            || (_tab == "map" && !IsMapped) || (_tab == "metrics" && !IsPod && !IsNode) || (_tab == "vulnerabilities" && !RunsImages))
+            || (_tab == "map" && !IsMapped) || (_tab == "metrics" && !HasMetrics) || (_tab == "vulnerabilities" && !RunsImages))
         {
             _tab = "overview";
         }

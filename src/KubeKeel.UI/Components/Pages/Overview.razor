@@ -5,6 +5,7 @@
 @inject IResourceWatcherPool WatcherPool
 @inject StatusBarState StatusBar
 @inject IClusterManager ClusterManager
+@inject KubeKeel.Security.ImageScanner Scanner
 
 <div class="ov">
     <div class="ov-title">
@@ -475,7 +476,8 @@
     private IEnumerable<WatcherLease> Leases =>
         new[] { _nodesLease, _podsLease, _deploymentsLease, _statefulSetsLease, _daemonSetsLease, _eventsLease, _metricsLease, _servicesLease, _claimsLease }.OfType<WatcherLease>();
 
-    private long Version => Leases.Sum(l => l.Watcher.Version + (long)l.Watcher.Status);
+    // a scan finishing (vulnerable images show under Other problems) counts as a change too
+    private long Version => Leases.Sum(l => l.Watcher.Version + (long)l.Watcher.Status) + Scanner.Version;
 
     private async Task RenderLoopAsync(CancellationToken cancellationToken)
     {
@@ -542,6 +544,9 @@
             .Select(c => (Claim: c, Health: ResourceHealth.Of(c, DateTimeOffset.UtcNow)))
             .Where(c => c.Health.Level != HealthLevel.Ok)
             .Select(c => new OtherProblem($"pvc/{c.Claim.Name}", c.Claim.Namespace, c.Health.Reason ?? "", ObjectLink(_claimsType, c.Claim), c.Health.Level == HealthLevel.Problem)));
+        // images scanned (Vulnerabilities tab, or Insights' Scan images) with critical or high vulnerabilities
+        others.AddRange(KubeKeel.Security.ImageScanner.Vulnerable(scopedPods, Scanner.Last)
+            .Select(v => new OtherProblem($"image/{v.Image.Image}", v.Pods[0].Namespace, $"known vulnerabilities: {v.Summary}", ObjectLink(_podsType, v.Pods[0]), v.Critical > 0)));
         others.AddRange(_helmProblems
             .Select(h => new OtherProblem($"helm/{h.Latest.Name}", h.Latest.Namespace,
                 $"{h.Latest.Status} (revision {h.Latest.Revision}){(h.Latest.Description is { Length: > 0 } d ? $": {d}" : "")}", "/helm", h.Latest.IsFailed)));

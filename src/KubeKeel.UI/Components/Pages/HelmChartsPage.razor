@@ -16,6 +16,12 @@
         <FluentButton OnClick="@(() => Navigation.NavigateTo("/helm"))" Title="Back to the releases in this cluster">Releases</FluentButton>
     </div>
 
+    @* the page's one progress line: repositories loading, a search, adding/removing/updating one *@
+    @if (_repos is null || _busy || _searching)
+    {
+        <FluentProgress />
+    }
+
     @if (_error is not null)
     {
         <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@_error</FluentMessageBar>
@@ -24,11 +30,7 @@
     @* repositories: a row of chips, with add and update *@
     <div class="hc-repos">
         <span class="hc-hint">Repositories:</span>
-        @if (_repos is null)
-        {
-            <FluentProgressRing Width="16px" />
-        }
-        else if (_repos.Count == 0)
+        @if (_repos is { Count: 0 })
         {
             <span class="hc-hint">none yet: add one (e.g. bitnami, https://charts.bitnami.com/bitnami)</span>
         }
@@ -55,7 +57,6 @@
                       Title="Fetch every repository's latest index (helm repo update), so new chart versions show">Update</FluentButton>
         @if (_busy)
         {
-            <FluentProgressRing Width="16px" />
             <span class="hc-hint">@_busyText</span>
         }
     </div>
@@ -209,8 +210,18 @@
             return;
         }
 
-        await Quietly(async () => _results = (await Charts.SearchAsync(_term)).ToList());
+        _searching = true;
+        try
+        {
+            await Quietly(async () => _results = (await Charts.SearchAsync(_term)).ToList());
+        }
+        finally
+        {
+            _searching = false;
+        }
     }
+
+    private bool _searching;
 
     private async Task SelectAsync(HelmChart chart)
     {

@@ -38,7 +38,8 @@ public static class ClusterFindings
         IReadOnlyList<KubeObject> claims,
         IReadOnlyList<HelmReleaseHistory> helm,
         bool podsListed,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        Func<string, KubeKeel.Security.ImageScan?>? imageScans = null)
     {
         var findings = new List<ClusterFinding>();
         var nodeSummary = ClusterOverview.Nodes(nodes);
@@ -72,6 +73,13 @@ public static class ClusterFindings
             .Where(c => c.Health.Level != HealthLevel.Ok)
             .Select(c => new ClusterFinding($"pvc/{c.Claim.Name}", c.Claim.Namespace, c.Health.Reason ?? "not bound",
                 c.Health.Level == HealthLevel.Problem, types.Claims, c.Claim.Key)));
+
+        // images scanned (Vulnerabilities tab, or Insights' Scan images) with critical or high vulnerabilities: one per image
+        if (imageScans is not null)
+        {
+            findings.AddRange(KubeKeel.Security.ImageScanner.Vulnerable(pods, imageScans).Select(v => new ClusterFinding(
+                $"image/{v.Image.Image}", v.Pods[0].Namespace, $"known vulnerabilities: {v.Summary}", v.Critical > 0, types.Pods, v.Pods[0].Key)));
+        }
 
         findings.AddRange(helm.Where(h => h.Latest.IsFailed || h.Latest.IsPending).Select(h => new ClusterFinding(
             $"helm/{h.Latest.Name}", h.Latest.Namespace, $"{h.Latest.Status} (revision {h.Latest.Revision})",

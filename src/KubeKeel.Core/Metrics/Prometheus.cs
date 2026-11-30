@@ -247,6 +247,58 @@ public sealed class PrometheusMetrics
         ]);
     }
 
+    /// <summary>
+    /// The pods a workload makes, as a Prometheus regex on their names (Kubernetes names them predictably):
+    /// a Deployment's "name-&lt;rs hash&gt;-&lt;id&gt;", a StatefulSet's "name-&lt;ordinal&gt;", a DaemonSet's, ReplicaSet's or
+    /// Job's "name-&lt;id&gt;". Past pods match too, so a rollout shows as old lines ending and new ones starting.
+    /// Null for kinds it doesn't know.
+    /// </summary>
+    public static string? PodNamePattern(string kind, string name)
+    {
+        // a name is a DNS subdomain: its dots are literal in the regex
+        var literal = name.Replace(".", "[.]", StringComparison.Ordinal);
+        return kind switch
+        {
+            "Deployment" => $"{literal}-[a-z0-9]{{6,10}}-[a-z0-9]{{5}}",
+            "StatefulSet" => $"{literal}-[0-9]+",
+            "DaemonSet" or "ReplicaSet" or "Job" => $"{literal}-[a-z0-9]{{5}}",
+            _ => null
+        };
+    }
+
+    /// <summary>A workload's pods' CPU and memory, a line per pod, with one pod's request and limit as levels.</summary>
+    public async Task<MetricsResult> WorkloadAsync(string context, string kind, string ns, string name, TimeSpan range, CancellationToken cancellationToken = default)
+    {
+        if (PodNamePattern(kind, name) is not { } pattern)
+        {
+            return new MetricsResult(null, [], $"There are no metrics for a {kind}.");
+        }
+
+        var selector = $"namespace=\"{Escape(ns)}\",pod=~\"{Escape(pattern)}\"";
+
+        // a line per pod; where the runtime reports only pods' cgroups (Docker Desktop), the same from those
+        string Usage(string metric, string window) =>
+            $"sum by (pod) ({Rate(metric, $"{selector},container!=\"\",container!=\"POD\"", window)})" +
+            $" or on() sum by (pod) ({Rate(metric, $"{selector},{PodCgroup}", window)})";
+
+        // one pod's request or limit (they share the template): its containers' sum, when every container sets one
+        string PerPod(string metric, string resource)
+        {
+            var values = $"{metric}{{{selector},resource=\"{resource}\"}}";
+            return $"max(sum by (pod) ({values})) and on() (count({values}) == count(kube_pod_container_info{{{selector}}}))";
+        }
+
+        return await ChartsAsync(context, range, cancellationToken, window =>
+        [
+            ("CPU per pod", MetricUnit.Cores, Usage("container_cpu_usage_seconds_total", window),
+                [("Request", PerPod("kube_pod_container_resource_requests", "cpu")),
+                 ("Limit", PerPod("kube_pod_container_resource_limits", "cpu"))]),
+            ("Memory per pod", MetricUnit.Bytes, Usage("container_memory_working_set_bytes", window),
+                [("Request", PerPod("kube_pod_container_resource_requests", "memory")),
+                 ("Limit", PerPod("kube_pod_container_resource_limits", "memory"))]),
+        ]);
+    }
+
     public async Task<MetricsResult> NodeAsync(string context, string node, TimeSpan range, CancellationToken cancellationToken = default)
     {
         // cAdvisor's root cgroup (id="/") is the whole node; installs label it with the node's name differently. Where
@@ -345,7 +397,9 @@ public sealed class PrometheusMetrics
         {
             var labels = result.TryGetProperty("metric", out var metric) ? metric : default;
             var name = labels.ValueKind == JsonValueKind.Object
-                ? (labels.TryGetProperty("container", out var c) ? c.GetString() : labels.TryGetProperty("series", out var s) ? s.GetString() : null) ?? "value"
+                ? (labels.TryGetProperty("container", out var c) ? c.GetString()
+                    : labels.TryGetProperty("pod", out var p) ? p.GetString()
+                    : labels.TryGetProperty("series", out var s) ? s.GetString() : null) ?? "value"
                 : "value";
             var points = result.TryGetProperty("values", out var values)
                 ? values.EnumerateArray().Select(Point).Where(p => p.HasValue).Select(p => p!.Value).ToList()

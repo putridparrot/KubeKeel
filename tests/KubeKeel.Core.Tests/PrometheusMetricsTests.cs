@@ -188,6 +188,58 @@ public class PrometheusMetricsTests
     }
 
     [Theory]
+    [InlineData("Deployment", "web", "web-8544ffd76c-bznb5", true)]
+    [InlineData("Deployment", "web", "web-frontend-8544ffd76c-bznb5", false)] // another Deployment's pods
+    [InlineData("Deployment", "web", "web-0", false)]
+    [InlineData("StatefulSet", "cart-cache", "cart-cache-0", true)]
+    [InlineData("StatefulSet", "cart-cache", "cart-cache-12", true)]
+    [InlineData("StatefulSet", "cart-cache", "cart-cache-x", false)]
+    [InlineData("DaemonSet", "agent", "agent-7xk2p", true)]
+    [InlineData("Deployment", "api.v2", "apixv2-8544ffd76c-bznb5", false)] // a dot in the name is a dot
+    public void PodNamePattern_MatchesThatWorkloadsPodsOnly(string kind, string name, string pod, bool matches)
+    {
+        var pattern = PrometheusMetrics.PodNamePattern(kind, name)!;
+
+        // Prometheus anchors a regex match to the whole value
+        Assert.Equal(matches, System.Text.RegularExpressions.Regex.IsMatch(pod, $"^(?:{pattern})$"));
+    }
+
+    [Fact]
+    public void PodNamePattern_IsNullForKindsWithoutPods() => Assert.Null(PrometheusMetrics.PodNamePattern("Service", "web"));
+
+    [Fact]
+    public async Task WorkloadCharts_HaveALinePerPod_AndPerPodLevels()
+    {
+        var api = new FakeKubeApi
+        {
+            OnGet = path =>
+            {
+                var query = path.Contains("/query") ? Query(path) : "";
+                return path switch
+                {
+                    _ when path.Contains("/query_range") => FakeKubeApi.Json(
+                        "{\"status\":\"success\",\"data\":{\"result\":[" +
+                        "{\"metric\":{\"pod\":\"web-8544ffd76c-aaaaa\"},\"values\":[[1700000000,\"0.1\"]]}," +
+                        "{\"metric\":{\"pod\":\"web-8544ffd76c-bbbbb\"},\"values\":[[1700000000,\"0.2\"]]}]}}"),
+                    _ when query.Contains("requests") && query.Contains("\"cpu\"") => FakeKubeApi.Json(Instant(0.25)),
+                    _ when path.Contains("/query?") => FakeKubeApi.Json("""{"status":"success","data":{"result":[]}}"""),
+                    _ => throw new InvalidOperationException(path)
+                };
+            }
+        };
+        var metrics = new PrometheusMetrics(_ => api, _ => "monitoring/prometheus-operated:9090");
+
+        var result = await metrics.WorkloadAsync("dev", "Deployment", "shop", "web", TimeSpan.FromHours(1));
+
+        var cpu = result.Charts.Single(c => c.Title == "CPU per pod");
+        Assert.Equal(["web-8544ffd76c-aaaaa", "web-8544ffd76c-bbbbb"], cpu.Series.Select(s => s.Name));
+        Assert.Equal([("Request", 0.25)], cpu.Levels);
+        var rangeQuery = Query(api.Gets.First(p => p.Contains("/query_range")));
+        Assert.Contains("pod=~\"web-[a-z0-9]{6,10}-[a-z0-9]{5}\"", rangeQuery);
+        Assert.Contains("sum by (pod)", rangeQuery);
+    }
+
+    [Theory]
     [InlineData(0.25, MetricUnit.Cores, "250m")]
     [InlineData(1.5, MetricUnit.Cores, "1.5 cores")]
     [InlineData(512.0 * 1024 * 1024, MetricUnit.Bytes, "512 MiB")]

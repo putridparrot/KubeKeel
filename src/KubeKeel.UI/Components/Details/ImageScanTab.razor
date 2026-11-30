@@ -14,6 +14,10 @@
     }
     else
     {
+        @if (_images.Any(i => Scanner.IsScanning(i.Reference)))
+        {
+            <FluentProgress />
+        }
         <div class="is-bar">
             <FluentButton Appearance="Appearance.Accent" OnClick="ScanAllAsync" Disabled="@(_images.All(i => Scanner.IsScanning(i.Reference)))"
                           Title="Scan every image here with Trivy (one at a time; the first scan downloads Trivy's database, which takes a while)">Scan all</FluentButton>
@@ -37,7 +41,7 @@
                     </div>
                     @if (scanning)
                     {
-                        <span class="is-hint"><FluentProgressRing Width="14px" /> Scanning…</span>
+                        <span class="is-hint">Scanning…</span>
                     }
                     else
                     {

@@ -59,6 +59,11 @@ public sealed class ImageScanner(Func<CliInvocation, CancellationToken, Task<Cli
 
     public bool IsScanning(string reference) => _running.ContainsKey(reference);
 
+    private long _version;
+
+    /// <summary>Goes up with every scan that finishes, so pages showing scan results know to look again.</summary>
+    public long Version => Interlocked.Read(ref _version);
+
     /// <summary>Scans an image (one scan at a time per image; asking again while it runs waits for that one).</summary>
     public Task<ImageScan> ScanAsync(string reference, CancellationToken cancellationToken = default)
     {
@@ -87,6 +92,7 @@ public sealed class ImageScanner(Func<CliInvocation, CancellationToken, Task<Cli
         }
 
         _running.TryRemove(new KeyValuePair<string, Task<ImageScan>>(reference, scan.Task));
+        Interlocked.Increment(ref _version);
         scan.SetResult(result);
     }
 
@@ -190,6 +196,32 @@ public sealed class ImageScanner(Func<CliInvocation, CancellationToken, Task<Cli
             .Select(c => new ContainerImage(c.Name, c.Image!, digests.GetValueOrDefault(c.Name) ?? c.Image!))
             .ToList();
     }
+
+    /// <summary>An image that's been scanned and has critical or high vulnerabilities, with the pods running it.</summary>
+    public sealed record VulnerableImage(ContainerImage Image, ImageScan Scan, IReadOnlyList<KubeObject> Pods)
+    {
+        public int Critical => Scan.Count(VulnerabilitySeverity.Critical);
+        public int High => Scan.Count(VulnerabilitySeverity.High);
+
+        /// <summary>"2 critical, 5 high (3 fixable) · on 4 pods".</summary>
+        public string Summary =>
+            $"{string.Join(", ", new[] { Critical > 0 ? $"{Critical} critical" : null, High > 0 ? $"{High} high" : null }.OfType<string>())}" +
+            $" ({Scan.Vulnerabilities.Count(v => v.Severity >= VulnerabilitySeverity.High && v.FixedVersion is not null)} fixable)" +
+            (Pods.Count > 1 ? $" · on {Pods.Count} pods" : "");
+    }
+
+    /// <summary>
+    /// The scanned images among these pods with critical or high vulnerabilities (medium and low aren't a problem to
+    /// list), one per image whatever how many pods run it, worst first. Only images already scanned count.
+    /// </summary>
+    public static IReadOnlyList<VulnerableImage> Vulnerable(IEnumerable<KubeObject> pods, Func<string, ImageScan?> scans) =>
+        pods.Where(p => p.Kind == "Pod")
+            .SelectMany(p => ImagesOf(p).Select(i => (Pod: p, Image: i, Scan: scans(i.Reference) ?? scans(i.Image))))
+            .Where(x => x.Scan is { Problem: null } s && s.Vulnerabilities.Any(v => v.Severity >= VulnerabilitySeverity.High))
+            .GroupBy(x => x.Scan!.Image, StringComparer.Ordinal)
+            .Select(g => new VulnerableImage(g.First().Image, g.First().Scan!, g.Select(x => x.Pod).Distinct().ToList()))
+            .OrderByDescending(v => v.Critical).ThenByDescending(v => v.High)
+            .ToList();
 
     // "docker-pullable://nginx@sha256:…" or "docker.io/library/nginx@sha256:…" → "nginx@sha256:…" (scannable); a bare
     // "sha256:…" (a local image with no repository) can't be pulled, so it's not used

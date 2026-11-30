@@ -9,6 +9,10 @@
 @inject ITerminalLauncher Terminals
 
 <div class="cloud-picker">
+    @if (_busy)
+    {
+        <FluentProgress />
+    }
     <div class="cloud-row">
         <b>@Title</b>
         <span class="cloud-hint">through the @SignInProfiles.CliName(Kind) on this computer</span>
@@ -55,7 +59,6 @@
                       Title="@($"List the clusters in this {ScopeLabel.ToLowerInvariant()}")">List clusters</FluentButton>
         @if (_busy)
         {
-            <FluentProgressRing Width="16px" />
             <span class="cloud-hint">@_busyText</span>
         }
     </div>
