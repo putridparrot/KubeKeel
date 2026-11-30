@@ -1,0 +1,80 @@
+@*
+    The keyboard shortcuts ("?"): single keys for the lists (k9s-style), and the ones that work anywhere. Single keys are
+    off while typing (text boxes, the shell, the YAML editor) and while a dialog is open.
+*@
+<div class="kp-keys-backdrop" @onclick="Close">
+    <div class="kp-keys" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" @onclick:stopPropagation="true"
+         @onkeydown="OnKeyDown" tabindex="-1" @ref="_dialog">
+        <h3>Keyboard shortcuts</h3>
+
+        <div class="kp-keys-cols">
+            <section>
+                <h4>In a resource list</h4>
+                <dl>
+                    <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Next / previous row (opens its details)</dd>
+                    <dt><kbd>d</kbd></dt><dd>Details: the Overview tab (the first row when nothing's picked)</dd>
+                    <dt><kbd>l</kbd></dt><dd>Logs</dd>
+                    <dt><kbd>s</kbd></dt><dd>Shell (pods and nodes)</dd>
+                    <dt><kbd>e</kbd> <kbd>y</kbd></dt><dd>YAML, to view or edit</dd>
+                    <dt><kbd>m</kbd></dt><dd>Map: what sends traffic to it, what it runs</dd>
+                    <dt><kbd>Del</kbd></dt><dd>Delete (asks first)</dd>
+                    <dt><kbd>/</kbd></dt><dd>Filter the list</dd>
+                    <dt><kbd>Esc</kbd></dt><dd>Close the details</dd>
+                </dl>
+            </section>
+            <section>
+                <h4>Anywhere</h4>
+                <dl>
+                    <dt><kbd>Ctrl</kbd>+<kbd>K</kbd></dt><dd>Search and commands</dd>
+                    <dt><kbd>Alt</kbd>+<kbd>←</kbd> <kbd>→</kbd></dt><dd>Back / forward (the mouse's buttons too)</dd>
+                    <dt><kbd>?</kbd></dt><dd>These shortcuts</dd>
+                </dl>
+                <p class="kp-keys-note">Single keys are off while you type in a box, the shell or the YAML editor, and while a dialog is open.</p>
+            </section>
+        </div>
+
+        <div class="buttons">
+            <FluentButton Appearance="Appearance.Accent" OnClick="Close" Title="Close (Esc or ?)">Close</FluentButton>
+        </div>
+    </div>
+</div>
+
+<style>
+    .kp-keys-backdrop { position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; }
+    .kp-keys { background: var(--neutral-layer-1); color: var(--neutral-foreground-rest); border-radius: 8px; padding: 16px 20px; width: min(720px, 92vw);
+               max-height: 86vh; overflow: auto; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3); outline: none; }
+    .kp-keys h3 { margin: 0 0 10px; }
+    .kp-keys h4 { margin: 0 0 6px; font-size: 13px; color: var(--neutral-foreground-hint); font-weight: 600; }
+    .kp-keys-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+    .kp-keys dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; margin: 0; font-size: 13px; }
+    .kp-keys dt { white-space: nowrap; }
+    .kp-keys dd { margin: 0; }
+    .kp-keys kbd { font-family: inherit; font-size: 12px; padding: 1px 6px; border: 1px solid var(--neutral-stroke-rest); border-bottom-width: 2px; border-radius: 4px; background: var(--neutral-layer-2); }
+    .kp-keys-note { font-size: 12px; color: var(--neutral-foreground-hint); margin: 12px 0 0; }
+    .kp-keys .buttons { display: flex; justify-content: flex-end; margin-top: 12px; }
+</style>
+
+@code {
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private ElementReference _dialog;
+
+    // the keyboard comes here, so Esc and ? close it
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await _dialog.FocusAsync();
+        }
+    }
+
+    private Task Close() => OnClose.InvokeAsync();
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key is "Escape" or "?")
+        {
+            await Close();
+        }
+    }
+}

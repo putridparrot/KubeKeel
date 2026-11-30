@@ -10,7 +10,10 @@
     <div class="ov-title">
         @* the note inside the title: they share a baseline, which reads as level (centring the two sizes looks high) *@
         <PageHeading>Overview<span class="ov-scope">@(_namespace is null ? "All namespaces" : $"Namespace {_namespace}") · nodes are cluster-wide</span></PageHeading>
-        <a class="ov-across" href="/problems" title="Every cluster's problems side by side (pick the clusters there)">Across clusters…</a>
+        <span class="ov-across">
+            <a href="/map" title="The namespace's Ingress → Service → workload → Pods as a graph, with health on each">Map</a>
+            · <a href="/problems" title="Every cluster's problems side by side (pick the clusters there)">Across clusters…</a>
+        </span>
     </div>
 
     @if (_error is not null)

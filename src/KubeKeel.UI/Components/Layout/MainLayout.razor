@@ -59,6 +59,11 @@
     {
         <SettingsDialog OnClose="@(() => _settingsOpen = false)" />
     }
+
+    @if (_keysOpen)
+    {
+        <KeyboardHelp OnClose="@(() => _keysOpen = false)" />
+    }
 </div>
 
 @code {
@@ -170,6 +175,22 @@
     [JSInvokable]
     public void GoForward() => History.Forward();
 
+    /// <summary>A single-key shortcut (see kubekeel.js): "?" shows them all; the rest go to the page showing.</summary>
+    [JSInvokable]
+    public void SingleKey(string key)
+    {
+        if (key == "?")
+        {
+            _keysOpen = !_keysOpen;
+            StateHasChanged();
+            return;
+        }
+
+        Commands.Key(key);
+    }
+
+    private bool _keysOpen;
+
     /// <summary>Ctrl+K: go to Search, or focus its box when already there.</summary>
     [JSInvokable]
     public async Task OpenSearch()
@@ -180,6 +201,7 @@
         }
         else
         {
+            Commands.PageBeforeSearch = "/" + Navigation.ToBaseRelativePath(Navigation.Uri); // for "Pin this page"
             Navigation.NavigateTo("/search");
         }
     }

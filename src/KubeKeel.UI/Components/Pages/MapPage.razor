@@ -1,0 +1,75 @@
+@page "/map"
+@implements IDisposable
+@inject IKubernetesClientService KubernetesClientService
+@inject StatusBarState StatusBar
+
+@*
+    The namespace's resource map (Headlamp's Map, k9s xray): every app's Ingress → Service → workload → ReplicaSet →
+    Pods, live, with health on each box.
+*@
+<div class="map-page">
+    <div class="map-head">
+        <PageHeading>Map</PageHeading>
+        <span class="map-hint">@(_namespace is null ? "" : $"Namespace {_namespace}: what sends traffic where, and what runs it")</span>
+    </div>
+
+    @if (_context is null)
+    {
+        <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">No cluster context is selected. Pick one on the Clusters page.</FluentMessageBar>
+    }
+    else if (_namespace is null)
+    {
+        @* a whole cluster's map is too big to read: one namespace at a time *@
+        <FluentMessageBar Intent="MessageIntent.Info" AllowDismiss="false">Pick a namespace in the header: the map shows one namespace at a time.</FluentMessageBar>
+    }
+    else
+    {
+        <div class="map-body">
+            <ResourceMapView ContextName="@_context" Namespace="@_namespace" />
+        </div>
+    }
+</div>
+
+<style>
+    .map-page { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - var(--kp-header) - var(--kp-status)); min-height: 0; padding-right: 16px; box-sizing: border-box; }
+    .map-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 1.17em; }
+    .map-head .kp-page-heading { margin: 0 8px 0 0; }
+    .map-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .map-body { flex: 1; min-height: 0; }
+</style>
+
+@code {
+    private string? _context;
+    private string? _namespace;
+
+    protected override void OnInitialized()
+    {
+        Read();
+        KubernetesClientService.ContextChanged += OnScopeChanged;
+        KubernetesClientService.NamespaceChanged += OnScopeChanged;
+    }
+
+    private void Read()
+    {
+        _context = NullIfEmpty(KubernetesClientService.GetCurrentContext());
+        _namespace = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
+    }
+
+    private void OnScopeChanged(object? sender, EventArgs e) => InvokeAsync(() =>
+    {
+        Read();
+        StateHasChanged();
+    });
+
+    protected override void OnAfterRender(bool firstRender) =>
+        StatusBar.SetPage(this, _namespace is null ? null : new PageStatus($"Map · {_namespace}", PageStatusKind.Live, "Live: the map follows changes in the namespace."));
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+
+    public void Dispose()
+    {
+        StatusBar.SetPage(this, null);
+        KubernetesClientService.ContextChanged -= OnScopeChanged;
+        KubernetesClientService.NamespaceChanged -= OnScopeChanged;
+    }
+}

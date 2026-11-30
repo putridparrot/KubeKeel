@@ -67,6 +67,9 @@ public static class ServiceCollectionExtensions
             return metrics;
         });
 
+        // image vulnerability scans with Trivy (on request; remembered for a day per image)
+        services.AddSingleton(_ => new KubeKeel.Security.ImageScanner());
+
         // a cloud account's clusters (az, aws, gcloud), for Add cluster
         services.AddSingleton(_ => new CloudClusters(AppIdentity.DataFile("sign-in"), AppIdentity.DataFile("tmp")));
         services.AddScoped<IKubernetesClientService, KubernetesClientService>();
@@ -108,6 +111,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<UpdateService>();
         services.AddScoped<HistoryService>(); // back/forward: per window, like NavigationManager
         services.AddScoped<ClusterTabsState>(); // cluster tabs: per window, like the current context
+        services.AddScoped<FavouritesState>();  // pinned objects, lists and pages (opening one may switch cluster)
         services.AddScoped<AppCommands>();    // the command palette's requests to the layout and header
         services.AddSingleton<KubeKeel.Actions.PermissionChecker>(); // kubectl auth can-i, cached per context
         services.AddSingleton<InsightRulesService>();                // shared by the Insights page and the drawer

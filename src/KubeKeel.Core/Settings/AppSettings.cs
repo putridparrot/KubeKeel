@@ -134,6 +134,9 @@ public sealed record AppSettings
     /// <summary>Which of <see cref="ClusterTabs"/> is showing.</summary>
     public int ActiveClusterTab { get; init; }
 
+    /// <summary>What's pinned to the nav (objects, lists, pages, in any cluster), oldest first.</summary>
+    public IReadOnlyList<Favourite> Favourites { get; init; } = [];
+
     /// <summary>Insight rules (by id) the user has turned off.</summary>
     public IReadOnlyList<string> DisabledInsights { get; init; } = [];
 
@@ -168,6 +171,7 @@ public sealed record AppSettings
         ProblemScopes.SequenceEqual(other.ProblemScopes) &&
         ClusterTabs.SequenceEqual(other.ClusterTabs) &&
         ActiveClusterTab == other.ActiveClusterTab &&
+        Favourites.SequenceEqual(other.Favourites) &&
         ContextDisplayNames.Count == other.ContextDisplayNames.Count &&
         ContextDisplayNames.All(p => other.ContextDisplayNames.TryGetValue(p.Key, out var name) && name == p.Value) &&
         SignInProfiles.Count == other.SignInProfiles.Count &&

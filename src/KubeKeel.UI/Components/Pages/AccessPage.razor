@@ -1,0 +1,396 @@
+@page "/access"
+@implements IDisposable
+@inject IKubernetesClientService KubernetesClientService
+@inject IApiDiscovery Discovery
+@inject IResourceWatcherPool WatcherPool
+@inject NavigationManager Navigation
+@inject StatusBarState StatusBar
+
+@*
+    The RBAC explorer: who has access in the namespace (their roles, through which bindings), and "can this service
+    account (user, group) do this?" answered from the bindings, with the binding → role → rule that allows it; and the
+    other way round, who can. Live from the cluster's Roles, ClusterRoles and their bindings. RBAC only: other
+    authorizers and a user's sign-in groups aren't visible, so "not allowed" means "not by RBAC".
+*@
+<div class="ac-page">
+    <div class="ac-head">
+        <PageHeading>Access</PageHeading>
+        <span class="ac-hint">
+            @(_namespace is null ? "All namespaces" : $"Namespace {_namespace}") · from RBAC (Roles, ClusterRoles and their bindings);
+            other authorizers (webhooks) and a user's sign-in groups aren't visible here
+        </span>
+    </div>
+
+    @foreach (var problem in ListProblems)
+    {
+        <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@problem</FluentMessageBar>
+    }
+
+    @* ---------- can X do Y? ---------- *@
+    <section class="ac-check" aria-label="Check access">
+        <div class="ac-form">
+            <select class="kp-select ac-kind" @bind="_kind" aria-label="Subject kind" title="Who's asking: a service account (what a pod runs as), a user, or a group">
+                <option value="ServiceAccount">Service account</option>
+                <option value="User">User</option>
+                <option value="Group">Group</option>
+            </select>
+            <input class="kp-select ac-who" list="ac-subjects" @bind="_who" @bind:event="oninput" spellcheck="false" aria-label="Subject"
+                   placeholder="@(_kind == "ServiceAccount" ? "namespace/name, e.g. shop/web" : _kind == "User" ? "e.g. jane@example.com" : "e.g. system:authenticated")" />
+            <datalist id="ac-subjects">
+                @foreach (var subject in KnownSubjects)
+                {
+                    <option value="@subject.Label" />
+                }
+            </datalist>
+            <span class="ac-word">can</span>
+            <select class="kp-select ac-verb" @bind="_verb" aria-label="Verb">
+                @foreach (var verb in Verbs)
+                {
+                    <option value="@verb">@verb</option>
+                }
+            </select>
+            <input class="kp-select ac-resource" list="ac-resources" @bind="_resource" @bind:event="oninput" spellcheck="false" aria-label="Resource"
+                   placeholder="pods, deployments, secrets, pods/log…" />
+            <datalist id="ac-resources">
+                @foreach (var resource in KnownResources)
+                {
+                    <option value="@resource" />
+                }
+            </datalist>
+            <input class="kp-select ac-name" @bind="_name" @bind:event="oninput" spellcheck="false" aria-label="Object name (optional)" placeholder="name (any)" />
+            <span class="ac-word">in</span>
+            <input class="kp-select ac-ns" @bind="_checkNamespace" @bind:event="oninput" spellcheck="false" aria-label="Namespace"
+                   placeholder="namespace (empty: cluster-wide)" title="The namespace of the request; empty for cluster-scoped resources (nodes) or all namespaces" />
+        </div>
+
+        @if (Question is { } q && _model is not null)
+        {
+            var answer = _model.Can(q.Subject, q.Verb, q.Group, q.Resource, q.Namespace, q.Name);
+            <div class="ac-answer @(answer.Allowed ? "ok" : "bad")" role="status">
+                @(answer.Allowed ? "✓ Allowed" : "✗ Not allowed by RBAC")
+                <span class="ac-hint">
+                    — @q.Subject.Label @q.Verb @q.Resource@(q.Group.Length > 0 ? $" ({q.Group})" : "")@(q.Name is { } n ? $" {n}" : "") @(q.Namespace is { } ns ? $"in {ns}" : "cluster-wide")
+                </span>
+            </div>
+            @if (answer.Allowed)
+            {
+                <ul class="ac-because">
+                    @foreach (var (grant, rule) in answer.Because)
+                    {
+                        <li>
+                            @if (grant.Subject != q.Subject)
+                            {
+                                <span class="ac-hint">as a member of @grant.Subject.Name: </span>
+                            }
+                            <button type="button" class="ac-link" @onclick="@(() => Open(grant.Binding))">@grant.BindingLabel</button>
+                            → @grant.RoleKind
+                            @if (grant.Role is { } role)
+                            {
+                                <button type="button" class="ac-link" @onclick="@(() => Open(role))">@grant.RoleName</button>
+                            }
+                            else
+                            {
+                                <span>@grant.RoleName</span>
+                            }
+                            <span class="ac-hint">@grant.Scope · @rule.Summary</span>
+                        </li>
+                    }
+                </ul>
+            }
+            else
+            {
+                <div class="ac-hint">
+                    No binding gives @q.Subject.Label (or a group it's in by Kubernetes' rules) a rule that covers this. Bind a Role or ClusterRole
+                    that allows it (a RoleBinding for one namespace, a ClusterRoleBinding for all).
+                </div>
+            }
+
+            <details class="ac-who-can">
+                <summary>Who can @q.Verb @q.Resource @(q.Namespace is { } wns ? $"in {wns}" : "cluster-wide")?</summary>
+                <ul>
+                    @foreach (var group in _model.WhoCan(q.Verb, q.Group, q.Resource, q.Namespace, q.Name).GroupBy(x => x.Subject))
+                    {
+                        var first = group.First();
+                        <li>
+                            <button type="button" class="ac-link" @onclick="@(() => UseSubject(group.Key))">@group.Key.Kind @group.Key.Label</button>
+                            <span class="ac-hint">via @first.Grant.BindingLabel → @first.Grant.RoleName (@first.Grant.Scope)@(group.Count() > 1 ? $" and {group.Count() - 1} more" : "")</span>
+                        </li>
+                    }
+                </ul>
+            </details>
+        }
+        else if (_problem is { } problem)
+        {
+            <div class="ac-hint">@problem</div>
+        }
+    </section>
+
+    @* ---------- who has access here ---------- *@
+    <section class="ac-subjects" aria-label="Who has access">
+        <h3>Who has access @(_namespace is null ? "(all namespaces)" : $"in {_namespace}")</h3>
+        @if (_model is null)
+        {
+            <FluentProgress />
+        }
+        else
+        {
+            var subjects = _model.Subjects(_namespace).Where(s => _showSystem || !s.Subject.Name.StartsWith("system:", StringComparison.Ordinal)).ToList();
+            <FluentSwitch @bind-Value="_showSystem" Label="Show system subjects (system:…)" />
+            <table class="ac-table">
+                <thead><tr><th>Who</th><th>Roles</th></tr></thead>
+                <tbody>
+                    @foreach (var (subject, grants) in subjects)
+                    {
+                        <tr>
+                            <td>
+                                <button type="button" class="ac-link" @onclick="@(() => UseSubject(subject))" title="Check what this one can do (above)">@subject.Label</button>
+                                <span class="ac-hint">@subject.Kind</span>
+                            </td>
+                            <td class="ac-roles">
+                                @foreach (var grant in grants)
+                                {
+                                    <span class="ac-role @(grant.Role is null ? "missing" : null)" title="@($"{grant.BindingLabel}{(grant.Role is null ? $" names {grant.RoleKind} {grant.RoleName}, which doesn't exist: it grants nothing" : "")}")">
+                                        @grant.RoleName <span class="ac-hint">@grant.Scope</span>
+                                    </span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            @if (subjects.Count == 0)
+            {
+                <div class="ac-hint">No bindings here@(_showSystem ? "" : " (besides system ones)").</div>
+            }
+        }
+    </section>
+</div>
+
+<style>
+    .ac-page { display: flex; flex-direction: column; gap: 12px; height: calc(100vh - var(--kp-header) - var(--kp-status)); overflow: auto; padding-right: 16px; box-sizing: border-box; }
+    .ac-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 1.17em; }
+    .ac-head .kp-page-heading { margin: 0 8px 0 0; }
+    .ac-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .ac-check { border: 1px solid var(--neutral-stroke-rest); border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .ac-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .ac-kind { width: 150px; } .ac-who { width: 240px; } .ac-verb { width: 110px; } .ac-resource { width: 200px; } .ac-name { width: 140px; } .ac-ns { width: 200px; }
+    .ac-word { font-size: 13px; color: var(--neutral-foreground-hint); }
+    .ac-answer { font-size: 15px; font-weight: 600; }
+    .ac-answer.ok { color: var(--kp-ok); }
+    .ac-answer.bad { color: var(--kp-bad); }
+    .ac-answer .ac-hint { font-weight: normal; }
+    .ac-because, .ac-who-can ul { margin: 0; padding-left: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 3px; }
+    .ac-who-can summary { font-size: 13px; cursor: pointer; }
+    .ac-link { border: 0; background: none; padding: 0; font: inherit; color: var(--accent-foreground-rest); cursor: pointer; text-decoration: underline; }
+    .ac-subjects h3 { margin: 0 0 6px; font-size: 14px; }
+    .ac-table { border-collapse: collapse; font-size: 13px; width: 100%; margin-top: 6px; }
+    .ac-table th { text-align: left; font-weight: 600; padding: 4px 8px; border-bottom: 1px solid var(--neutral-stroke-rest); }
+    .ac-table td { padding: 4px 8px; border-bottom: 1px solid var(--neutral-stroke-divider-rest); vertical-align: top; }
+    .ac-roles { display: flex; flex-wrap: wrap; gap: 6px; }
+    .ac-role { border: 1px solid var(--neutral-stroke-rest); border-radius: 10px; padding: 0 8px; white-space: nowrap; }
+    .ac-role.missing { text-decoration: line-through; opacity: 0.7; }
+</style>
+
+@code {
+    private static readonly string[] Verbs = ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection", "*"];
+
+    // common subresources people ask about, besides the plain resources
+    private static readonly string[] Subresources = ["pods/log", "pods/exec", "pods/portforward", "pods/attach", "deployments/scale", "statefulsets/scale", "pods/ephemeralcontainers", "serviceaccounts/token"];
+
+    private string? _context;
+    private string? _namespace;
+    private DiscoveryResult? _discovery;
+    private readonly Dictionary<string, WatcherLease> _leases = new(StringComparer.Ordinal);
+    private RbacModel? _model;
+    private long _renderedVersion = -1;
+    private readonly CancellationTokenSource _disposed = new();
+
+    private string _kind = "ServiceAccount";
+    private string _who = "";
+    private string _verb = "get";
+    private string _resource = "pods";
+    private string _name = "";
+    private string _checkNamespace = "";
+    private bool _showSystem;
+    private string? _problem;
+
+    private sealed record Query(RbacSubject Subject, string Verb, string Group, string Resource, string? Namespace, string? Name);
+
+    // the form as a question, once it's complete enough to ask
+    private Query? Question
+    {
+        get
+        {
+            _problem = null;
+            var who = _who.Trim();
+            var resource = _resource.Trim().ToLowerInvariant();
+            if (who.Length == 0 || resource.Length == 0)
+            {
+                _problem = "Pick who's asking and a resource to see the answer.";
+                return null;
+            }
+
+            RbacSubject subject;
+            if (_kind == "ServiceAccount")
+            {
+                var parts = who.Split('/', 2);
+                if (parts.Length != 2 || parts[0].Length == 0 || parts[1].Length == 0)
+                {
+                    _problem = "A service account is namespace/name (e.g. shop/web).";
+                    return null;
+                }
+
+                subject = new RbacSubject("ServiceAccount", parts[1], parts[0]);
+            }
+            else
+            {
+                subject = new RbacSubject(_kind, who);
+            }
+
+            var main = resource.Split('/')[0];
+            var group = _discovery?.Types.Where(t => t.Plural == main).OrderBy(t => t.IsCore ? 0 : t.Group == "apps" ? 1 : 2).FirstOrDefault() is { } type
+                ? (type.IsCore ? "" : type.Group)
+                : "";
+            var ns = string.IsNullOrWhiteSpace(_checkNamespace) ? null : _checkNamespace.Trim();
+            return new Query(subject, _verb, group, resource, ns, string.IsNullOrWhiteSpace(_name) ? null : _name.Trim());
+        }
+    }
+
+    private IEnumerable<RbacSubject> KnownSubjects =>
+        _model?.Grants.Select(g => g.Subject).Where(s => s.Kind == _kind).Distinct().OrderBy(s => s.Label, StringComparer.Ordinal) ?? Enumerable.Empty<RbacSubject>();
+
+    private IEnumerable<string> KnownResources =>
+        (_discovery?.Types.Where(t => t.CanList).Select(t => t.Plural) ?? []).Concat(Subresources).Distinct().Order(StringComparer.Ordinal);
+
+    // RBAC lists this account can't read: the answers miss what's in them
+    private IEnumerable<string> ListProblems =>
+        _leases.Where(l => l.Value.Watcher.Status is WatcherStatus.Denied)
+            .Select(l => $"No permission to list {l.Key}: what they grant isn't counted, so some answers may say \"not allowed\" wrongly.");
+
+    protected override async Task OnInitializedAsync()
+    {
+        KubernetesClientService.ContextChanged += OnScopeChanged;
+        KubernetesClientService.NamespaceChanged += OnScopeChanged;
+        await StartAsync();
+        _ = RenderLoopAsync(_disposed.Token);
+    }
+
+    private async Task StartAsync()
+    {
+        Release();
+        _model = null;
+        _context = NullIfEmpty(KubernetesClientService.GetCurrentContext());
+        _namespace = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
+        _checkNamespace = _namespace ?? "";
+        if (_context is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _discovery = await Discovery.GetAsync(_context, cancellationToken: _disposed.Token);
+        }
+        catch (Exception e) when (!_disposed.IsCancellationRequested)
+        {
+            StatusBar.Post($"Couldn't read the API resources: {e.Message}", success: false);
+            return;
+        }
+
+        // Roles and RoleBindings in the namespace (all, without one); ClusterRoles and their bindings are cluster-wide
+        foreach (var plural in new[] { "roles", "rolebindings", "clusterroles", "clusterrolebindings" })
+        {
+            if (_discovery.Find("rbac.authorization.k8s.io", "v1", plural) is { CanList: true } type)
+            {
+                _leases[plural] = WatcherPool.Acquire(_context, type, type.Namespaced ? _namespace : null);
+            }
+        }
+
+        Rebuild();
+    }
+
+    private long Version => _leases.Values.Sum(l => l.Watcher.Version + (long)l.Watcher.Status);
+
+    private IReadOnlyList<KubeObject> Of(string plural) => _leases.TryGetValue(plural, out var l) ? l.Watcher.Snapshot() : [];
+
+    private void Rebuild()
+    {
+        _renderedVersion = Version;
+        if (_leases.Values.Any(l => l.Watcher.Status == WatcherStatus.Starting))
+        {
+            return;
+        }
+
+        _model = RbacModel.Build(Of("roles"), Of("clusterroles"), Of("rolebindings"), Of("clusterrolebindings"));
+    }
+
+    private async Task RenderLoopAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                await InvokeAsync(() =>
+                {
+                    if (Version != _renderedVersion)
+                    {
+                        Rebuild();
+                        StateHasChanged();
+                    }
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void UseSubject(RbacSubject subject)
+    {
+        _kind = subject.Kind;
+        _who = subject.Label;
+    }
+
+    // a binding or role opens in its list (RBAC types are in the nav too)
+    private void Open(KubeObject item)
+    {
+        var plural = item.Kind switch { "Role" => "roles", "ClusterRole" => "clusterroles", "RoleBinding" => "rolebindings", _ => "clusterrolebindings" };
+        if (_discovery?.Find("rbac.authorization.k8s.io", "v1", plural) is { } type)
+        {
+            Navigation.NavigateTo($"{type.RoutePath}?select={Uri.EscapeDataString(item.Key)}");
+        }
+    }
+
+    private void OnScopeChanged(object? sender, EventArgs e) => InvokeAsync(async () =>
+    {
+        await StartAsync();
+        StateHasChanged();
+    });
+
+    protected override void OnAfterRender(bool firstRender) =>
+        StatusBar.SetPage(this, _model is null ? null : new PageStatus($"Access · {_model.Grants.Count} grants", PageStatusKind.Live,
+            "Live from the cluster's Roles, ClusterRoles and their bindings."));
+
+    private void Release()
+    {
+        foreach (var lease in _leases.Values)
+        {
+            lease.Dispose();
+        }
+
+        _leases.Clear();
+    }
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+
+    public void Dispose()
+    {
+        _disposed.Cancel();
+        StatusBar.SetPage(this, null);
+        KubernetesClientService.ContextChanged -= OnScopeChanged;
+        KubernetesClientService.NamespaceChanged -= OnScopeChanged;
+        Release();
+        _disposed.Dispose();
+    }
+}

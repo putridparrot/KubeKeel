@@ -355,7 +355,11 @@ public sealed class CloudClusters
         return null;
     }
 
-    private static async Task<CliResult> RunProcessAsync(CliInvocation invocation, CancellationToken cancellationToken)
+    private static Task<CliResult> RunProcessAsync(CliInvocation invocation, CancellationToken cancellationToken) =>
+        RunProcessAsync(invocation, Timeout, cancellationToken);
+
+    /// <summary>Runs a CLI found on the PATH (see <see cref="Resolve"/>): its output, or NotFound; killed after <paramref name="limit"/>.</summary>
+    public static async Task<CliResult> RunProcessAsync(CliInvocation invocation, TimeSpan limit, CancellationToken cancellationToken)
     {
         if (Resolve(invocation.Program) is not { } path)
         {
@@ -396,7 +400,7 @@ public sealed class CloudClusters
             var output = process.StandardOutput.ReadToEndAsync(cancellationToken);
             var error = process.StandardError.ReadToEndAsync(cancellationToken);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(Timeout);
+            timeout.CancelAfter(limit);
             try
             {
                 await process.WaitForExitAsync(timeout.Token);
@@ -416,7 +420,7 @@ public sealed class CloudClusters
                     throw;
                 }
 
-                return new CliResult(-1, "", $"{invocation.Program} didn't finish within {Timeout.TotalMinutes:0} minutes (is it waiting for a sign-in?)");
+                return new CliResult(-1, "", $"{invocation.Program} didn't finish within {limit.TotalMinutes:0} minutes (is it waiting for something, a sign-in say?)");
             }
 
             return new CliResult(process.ExitCode, await output, await error);

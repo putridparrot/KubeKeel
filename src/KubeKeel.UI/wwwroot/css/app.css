@@ -239,6 +239,12 @@ body {
     border: 1px solid var(--neutral-stroke-rest); border-radius: 4px; outline: none; cursor: pointer;
 }
 input.kp-select { cursor: text; }
+/* a text box with suggestions (a <datalist>) gets the web view's own arrow; its default margins sit it off-centre in
+   the 28px box, so it's centred here (and kept faint until hovered, like the selects' arrows) */
+input.kp-select::-webkit-calendar-picker-indicator {
+    margin: 0 0 0 4px; padding: 0; height: 14px; align-self: center; opacity: 0.6; cursor: pointer;
+}
+input.kp-select:hover::-webkit-calendar-picker-indicator { opacity: 1; }
 .kp-select:hover { border-color: var(--neutral-stroke-hover, var(--neutral-stroke-rest)); }
 .kp-select:focus-visible { border-color: var(--accent-fill-rest); box-shadow: 0 0 0 1px var(--accent-fill-rest); }
 .cluster-ns { min-width: 180px; }

@@ -246,6 +246,28 @@ window.KubeKeel.shortcuts = {
             e.preventDefault();
             dotNet.invokeMethodAsync(e.key === "ArrowLeft" ? "GoBack" : "GoForward");
         });
+        // single keys (k9s-style: l logs, s shell, e YAML, Del delete, / filter, j/k rows, ? help): plain keys only,
+        // and never while typing (text boxes, Fluent fields, the shell, Monaco) or while a dialog is open
+        const singleKeys = new Set(["l", "s", "d", "e", "m", "y", "j", "k", "/", "?", "Delete"]);
+        const mac = /Mac/i.test(navigator.platform || navigator.userAgent);
+        document.addEventListener("keydown", function (e) {
+            // a Mac's ⌫ is the Delete key there (fn+⌫ is Delete itself); it still asks before deleting
+            const key = mac && e.key === "Backspace" ? "Delete" : e.key;
+            if (e.ctrlKey || e.metaKey || e.altKey || !singleKeys.has(key) || e.repeat && key !== "j" && key !== "k") {
+                return;
+            }
+            const target = e.target instanceof Element ? e.target : null;
+            if (target && (target.isContentEditable || target.closest(
+                "input, textarea, select, [contenteditable], .xterm, .monaco-editor, fluent-search, fluent-text-field, fluent-text-area, fluent-number-field, fluent-combobox, fluent-select"))) {
+                return;
+            }
+            if (document.querySelector(".action-backdrop, fluent-dialog[open], .kp-keys-backdrop")) {
+                return; // a dialog (or this help) has the keyboard
+            }
+            e.preventDefault();
+            dotNet.invokeMethodAsync("SingleKey", key);
+        });
+
         // the browser goes back/forward as these buttons are released; cancel both halves so it doesn't as well
         document.addEventListener("mousedown", function (e) {
             if (e.button === 3 || e.button === 4) {
@@ -258,6 +280,28 @@ window.KubeKeel.shortcuts = {
                 dotNet.invokeMethodAsync(e.button === 3 ? "GoBack" : "GoForward");
             }
         });
+    },
+    // the row before or after the selected one, in the grid's own order (as sorted on screen), by its data-row-key;
+    // with nothing selected, the first row. Scrolled into view. Null when there are no rows.
+    neighbourRow: function (step) {
+        const keys = Array.from(document.querySelectorAll(".resource-grid [data-row-key]"));
+        if (keys.length === 0) {
+            return null;
+        }
+        const rows = keys.map(k => k.closest("tr") || k.closest("[role=row]") || k);
+        const current = rows.findIndex(r => r.classList.contains("selected-row"));
+        const next = current < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, current + step));
+        rows[next].scrollIntoView({ block: "nearest" });
+        return keys[next].getAttribute("data-row-key");
+    },
+    // "/": the list's filter box
+    focusFilter: function () {
+        const box = document.querySelector(".resource-page fluent-search");
+        if (box) {
+            box.focus();
+            return true;
+        }
+        return false;
     },
     focusSearch: function () {
         const box = document.querySelector(".search-toolbar fluent-search");

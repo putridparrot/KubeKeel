@@ -167,7 +167,8 @@ public sealed class ClusterCatalog(IClusterManager clusters, KubeConfigEditor ed
                 ListScopes = before.ListScopes,
                 ProblemScopes = before.ProblemScopes,
                 ClusterTabs = before.ClusterTabs,
-                ActiveClusterTab = before.ActiveClusterTab
+                ActiveClusterTab = before.ActiveClusterTab,
+                Favourites = before.Favourites
             });
             clusters.Reload();
         });
@@ -191,6 +192,7 @@ public sealed class ClusterCatalog(IClusterManager clusters, KubeConfigEditor ed
         ListScopes = Rename(s.ListScopes, from, to),
         ProblemScopes = Rename(s.ProblemScopes, from, to),
         ClusterTabs = s.ClusterTabs.Select(t => t.Context == from ? t with { Context = to } : t).ToList(),
+        Favourites = s.Favourites.Select(f => f.Context == from ? f with { Context = to } : f).ToList(),
         LastContext = s.LastContext == from ? to : s.LastContext
     };
 
@@ -206,6 +208,7 @@ public sealed class ClusterCatalog(IClusterManager clusters, KubeConfigEditor ed
         ListScopes = s.ListScopes.Where(l => l.Context != context).ToList(),
         ProblemScopes = s.ProblemScopes.Where(l => l.Context != context).ToList(),
         ClusterTabs = s.ClusterTabs.Where(t => t.Context != context).ToList(),
+        Favourites = s.Favourites.Where(f => f.Context != context).ToList(),
         LastContext = s.LastContext == context ? null : s.LastContext
     };
 

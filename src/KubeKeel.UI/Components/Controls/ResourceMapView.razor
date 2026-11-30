@@ -1,0 +1,265 @@
+@implements IDisposable
+@inject IApiDiscovery Discovery
+@inject IResourceWatcherPool WatcherPool
+@inject NavigationManager Navigation
+
+@*
+    A namespace's Ingress → Service → workload → ReplicaSet → Pods as a graph, live, with each box's health (✗/⚠ and
+    why, on hover): where a chain breaks shows at a glance. With Focus, only that object's chain, with it marked. A box
+    opens its object. Boxes are HTML (crisp text); the lines between them are SVG.
+*@
+<div class="rm">
+    @if (_error is not null)
+    {
+        <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@_error</FluentMessageBar>
+    }
+    else if (_places is null)
+    {
+        <FluentProgress />
+    }
+    else if (_places.Count == 0)
+    {
+        <div class="rm-empty">@(Focus is null ? "Nothing to map here: no Ingresses, Services, workloads or pods in this namespace." : "Nothing connects to this.")</div>
+    }
+    else
+    {
+        <div class="rm-scroll">
+            <div class="rm-canvas" style="width: @(Width)px; height: @(Height)px">
+                @foreach (var (column, index) in _columns.Select((c, i) => (c, i)))
+                {
+                    <div class="rm-col-title" style="left: @(X(index))px">@ColumnTitle(column)</div>
+                }
+
+                <svg class="rm-lines" width="@Width" height="@Height" aria-hidden="true">
+                    @foreach (var edge in _graph!.Edges)
+                    {
+                        @if (_where.TryGetValue(edge.From, out var from) && _where.TryGetValue(edge.To, out var to))
+                        {
+                            var x1 = X(from.Column) + BoxW;
+                            var y1 = Y(from.Row) + BoxH / 2;
+                            var x2 = X(to.Column);
+                            var y2 = Y(to.Row) + BoxH / 2;
+                            var mid = (x1 + x2) / 2;
+                            var lit = _hover is not null && (edge.From == _hover || edge.To == _hover);
+                            <path d="@($"M{x1},{y1} C{mid},{y1} {mid},{y2} {x2},{y2}")" class="rm-edge @(lit ? "lit" : null) @(to.Node.Level == HealthLevel.Problem ? "bad" : null)" />
+                        }
+                    }
+                </svg>
+
+                @foreach (var place in _places)
+                {
+                    var node = place.Node;
+                    var focus = Focus is not null && node.Id == ResourceMap.IdOf(Focus);
+                    <button type="button" class="rm-box @Level(node.Level) @(focus ? "focus" : null)"
+                            style="left: @(X(place.Column))px; top: @(Y(place.Row))px; width: @(BoxW)px; height: @(BoxH)px"
+                            title="@Tooltip(node)" aria-label="@Tooltip(node)"
+                            @onclick="@(() => Open(node))" @onmouseenter="@(() => _hover = node.Id)" @onmouseleave="@(() => _hover = null)">
+                        <span class="rm-kind">@Short(node)@(node.Level == HealthLevel.Problem ? " ✗" : node.Level == HealthLevel.Warning ? " ⚠" : "")</span>
+                        <span class="rm-name">@(node.More > 0 ? $"+{node.More} more pods" : node.Item.Name)</span>
+                    </button>
+                }
+            </div>
+        </div>
+        <div class="rm-legend">
+            <span><span class="rm-swatch bad"></span>✗ failing</span>
+            <span><span class="rm-swatch warn"></span>⚠ to look at</span>
+            <span>Hover a box for why; click to open it.</span>
+        </div>
+    }
+</div>
+
+<style>
+    .rm { display: flex; flex-direction: column; gap: 6px; height: 100%; min-height: 0; }
+    .rm-scroll { flex: 1; min-height: 0; overflow: auto; }
+    .rm-canvas { position: relative; }
+    .rm-lines { position: absolute; inset: 0; pointer-events: none; }
+    .rm-edge { fill: none; stroke: var(--neutral-stroke-rest); stroke-width: 1.5; }
+    .rm-edge.bad { stroke: color-mix(in srgb, var(--kp-bad) 55%, var(--neutral-stroke-rest)); }
+    .rm-edge.lit { stroke: var(--accent-fill-rest); stroke-width: 2.5; }
+    .rm-col-title { position: absolute; top: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--neutral-foreground-hint); }
+    .rm-box {
+        position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 1px;
+        padding: 4px 8px; text-align: left; font: inherit; cursor: pointer; overflow: hidden;
+        background: var(--neutral-layer-1); color: var(--neutral-foreground-rest);
+        border: 1px solid var(--neutral-stroke-rest); border-left: 4px solid var(--kp-ok); border-radius: 6px;
+    }
+    .rm-box:hover { border-color: var(--accent-fill-rest); }
+    .rm-box.bad { border-left-color: var(--kp-bad); }
+    .rm-box.warn { border-left-color: var(--kp-warn); }
+    .rm-box.focus { box-shadow: 0 0 0 2px var(--accent-fill-rest); }
+    .rm-kind { font-size: 11px; color: var(--neutral-foreground-hint); }
+    .rm-box.bad .rm-kind { color: var(--kp-bad); }
+    .rm-box.warn .rm-kind { color: var(--kp-warn); }
+    .rm-name { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .rm-empty { font-size: 13px; color: var(--neutral-foreground-hint); padding: 8px 0; }
+    .rm-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--neutral-foreground-hint); }
+    .rm-swatch { display: inline-block; width: 4px; height: 12px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+    .rm-swatch.bad { background: var(--kp-bad); }
+    .rm-swatch.warn { background: var(--kp-warn); }
+</style>
+
+@code {
+    private const int BoxW = 190, BoxH = 46, ColumnGap = 56, RowGap = 10, Top = 22;
+
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+    [Parameter, EditorRequired] public string Namespace { get; set; } = default!;
+
+    /// <summary>Only this object's chain (everything connected to it), with it marked; null for the whole namespace.</summary>
+    [Parameter] public KubeObject? Focus { get; set; }
+
+    private readonly Dictionary<string, WatcherLease> _leases = new(StringComparer.Ordinal); // by kind
+    private readonly Dictionary<string, ResourceType> _types = new(StringComparer.Ordinal);  // by kind, to open boxes
+    private ResourceMapGraph? _graph;
+    private IReadOnlyList<MapPlace>? _places;
+    private Dictionary<string, MapPlace> _where = new(StringComparer.Ordinal);
+    private List<MapColumn> _columns = [];
+    private string? _hover;
+    private string? _error;
+    private string? _started;
+    private string? _focusId;
+    private long _renderedVersion = -1;
+    private readonly CancellationTokenSource _disposed = new();
+
+    private int Width => _columns.Count * (BoxW + ColumnGap) - ColumnGap + 4;
+    private int Height => Top + (_places is { Count: > 0 } p ? p.Max(x => x.Row) + 1 : 0) * (BoxH + RowGap);
+    private static int X(int column) => column * (BoxW + ColumnGap);
+    private static int Y(int row) => Top + row * (BoxH + RowGap);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = $"{ContextName}|{Namespace}";
+        var focusId = Focus is null ? null : ResourceMap.IdOf(Focus);
+        if (key == _started)
+        {
+            if (focusId != _focusId)
+            {
+                _focusId = focusId;
+                Rebuild();
+            }
+
+            return;
+        }
+
+        _started = key;
+        _focusId = focusId;
+        Release();
+        _places = null;
+        _error = null;
+        try
+        {
+            var discovery = await Discovery.GetAsync(ContextName, cancellationToken: _disposed.Token);
+            foreach (var type in new[]
+                     {
+                         discovery.Find("networking.k8s.io", "v1", "ingresses"), discovery.Find("core", "v1", "services"),
+                         discovery.FindKind("apps/v1", "Deployment"), discovery.FindKind("apps/v1", "StatefulSet"),
+                         discovery.FindKind("apps/v1", "DaemonSet"), discovery.FindKind("apps/v1", "ReplicaSet"), discovery.Find("core", "v1", "pods")
+                     }.OfType<ResourceType>().Where(t => t.CanList))
+            {
+                _types[type.Kind] = type;
+                _leases[type.Kind] = WatcherPool.Acquire(ContextName, type, Namespace);
+            }
+        }
+        catch (Exception e) when (!_disposed.IsCancellationRequested)
+        {
+            _error = $"Couldn't read the API resources: {e.Message}";
+            return;
+        }
+
+        Rebuild();
+        _ = RenderLoopAsync(_disposed.Token);
+    }
+
+    private long Version => _leases.Values.Sum(l => l.Watcher.Version + (long)l.Watcher.Status);
+
+    private IReadOnlyList<KubeObject> Of(params string[] kinds) =>
+        kinds.SelectMany(k => _leases.TryGetValue(k, out var lease) ? lease.Watcher.Snapshot() : []).ToList();
+
+    private void Rebuild()
+    {
+        _renderedVersion = Version;
+        if (_leases.TryGetValue("Pod", out var pods) && pods.Watcher.Status == WatcherStatus.Starting)
+        {
+            return; // still loading
+        }
+
+        var graph = ResourceMap.Build(Of("Ingress"), Of("Service"), Of("Deployment", "StatefulSet", "DaemonSet"), Of("ReplicaSet"), Of("Pod"), DateTimeOffset.UtcNow);
+        _graph = _focusId is null ? graph : graph.Around(_focusId);
+        _places = MapLayout.Arrange(_graph);
+        _where = _places.ToDictionary(p => p.Node.Id, StringComparer.Ordinal);
+        _columns = _graph.Nodes.Select(n => n.Column).Distinct().Order().ToList();
+    }
+
+    private async Task RenderLoopAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                await InvokeAsync(() =>
+                {
+                    if (Version != _renderedVersion)
+                    {
+                        Rebuild();
+                        StateHasChanged();
+                    }
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    // a box opens its object in its list (a "+N more" box opens the pods list)
+    private void Open(MapNode node)
+    {
+        if (!_types.TryGetValue(node.Kind, out var type))
+        {
+            return;
+        }
+
+        Navigation.NavigateTo(node.More > 0 ? type.RoutePath : $"{type.RoutePath}?select={Uri.EscapeDataString(node.Item.Key)}");
+    }
+
+    private static string ColumnTitle(MapColumn column) => column switch
+    {
+        MapColumn.Ingress => "Ingresses",
+        MapColumn.Service => "Services",
+        MapColumn.Workload => "Workloads",
+        MapColumn.ReplicaSet => "ReplicaSets",
+        _ => "Pods"
+    };
+
+    private static string Short(MapNode node) => node.More > 0 ? "Pods" : node.Kind;
+
+    private static string? Level(HealthLevel level) => level switch
+    {
+        HealthLevel.Problem => "bad",
+        HealthLevel.Warning => "warn",
+        _ => null
+    };
+
+    private static string Tooltip(MapNode node) =>
+        $"{(node.More > 0 ? $"{node.More} more pods" : $"{node.Kind} {node.Item.Name}")}" +
+        (node.Level switch { HealthLevel.Problem => " · failing", HealthLevel.Warning => " · to look at", _ => " · OK" }) +
+        (node.Reason is { Length: > 0 } why ? $": {why}" : "");
+
+    private void Release()
+    {
+        foreach (var lease in _leases.Values)
+        {
+            lease.Dispose();
+        }
+
+        _leases.Clear();
+        _types.Clear();
+    }
+
+    public void Dispose()
+    {
+        _disposed.Cancel();
+        Release();
+        _disposed.Dispose();
+    }
+}
