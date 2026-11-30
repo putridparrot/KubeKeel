@@ -22,8 +22,17 @@ public interface IClusterConnection
 /// </summary>
 public interface IClusterManager
 {
-    /// <summary>The kubeconfig files that are searched, in merge order.</summary>
+    /// <summary>The kubeconfig files that are searched, in merge order: the user's, then KubeKeel's own folder's.</summary>
     IReadOnlyList<string> KubeConfigPaths { get; }
+
+    /// <summary>The user's own kubeconfig files (KUBECONFIG or ~/.kube/config). KubeKeel never writes these.</summary>
+    IReadOnlyList<string> UserKubeConfigPaths { get; }
+
+    /// <summary>KubeKeel's folder of kubeconfig files for clusters added in the app, if it has one.</summary>
+    string? KubeConfigFolder { get; }
+
+    /// <summary>True when the context comes from a file in <see cref="KubeConfigFolder"/> (so the app may change it).</summary>
+    bool IsInKubeConfigFolder(KubeContext context);
 
     /// <summary>The result of the most recent load (files used, errors, merged configuration).</summary>
     KubeConfigLoadResult LastLoad { get; }

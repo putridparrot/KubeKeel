@@ -40,9 +40,15 @@ public static class ServiceCollectionExtensions
             var guard = sp.GetRequiredService<KubeKeel.Clusters.ChangeGuard>();
             var log = sp.GetRequiredService<KubeKeel.Changes.ChangeLog>();
             return new ClusterManager(connectTimeout: () => settings.Current.ConnectTimeout,
-                wrapApi: (context, api) => new KubeKeel.Api.GuardedKubeApi(context, api, guard, log));
+                wrapApi: (context, api) => new KubeKeel.Api.GuardedKubeApi(context, api, guard, log),
+                kubeConfigFolder: AppIdentity.KubeConfigFolder);
         });
         services.AddScoped<IKubernetesClientService, KubernetesClientService>();
+
+        // adding, renaming and hiding clusters; only KubeKeel's own kubeconfig folder is ever written
+        services.AddSingleton(_ => new KubeConfigEditor(AppIdentity.KubeConfigFolder, AppIdentity.DataFile("kubeconfig-backups")));
+        services.AddSingleton(sp => new ClusterCatalog(sp.GetRequiredService<IClusterManager>(),
+            sp.GetRequiredService<KubeConfigEditor>(), sp.GetRequiredService<ISettingsService>()));
 
         // generic, live resource views: discovery per context, and watchers shared between views
         services.AddSingleton<IApiDiscovery>(sp => new ApiDiscovery(sp.GetRequiredService<IClusterManager>()));
@@ -62,7 +68,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ThemeState>();
 
         // helm, for changing releases (rollback, uninstall); it sees the same kubeconfig files as the app
-        services.AddSingleton(sp => new KubeKeel.Helm.HelmCli(sp.GetRequiredService<IClusterManager>().KubeConfigPaths));
+        services.AddSingleton(sp => new KubeKeel.Helm.HelmCli(() => sp.GetRequiredService<IClusterManager>().KubeConfigPaths));
 
         // loads the first screen's data while the splash shows; the host calls Start() as early as it can
         services.AddSingleton<StartupPreloader>();

@@ -72,6 +72,12 @@ public static class AppIdentity
     /// <summary>~/.kubekeel</summary>
     public static string DataFolder => Path.Combine(Home, DataFolderName);
 
+    /// <summary>
+    /// ~/.kubekeel/kubeconfigs: clusters added in the app, one kubeconfig file each, read after the user's own
+    /// kubeconfig. The only kubeconfig files KubeKeel ever writes (the user's own are read-only to it).
+    /// </summary>
+    public static string KubeConfigFolder => Path.Combine(DataFolder, "kubeconfigs");
+
     /// <summary>A file in <see cref="DataFolder"/>, e.g. settings.json.</summary>
     public static string DataFile(string fileName) => Path.Combine(DataFolder, fileName);
 

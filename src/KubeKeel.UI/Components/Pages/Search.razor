@@ -8,6 +8,7 @@
 @inject PortForwardManager PortForwards
 @inject ISettingsService Settings
 @inject AppCommands Commands
+@inject ClusterCatalog Catalog
 
 <PageHeading>Search</PageHeading>
 
@@ -331,9 +332,11 @@ else
             }, _namespace is null ? _context : $"{_context} / {_namespace}");
         }
 
-        foreach (var context in ClusterManager.Contexts.Where(c => c.Name != _context))
+        // hidden contexts stay out of the way (Clusters → Show hidden still reaches them)
+        foreach (var context in Catalog.Visible.Where(c => c.Name != _context))
         {
-            yield return new("Cluster", $"Switch to {context.Name}", ["context", "cluster", "switch", context.ClusterName ?? ""],
+            var shown = Catalog.DisplayName(context.Name);
+            yield return new("Cluster", $"Switch to {shown}", ["context", "cluster", "switch", context.Name, context.ClusterName ?? ""],
                 () => SwitchCluster(context.Name), context.Server);
         }
 

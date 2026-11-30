@@ -78,6 +78,18 @@ public sealed record AppSettings
     /// <summary>Contexts KubeKeel won't change (production, say) unless changes are allowed for a while from the header.</summary>
     public IReadOnlyList<string> ProtectedContexts { get; init; } = [];
 
+    /// <summary>
+    /// Contexts from the user's own kubeconfig hidden in the app (its "Remove"): KubeKeel never edits that file, so
+    /// kubectl still sees them. Shown again with "Show hidden" on the Clusters page.
+    /// </summary>
+    public IReadOnlyList<string> HiddenContexts { get; init; } = [];
+
+    /// <summary>
+    /// Names shown in the app for contexts from the user's own kubeconfig (its "Rename"), by context name. The file
+    /// keeps the real name, which kubectl and helm go on using.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> ContextDisplayNames { get; init; } = new Dictionary<string, string>();
+
     /// <summary>Insight rules (by id) the user has turned off.</summary>
     public IReadOnlyList<string> DisabledInsights { get; init; } = [];
 
@@ -105,6 +117,9 @@ public sealed record AppSettings
         InsightsIncludeSystem == other.InsightsIncludeSystem &&
         DisabledInsights.SequenceEqual(other.DisabledInsights) &&
         ProtectedContexts.SequenceEqual(other.ProtectedContexts) &&
+        HiddenContexts.SequenceEqual(other.HiddenContexts) &&
+        ContextDisplayNames.Count == other.ContextDisplayNames.Count &&
+        ContextDisplayNames.All(p => other.ContextDisplayNames.TryGetValue(p.Key, out var name) && name == p.Value) &&
         OpenLastPage == other.OpenLastPage &&
         LastPage == other.LastPage &&
         Namespaces.Count == other.Namespaces.Count &&

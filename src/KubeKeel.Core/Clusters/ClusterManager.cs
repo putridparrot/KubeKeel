@@ -25,17 +25,31 @@ public sealed class ClusterManager : IClusterManager, IDisposable
     /// straight away, to open connections too).
     /// </param>
     /// <param name="wrapApi">Wraps each context's API client (the app guards and logs changes this way).</param>
+    /// <param name="kubeConfigFolder">
+    /// KubeKeel's own folder of kubeconfig files (clusters added in the app); its files are read after the user's,
+    /// and looked for again on each <see cref="Reload"/>.
+    /// </param>
     public ClusterManager(IReadOnlyList<string>? kubeConfigPaths = null, Func<TimeSpan>? connectTimeout = null,
-        Func<string, IKubeApi, IKubeApi>? wrapApi = null)
+        Func<string, IKubeApi, IKubeApi>? wrapApi = null, string? kubeConfigFolder = null)
     {
         _wrapApi = wrapApi ?? ((_, api) => api);
         _connectTimeout = connectTimeout ?? (() => DefaultConnectTimeout);
-        KubeConfigPaths = kubeConfigPaths ?? KubeConfigLoader.DefaultPaths();
+        UserKubeConfigPaths = kubeConfigPaths ?? KubeConfigLoader.DefaultPaths();
+        KubeConfigFolder = kubeConfigFolder is null ? null : Path.GetFullPath(kubeConfigFolder);
         _lastLoad = KubeConfigLoader.Load(KubeConfigPaths);
         _fingerprints = Fingerprint(_lastLoad);
     }
 
-    public IReadOnlyList<string> KubeConfigPaths { get; }
+    /// <summary>The user's own kubeconfig files (KUBECONFIG or ~/.kube/config). KubeKeel never writes these.</summary>
+    public IReadOnlyList<string> UserKubeConfigPaths { get; }
+
+    public string? KubeConfigFolder { get; }
+
+    public IReadOnlyList<string> KubeConfigPaths => [.. UserKubeConfigPaths, .. KubeConfigLoader.FolderPaths(KubeConfigFolder)];
+
+    public bool IsInKubeConfigFolder(KubeContext context) =>
+        KubeConfigFolder is not null && context.SourceFile is { } file
+        && string.Equals(Path.GetDirectoryName(Path.GetFullPath(file)), KubeConfigFolder, StringComparison.OrdinalIgnoreCase);
 
     public KubeConfigLoadResult LastLoad
     {

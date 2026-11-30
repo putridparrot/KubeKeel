@@ -27,11 +27,19 @@ public sealed class HelmCli
     private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(5);
 
     private readonly Func<HelmInvocation, CancellationToken, Task<(int ExitCode, string Output, string Error)>> _run;
-    private readonly IReadOnlyList<string> _kubeConfigPaths;
+    private readonly Func<IReadOnlyList<string>> _kubeConfigPaths;
 
     /// <param name="kubeConfigPaths">The kubeconfig files KubeKeel reads, so helm sees the same contexts.</param>
     /// <param name="run">Runs the process (replaceable for tests); throws Win32Exception when it can't be started.</param>
     public HelmCli(IReadOnlyList<string> kubeConfigPaths,
+        Func<HelmInvocation, CancellationToken, Task<(int ExitCode, string Output, string Error)>>? run = null)
+        : this(() => kubeConfigPaths, run)
+    {
+    }
+
+    /// <param name="kubeConfigPaths">Read on each run, so clusters added in the app are seen too.</param>
+    /// <param name="run">Runs the process (replaceable for tests); throws Win32Exception when it can't be started.</param>
+    public HelmCli(Func<IReadOnlyList<string>> kubeConfigPaths,
         Func<HelmInvocation, CancellationToken, Task<(int ExitCode, string Output, string Error)>>? run = null)
     {
         _kubeConfigPaths = kubeConfigPaths;
@@ -59,9 +67,10 @@ public sealed class HelmCli
     public async Task<HelmResult> RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken = default)
     {
         var environment = new Dictionary<string, string>();
-        if (_kubeConfigPaths.Count > 0)
+        var paths = _kubeConfigPaths();
+        if (paths.Count > 0)
         {
-            environment["KUBECONFIG"] = string.Join(Path.PathSeparator, _kubeConfigPaths);
+            environment["KUBECONFIG"] = string.Join(Path.PathSeparator, paths);
         }
 
         try

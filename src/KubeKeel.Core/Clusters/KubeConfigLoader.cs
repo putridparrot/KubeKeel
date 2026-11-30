@@ -39,6 +39,27 @@ public static class KubeConfigLoader
         return [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".kube", "config")];
     }
 
+    /// <summary>
+    /// The kubeconfig files in KubeKeel's own folder (clusters added in the app), sorted by name. They're merged after
+    /// the user's files, so on a name clash the user's own definition wins, as with kubectl.
+    /// </summary>
+    public static IReadOnlyList<string> FolderPaths(string? folder)
+    {
+        if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
+        {
+            return [];
+        }
+
+        try
+        {
+            return Directory.EnumerateFiles(folder, "*.yaml").Order(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
     public static KubeConfigLoadResult Load(IEnumerable<string> paths)
     {
         var contexts = new List<Context>();
