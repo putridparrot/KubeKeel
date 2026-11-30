@@ -10,6 +10,7 @@
     <div class="ov-title">
         @* the note inside the title: they share a baseline, which reads as level (centring the two sizes looks high) *@
         <PageHeading>Overview<span class="ov-scope">@(_namespace is null ? "All namespaces" : $"Namespace {_namespace}") · nodes are cluster-wide</span></PageHeading>
+        <a class="ov-across" href="/problems" title="Every cluster's problems side by side (pick the clusters there)">Across clusters…</a>
     </div>
 
     @if (_error is not null)
@@ -286,6 +287,8 @@
     .ov-title .kp-page-heading { margin: 0; }
     .ov-title .ov-scope { margin-left: 12px; }
     .ov-scope { font-size: 12px; color: var(--neutral-foreground-hint); font-weight: normal; }
+    .ov-title { display: flex; align-items: baseline; gap: 12px; }
+    .ov-across { font-size: 12px; margin-left: auto; padding-right: 16px; white-space: nowrap; }
     .ov-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
     .ov-tile {
         display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 6px; text-decoration: none;

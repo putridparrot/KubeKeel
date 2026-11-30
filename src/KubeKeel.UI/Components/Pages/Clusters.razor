@@ -13,6 +13,11 @@
             <FluentIcon Value="@(new Icons.Regular.Size16.Add())" Color="Color.Custom" CustomColor="currentColor" Slot="start" />
             Add cluster…
         </FluentButton>
+        <FluentButton OnClick="@(() => _folders = true)"
+                      Title="@(ClusterManager.WatchedFolders.Count == 0 ? "Read the kubeconfig files in folders you pick too (one file per cluster, a team's shared folder...), and follow changes there" : $"Kubeconfig folders read too: {string.Join(", ", ClusterManager.WatchedFolders)}")">
+            <FluentIcon Value="@(new Icons.Regular.Size16.FolderOpen())" Color="Color.Custom" CustomColor="currentColor" Slot="start" />
+            Folders@(ClusterManager.WatchedFolders.Count > 0 ? $" ({ClusterManager.WatchedFolders.Count})" : "")…
+        </FluentButton>
         @if (HiddenCount > 0)
         {
             <FluentSwitch Value="@_showHidden" ValueChanged="@(async v => { _showHidden = v; await LoadAsync(); })" Label="@($"Show hidden ({HiddenCount})")" />
@@ -29,8 +34,11 @@
         @if (_lastChange is not null)
         {
             <FluentMessageBar Intent="MessageIntent.Success" OnDismiss="@(() => _lastChange = null)" Style="margin-bottom: 8px">
-                @_lastChange.Message
-                <FluentButton Appearance="Appearance.Lightweight" OnClick="UndoAsync" Style="margin-left: 8px">Undo</FluentButton>
+                @* text and button on one centred line: the button is taller than the text, which otherwise sat at the top *@
+                <span class="cluster-change">
+                    <span>@_lastChange.Message</span>
+                    <FluentButton Appearance="Appearance.Lightweight" OnClick="UndoAsync" Title="Put it back as it was before this change">Undo</FluentButton>
+                </span>
             </FluentMessageBar>
         }
 
@@ -40,7 +48,7 @@
                     <b>No clusters yet.</b>
                     <div>KubeKeel looked in @string.Join(", ", ClusterManager.UserKubeConfigPaths) and found no kubeconfig contexts@(HiddenCount > 0 ? " it isn't hiding" : "").</div>
                     <div>
-                        <FluentButton Appearance="Appearance.Accent" OnClick="@(() => _adding = true)">Add cluster…</FluentButton>
+                        <FluentButton Appearance="Appearance.Accent" OnClick="@(() => _adding = true)" Title="Add a cluster from a kubeconfig (pasted or opened); your own kubeconfig isn't changed">Add cluster…</FluentButton>
                         <span class="clusters-hint">Paste or open a kubeconfig (from your cloud console, <code>kind get kubeconfig</code>, a colleague...).</span>
                     </div>
                     <div class="clusters-hint">
@@ -108,8 +116,23 @@
                     </button>
                 </TemplateColumn>
                 <TemplateColumn Title="From">
-                    @{ var added = Catalog.IsAddedInApp(context.Item.Context); }
-                    <span class="clusters-hint" title="@context.Item.Context.SourceFile">@(added ? "Added in KubeKeel" : "Your kubeconfig")</span>
+                    @{ var added = Catalog.IsAddedInApp(context.Item.Context); var watched = added ? null : ClusterManager.WatchedFolderOf(context.Item.Context); }
+                    <span class="clusters-hint" title="@context.Item.Context.SourceFile">
+                        @(added ? "Added in KubeKeel" : watched is not null ? $"Folder {Path.GetFileName(watched.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))}" : "Your kubeconfig")
+                    </span>
+                </TemplateColumn>
+                @* cloud contexts: which sign-in (profile) they use; several accounts can stay signed in at once *@
+                <TemplateColumn Title="Sign-in">
+                    @{ var signInRow = context.Item.Context; var kind = ClusterManager.SignInKind(signInRow.Name); }
+                    @if (kind != CloudSignIn.None)
+                    {
+                        var profile = Settings.Current.SignInProfiles.GetValueOrDefault(signInRow.Name);
+                        <button class="cluster-signin" @onclick="@(() => _signingIn = signInRow)" @onclick:stopPropagation="true"
+                                title="@(profile is null ? $"Signs in through the {SignInProfiles.CliName(kind)}'s usual sign-in. Click to give it a profile of its own (to stay signed in to several accounts at once)." : $"Signs in with profile {profile} (its own {SignInProfiles.CliName(kind)} sign-in). Click to change it or sign in.")">
+                            <FluentIcon Value="@(new Icons.Regular.Size16.Key())" Color="Color.Custom" CustomColor="currentColor" />
+                            @(profile ?? "default")
+                        </button>
+                    }
                 </TemplateColumn>
                 <TemplateColumn Title="" Align="Align.End">
                     @{ var row = context.Item.Context; var added = Catalog.IsAddedInApp(row); }
@@ -142,6 +165,16 @@
     <AddClusterDialog OnDone="OnAddedAsync" />
 }
 
+@if (_folders)
+{
+    <KubeConfigFoldersDialog OnClose="@(async () => { _folders = false; await LoadAsync(); })" />
+}
+
+@if (_signingIn is { } signingIn)
+{
+    <SignInProfileDialog Context="signingIn" OnClose="@(async () => { _signingIn = null; await LoadAsync(); })" />
+}
+
 @if (_renaming is { } renaming)
 {
     var addedInApp = Catalog.IsAddedInApp(renaming);
@@ -168,8 +201,9 @@
                 <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_renameError</FluentMessageBar>
             }
             <div class="buttons">
-                <FluentButton Appearance="Appearance.Accent" OnClick="RenameAsync">@(addedInApp ? "Rename" : "Save")</FluentButton>
-                <FluentButton OnClick="@(() => _renaming = null)">Cancel</FluentButton>
+                <FluentButton Appearance="Appearance.Accent" OnClick="RenameAsync"
+                              Title="@(addedInApp ? "Rename the context in KubeKeel's copy (you can undo it)" : "Show it under this name in KubeKeel; kubectl keeps its own name (Enter)")">@(addedInApp ? "Rename" : "Save")</FluentButton>
+                <FluentButton OnClick="@(() => _renaming = null)" Title="Close without changing anything (Esc)">Cancel</FluentButton>
             </div>
         </div>
     </div>
@@ -201,8 +235,9 @@
                 <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@removing.Name is a protected context.</FluentMessageBar>
             }
             <div class="buttons">
-                <FluentButton Appearance="Appearance.Accent" OnClick="RemoveAsync">@(addedInApp ? "Remove" : "Hide")</FluentButton>
-                <FluentButton OnClick="@(() => _removing = null)">Cancel</FluentButton>
+                <FluentButton Appearance="Appearance.Accent" OnClick="RemoveAsync"
+                              Title="@(addedInApp ? "Delete it from KubeKeel's copy (a backup is kept; you can undo it)" : "Hide it in KubeKeel only; kubectl still has it (Show hidden brings it back)")">@(addedInApp ? "Remove" : "Hide")</FluentButton>
+                <FluentButton OnClick="@(() => _removing = null)" Title="Close without changing anything (Esc)">Cancel</FluentButton>
             </div>
         </div>
     </div>
@@ -214,6 +249,9 @@
     .clusters-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
     .cluster-hidden { opacity: 0.6; }
     .cluster-actions { display: inline-flex; gap: 2px; }
+    .cluster-change { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; }
+    .cluster-signin { border: 0; background: none; cursor: pointer; padding: 2px 4px; color: var(--neutral-foreground-hint); display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: 12px; border-radius: 3px; }
+    .cluster-signin:hover { color: var(--neutral-foreground-rest); background: var(--neutral-fill-stealth-hover); }
     .cluster-protect { border: 0; background: none; cursor: pointer; padding: 2px 4px; color: var(--neutral-foreground-hint); display: inline-flex; }
     .cluster-protect:hover { color: var(--neutral-foreground-rest); }
 
@@ -231,11 +269,13 @@
     // ---------- adding, renaming, hiding/removing ----------
 
     private bool _adding;
+    private bool _folders;
     private bool _showHidden;
     private KubeContext? _renaming;
     private string? _newName;
     private string? _renameError;
     private KubeContext? _removing;
+    private KubeContext? _signingIn;
     private ClusterChange? _lastChange;
 
     private int HiddenCount => ClusterManager.Contexts.Count(c => Catalog.IsHidden(c.Name));
@@ -370,8 +410,16 @@
     protected override async Task OnInitializedAsync()
     {
         KubernetesClientService.NamespaceChanged += OnNamespaceChanged;
+        ClusterManager.ContextsChanged += OnContextsChanged;
         await LoadAsync();
     }
+
+    // a kubeconfig file changed (a watched folder, az aks get-credentials...): the list follows by itself
+    private void OnContextsChanged(object? sender, EventArgs e) => InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
 
     // the namespace was changed in the header: the active context's row follows it
     private void OnNamespaceChanged(object? sender, EventArgs e) => InvokeAsync(() =>
@@ -409,7 +457,11 @@
         }
     }
 
-    public void Dispose() => KubernetesClientService.NamespaceChanged -= OnNamespaceChanged;
+    public void Dispose()
+    {
+        KubernetesClientService.NamespaceChanged -= OnNamespaceChanged;
+        ClusterManager.ContextsChanged -= OnContextsChanged;
+    }
 
     private string? RowClass(Selectable<ClusterViewModel> item) =>
         item.Item.Context.Name == _activeContext ? "highlight-row" : null;

@@ -29,9 +29,16 @@ public sealed class ClusterManager : IClusterManager, IDisposable
     /// KubeKeel's own folder of kubeconfig files (clusters added in the app); its files are read after the user's,
     /// and looked for again on each <see cref="Reload"/>.
     /// </param>
+    /// <param name="signInProfile">The sign-in profile a context uses (by name), if any; read at each new connection.</param>
+    /// <param name="signInFolder">Where profiles keep their CLI configuration (~/.kubekeel/sign-in).</param>
     public ClusterManager(IReadOnlyList<string>? kubeConfigPaths = null, Func<TimeSpan>? connectTimeout = null,
-        Func<string, IKubeApi, IKubeApi>? wrapApi = null, string? kubeConfigFolder = null)
+        Func<string, IKubeApi, IKubeApi>? wrapApi = null, string? kubeConfigFolder = null,
+        Func<string, string?>? signInProfile = null, string? signInFolder = null,
+        Func<IReadOnlyList<string>>? watchedFolders = null)
     {
+        _watchedFolders = watchedFolders ?? (() => []);
+        _signInProfile = signInProfile ?? (_ => null);
+        _signInFolder = signInFolder ?? Path.Combine(Path.GetTempPath(), "kubekeel-sign-in");
         _wrapApi = wrapApi ?? ((_, api) => api);
         _connectTimeout = connectTimeout ?? (() => DefaultConnectTimeout);
         UserKubeConfigPaths = kubeConfigPaths ?? KubeConfigLoader.DefaultPaths();
@@ -45,7 +52,25 @@ public sealed class ClusterManager : IClusterManager, IDisposable
 
     public string? KubeConfigFolder { get; }
 
-    public IReadOnlyList<string> KubeConfigPaths => [.. UserKubeConfigPaths, .. KubeConfigLoader.FolderPaths(KubeConfigFolder)];
+    private readonly Func<IReadOnlyList<string>> _watchedFolders;
+
+    public IReadOnlyList<string> WatchedFolders =>
+        _watchedFolders().Where(f => !string.IsNullOrWhiteSpace(f)).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    // the user's files, then the watched folders' (in the order picked), then KubeKeel's own; a file listed twice
+    // (a watched folder holding ~/.kube/config) is read once, where it first appears
+    public IReadOnlyList<string> KubeConfigPaths =>
+    [
+        .. UserKubeConfigPaths
+            .Concat(WatchedFolders.SelectMany(KubeConfigLoader.WatchedFolderPaths))
+            .Concat(KubeConfigLoader.FolderPaths(KubeConfigFolder))
+            .DistinctBy(p => Path.GetFullPath(p), StringComparer.OrdinalIgnoreCase)
+    ];
+
+    public string? WatchedFolderOf(KubeContext context) =>
+        context.SourceFile is { } file && Path.GetDirectoryName(Path.GetFullPath(file)) is { } folder
+            ? WatchedFolders.FirstOrDefault(f => string.Equals(f, folder, StringComparison.OrdinalIgnoreCase))
+            : null;
 
     public bool IsInKubeConfigFolder(KubeContext context) =>
         KubeConfigFolder is not null && context.SourceFile is { } file
@@ -57,6 +82,23 @@ public sealed class ClusterManager : IClusterManager, IDisposable
     }
 
     public IReadOnlyList<KubeContext> Contexts => LastLoad.Contexts;
+
+    private readonly Func<string, string?> _signInProfile;
+    private readonly string _signInFolder;
+
+    public CloudSignIn SignInKind(string contextName)
+    {
+        var load = LastLoad;
+        var user = load.Contexts.FirstOrDefault(c => c.Name == contextName)?.UserName;
+        return SignInProfiles.Kind(CredentialPlugins.For(load.Configuration, user));
+    }
+
+    public IReadOnlyDictionary<string, string> SignInEnvironment(string contextName) =>
+        // a name that isn't valid (a hand-edited settings file) is ignored: it ends up in paths and commands
+        _signInProfile(contextName) is { Length: > 0 } profile && SignInProfiles.Problem(profile) is null
+        && SignInKind(contextName) is not CloudSignIn.None and var kind
+            ? SignInProfiles.Environment(kind, profile, _signInFolder)
+            : new Dictionary<string, string>();
 
     public string? CurrentContextName
     {
@@ -126,10 +168,20 @@ public sealed class ClusterManager : IClusterManager, IDisposable
             // other context's callers, the UI thread included
             // a credential plugin (kubelogin, aws eks get-token...) runs here: when it fails, say why
             var exec = CredentialPlugins.For(load.Configuration, context.UserName);
+
+            // a sign-in profile: the plugin runs with its CLI configuration (a copy of the config; the file is unchanged)
+            var configObject = load.Configuration;
+            var environment = SignInEnvironment(contextName);
+            if (exec is not null && environment.Count > 0 && context.UserName is { } userName)
+            {
+                configObject = SignInProfiles.WithEnvironment(load.Configuration, userName, environment);
+                exec = CredentialPlugins.For(configObject, userName);
+            }
+
             KubernetesClientConfiguration configuration;
             try
             {
-                configuration = KubernetesClientConfiguration.BuildConfigFromConfigObject(load.Configuration, contextName);
+                configuration = KubernetesClientConfiguration.BuildConfigFromConfigObject(configObject, contextName);
             }
             catch (Exception e) when (exec is not null && CredentialPlugins.IsPluginFailure(e))
             {

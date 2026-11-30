@@ -1,0 +1,334 @@
+@page "/helm/charts"
+@using KubeKeel.Helm
+@using KubeKeel.Components.Editor
+@inject HelmCharts Charts
+@inject IKubernetesClientService KubernetesClientService
+@inject StatusBarState StatusBar
+@inject NavigationManager Navigation
+
+@*
+    Helm's chart repositories (helm's own: the same as helm repo list in a terminal), a search across them, and a
+    chart's versions, README and default values, to install from.
+*@
+<div class="hc-page">
+    <div class="hc-header">
+        <PageHeading>Helm Charts</PageHeading>
+        <FluentButton OnClick="@(() => Navigation.NavigateTo("/helm"))" Title="Back to the releases in this cluster">Releases</FluentButton>
+    </div>
+
+    @if (_error is not null)
+    {
+        <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@_error</FluentMessageBar>
+    }
+
+    @* repositories: a row of chips, with add and update *@
+    <div class="hc-repos">
+        <span class="hc-hint">Repositories:</span>
+        @if (_repos is null)
+        {
+            <FluentProgressRing Width="16px" />
+        }
+        else if (_repos.Count == 0)
+        {
+            <span class="hc-hint">none yet: add one (e.g. bitnami, https://charts.bitnami.com/bitnami)</span>
+        }
+        @foreach (var repo in _repos ?? [])
+        {
+            <span class="hc-chip" title="@repo.Url">
+                @repo.Name
+                <button class="hc-chip-x" @onclick="@(() => RemoveRepoAsync(repo))" title="@($"Remove {repo.Name} from helm (helm repo remove; installed releases aren't touched)")" aria-label="@($"Remove {repo.Name}")">×</button>
+            </span>
+        }
+        @if (_addingRepo)
+        {
+            <input class="kp-select hc-repo-name" @bind="_repoName" @bind:event="oninput" placeholder="name" aria-label="Repository name" spellcheck="false" />
+            <input class="kp-select hc-repo-url" @bind="_repoUrl" @bind:event="oninput" placeholder="https://…" aria-label="Repository URL" spellcheck="false" />
+            <FluentButton Appearance="Appearance.Accent" OnClick="AddRepoAsync" Disabled="@(_busy || string.IsNullOrWhiteSpace(_repoName) || string.IsNullOrWhiteSpace(_repoUrl))"
+                          Title="helm repo add: fetches its index, then its charts can be searched">Add</FluentButton>
+            <FluentButton OnClick="@(() => _addingRepo = false)" Title="Close without adding">Cancel</FluentButton>
+        }
+        else
+        {
+            <FluentButton Appearance="Appearance.Lightweight" OnClick="@(() => _addingRepo = true)" Title="Add a chart repository (helm repo add)">+ Add repository</FluentButton>
+        }
+        <FluentButton Appearance="Appearance.Lightweight" OnClick="UpdateReposAsync" Disabled="@_busy"
+                      Title="Fetch every repository's latest index (helm repo update), so new chart versions show">Update</FluentButton>
+        @if (_busy)
+        {
+            <FluentProgressRing Width="16px" />
+            <span class="hc-hint">@_busyText</span>
+        }
+    </div>
+
+    <div class="hc-search">
+        <FilterBox OnChanged="OnSearchChanged" Delay="@TimeSpan.FromMilliseconds(400)" Placeholder="Search charts… (name or description)" Style="width: 320px" />
+        <span class="hc-hint">@(_results is null ? "" : _results.Count == 1 ? "1 chart" : $"{_results.Count} charts")</span>
+    </div>
+
+    <div class="hc-split @(_maximized && _selected is not null ? "maximized" : null)">
+        <div class="hc-list">
+            @if (_results is { Count: > 0 } results)
+            {
+                <FluentDataGrid TGridItem="HelmChart" Items="@results.AsQueryable()" ItemKey="@(c => c.Name)" Virtualize="true" ItemSize="34"
+                                GenerateHeader="GenerateHeaderOption.Sticky" OnRowClick="@(row => { if (row.Item is { } c) _ = SelectAsync(c); })"
+                                RowClass="@(c => c.Name == _selected?.Name ? "selected-row" : null)" GridTemplateColumns="2fr 1fr 1fr 3fr">
+                    <PropertyColumn Title="Chart" Property="@(c => c.Name)" Sortable="true" IsDefaultSortColumn="true" />
+                    <PropertyColumn Title="Version" Property="@(c => c.Version)" />
+                    <PropertyColumn Title="App Version" Property="@(c => c.AppVersion)" />
+                    <PropertyColumn Title="Description" Property="@(c => c.Description)" />
+                </FluentDataGrid>
+            }
+            else if (_results is not null)
+            {
+                <div class="hc-hint">@(_repos is { Count: 0 } ? "Add a repository to search its charts." : "No charts match.")</div>
+            }
+        </div>
+
+        @if (_selected is { } chart)
+        {
+            <div class="hc-details">
+                <div class="hc-details-head">
+                    <div>
+                        <div class="hc-hint">Helm chart · @chart.Repo</div>
+                        <div class="hc-name">@chart.ShortName</div>
+                    </div>
+                    <span>
+                    <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => _maximized = !_maximized)"
+                                  Title="@(_maximized ? "Restore: show the list again" : "Maximise: the chart across the whole page")">
+                        <FluentIcon Value="@(_maximized ? (Icon)new Icons.Regular.Size16.ArrowMinimize() : new Icons.Regular.Size16.ArrowMaximize())" />
+                    </FluentButton>
+                    <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => { _selected = null; _maximized = false; })" Title="Close">
+                        <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" />
+                    </FluentButton>
+                    </span>
+                </div>
+                <div class="hc-row">
+                    <select class="kp-select" value="@_version" @onchange="OnVersionChanged" aria-label="Version" title="The chart version">
+                        @foreach (var version in _versions)
+                        {
+                            <option @key="version.Version" value="@version.Version">@version.Version@(version.AppVersion is { } app ? $" (app {app})" : "")</option>
+                        }
+                    </select>
+                    <FluentButton Appearance="Appearance.Accent" OnClick="@(() => _installing = true)" Disabled="@(_version is null || KubernetesClientService.GetCurrentContext() is not { Length: > 0 })"
+                                  Title="@($"Install this version as a release in {KubernetesClientService.GetCurrentContext()} (you pick the name, namespace and values next)")">Install…</FluentButton>
+                </div>
+                @if (chart.Description is { } description)
+                {
+                    <div class="hc-hint">@description</div>
+                }
+                <FluentTabs @bind-ActiveTabId="_tab" @bind-ActiveTabId:after="LoadTabAsync" Size="TabSize.Medium">
+                    <FluentTab Id="readme" Label="README" />
+                    <FluentTab Id="values" Label="Default values" />
+                </FluentTabs>
+                <div class="hc-body">
+                    @if (_tabText is null)
+                    {
+                        <FluentProgress />
+                    }
+                    else if (_tab == "values")
+                    {
+                        <YamlEditor @key="@($"{chart.Name}|{_version}")" Value="@_tabText" ReadOnly="true" />
+                    }
+                    else
+                    {
+                        <pre class="hc-readme">@(_tabText.Length == 0 ? "This chart has no README." : _tabText)</pre>
+                    }
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@if (_installing && _selected is { } toInstall && _version is not null)
+{
+    <HelmInstallDialog ContextName="@KubernetesClientService.GetCurrentContext()" Chart="@(toInstall with { Version = _version })"
+                       OnClose="@(changed => { _installing = false; if (changed) Navigation.NavigateTo("/helm"); })" />
+}
+
+<style>
+    .hc-page { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - var(--kp-header) - var(--kp-status)); min-height: 0; padding-right: 16px; box-sizing: border-box; }
+    .hc-header { display: flex; align-items: center; gap: 12px; }
+    .hc-repos, .hc-search, .hc-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .hc-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .hc-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border: 1px solid var(--neutral-stroke-rest); border-radius: 12px; font-size: 12px; }
+    .hc-chip-x { border: 0; background: none; cursor: pointer; color: var(--neutral-foreground-hint); font-size: 14px; line-height: 1; padding: 0 4px; border-radius: 8px; }
+    .hc-chip-x:hover { color: var(--neutral-foreground-rest); background: var(--neutral-fill-stealth-hover); }
+    .hc-repo-name { width: 140px; }
+    .hc-repo-url { width: 320px; }
+    .hc-split { display: flex; gap: 12px; flex: 1; min-height: 0; }
+    .hc-list { flex: 1; min-width: 0; overflow: auto; }
+    .hc-details { flex: none; width: 45%; min-width: 380px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+    .hc-details-head { display: flex; align-items: flex-start; justify-content: space-between; }
+    .hc-split.maximized .hc-list { display: none; }
+    .hc-split.maximized .hc-details { flex: 1; width: auto; }
+    .hc-name { font-size: 16px; font-weight: 600; }
+    .hc-body { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+    .hc-readme { margin: 0; flex: 1; overflow: auto; white-space: pre-wrap; font-size: 12px; font-family: Consolas, "Cascadia Mono", Menlo, monospace;
+                 background: var(--neutral-layer-2); padding: 8px; border-radius: 4px; }
+    .selected-row { background: var(--neutral-fill-secondary-rest); }
+</style>
+
+@code {
+    private List<HelmRepo>? _repos;
+    private List<HelmChart>? _results;
+    private string _term = "";
+    private HelmChart? _selected;
+    private List<HelmChart> _versions = [];
+    private string? _version;
+    private string _tab = "readme";
+    private string? _tabText;
+    private bool _installing;
+    private bool _maximized; // the chart's panel across the page
+
+    private bool _addingRepo;
+    private string? _repoName;
+    private string? _repoUrl;
+    private bool _busy;
+    private string? _busyText;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadReposAsync();
+        await SearchAsync();
+    }
+
+    private async Task LoadReposAsync() => await Quietly(async () => _repos = (await Charts.ReposAsync()).ToList());
+
+    private async Task OnSearchChanged(string text)
+    {
+        _term = text;
+        await SearchAsync();
+    }
+
+    private async Task SearchAsync()
+    {
+        if (_repos is { Count: 0 })
+        {
+            _results = [];
+            return;
+        }
+
+        await Quietly(async () => _results = (await Charts.SearchAsync(_term)).ToList());
+    }
+
+    private async Task SelectAsync(HelmChart chart)
+    {
+        _selected = chart;
+        _versions = [chart];
+        _version = chart.Version;
+        _tabText = null;
+        StateHasChanged();
+        await Quietly(async () => _versions = (await Charts.VersionsAsync(chart.Name)).ToList() is { Count: > 0 } all ? all : [chart]);
+        await LoadTabAsync();
+        StateHasChanged();
+    }
+
+    private async Task OnVersionChanged(ChangeEventArgs e)
+    {
+        _version = e.Value as string;
+        await LoadTabAsync();
+    }
+
+    private async Task LoadTabAsync()
+    {
+        if (_selected is not { } chart || _version is null)
+        {
+            return;
+        }
+
+        var (name, version, tab) = (chart.Name, _version, _tab);
+        _tabText = null;
+        await Quietly(async () =>
+        {
+            var text = await Charts.ShowAsync(name, version, tab == "values" ? "values" : "readme");
+            if (_selected?.Name == name && _version == version && _tab == tab)
+            {
+                _tabText = text;
+            }
+        });
+        _tabText ??= "";
+    }
+
+    private async Task AddRepoAsync()
+    {
+        var (name, url) = ((_repoName ?? "").Trim(), (_repoUrl ?? "").Trim());
+        await Busy($"Adding {name}…", async () =>
+        {
+            var result = await Charts.AddRepoAsync(name, url);
+            if (!result.Success)
+            {
+                throw new HelmCommandException(result);
+            }
+
+            StatusBar.Post($"Added chart repository {name}");
+            _addingRepo = false;
+            _repoName = _repoUrl = null;
+        });
+        await LoadReposAsync();
+        await SearchAsync();
+    }
+
+    private async Task RemoveRepoAsync(HelmRepo repo)
+    {
+        await Busy($"Removing {repo.Name}…", async () =>
+        {
+            var result = await Charts.RemoveRepoAsync(repo.Name);
+            if (!result.Success)
+            {
+                throw new HelmCommandException(result);
+            }
+
+            StatusBar.Post($"Removed chart repository {repo.Name}");
+            if (_selected?.Repo == repo.Name)
+            {
+                _selected = null;
+            }
+        });
+        await LoadReposAsync();
+        await SearchAsync();
+    }
+
+    private async Task UpdateReposAsync()
+    {
+        await Busy("Fetching the repositories' indexes…", async () =>
+        {
+            var result = await Charts.UpdateReposAsync();
+            StatusBar.Post(result.Success ? "Chart repositories updated" : $"Helm: {result.Error}", result.Success);
+        });
+        await SearchAsync();
+    }
+
+    private async Task Busy(string what, Func<Task> work)
+    {
+        _busy = true;
+        _busyText = what;
+        StateHasChanged();
+        try
+        {
+            await Quietly(work);
+        }
+        finally
+        {
+            _busy = false;
+            _busyText = null;
+        }
+    }
+
+    private async Task Quietly(Func<Task> work)
+    {
+        _error = null;
+        try
+        {
+            await work();
+        }
+        catch (HelmCommandException e)
+        {
+            _error = e.Result.NotInstalled ? HelmCli.NotInstalledMessage : $"Helm: {e.Message}";
+        }
+        catch (HelmArgumentException e)
+        {
+            _error = e.Message;
+        }
+    }
+}

@@ -39,12 +39,19 @@ public sealed class HelmCli
 
     /// <param name="kubeConfigPaths">Read on each run, so clusters added in the app are seen too.</param>
     /// <param name="run">Runs the process (replaceable for tests); throws Win32Exception when it can't be started.</param>
+    /// <param name="environmentFor">
+    /// Extra variables for a context (its sign-in profile), so helm's credential plugin signs in as KubeKeel's does.
+    /// </param>
     public HelmCli(Func<IReadOnlyList<string>> kubeConfigPaths,
-        Func<HelmInvocation, CancellationToken, Task<(int ExitCode, string Output, string Error)>>? run = null)
+        Func<HelmInvocation, CancellationToken, Task<(int ExitCode, string Output, string Error)>>? run = null,
+        Func<string, IReadOnlyDictionary<string, string>>? environmentFor = null)
     {
         _kubeConfigPaths = kubeConfigPaths;
         _run = run ?? RunProcessAsync;
+        _environmentFor = environmentFor ?? (_ => new Dictionary<string, string>());
     }
+
+    private readonly Func<string, IReadOnlyDictionary<string, string>> _environmentFor;
 
     /// <summary>helm rollback NAME REVISION: a new revision that restores the given one's chart and values.</summary>
     public static IReadOnlyList<string> RollbackArgs(string context, HelmRelease release, int revision, bool dryRun) =>
@@ -71,6 +78,15 @@ public sealed class HelmCli
         if (paths.Count > 0)
         {
             environment["KUBECONFIG"] = string.Join(Path.PathSeparator, paths);
+        }
+
+        // the context's sign-in profile, if it has one (the args start with --kube-context=...)
+        if (args.FirstOrDefault(a => a.StartsWith("--kube-context=", StringComparison.Ordinal)) is { } contextArg)
+        {
+            foreach (var (name, value) in _environmentFor(contextArg["--kube-context=".Length..]))
+            {
+                environment[name] = value;
+            }
         }
 
         try

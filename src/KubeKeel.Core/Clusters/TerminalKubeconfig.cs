@@ -41,6 +41,17 @@ public static class TerminalKubeconfig
     public static string KubeconfigVariable(string selectorFile, IReadOnlyList<string> userFiles) =>
         string.Join(Path.PathSeparator, new[] { selectorFile }.Concat(userFiles));
 
+    /// <summary>
+    /// The terminal's variables: KUBECONFIG, plus the context's sign-in profile (so kubectl's credential plugin, and the
+    /// cloud CLI typed there, use the same sign-in as KubeKeel).
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> Environment(string selectorFile, IReadOnlyList<string> userFiles,
+        IReadOnlyDictionary<string, string> signIn)
+    {
+        var environment = new Dictionary<string, string>(signIn) { ["KUBECONFIG"] = KubeconfigVariable(selectorFile, userFiles) };
+        return environment;
+    }
+
     // a YAML double-quoted string, so names with ':' or '@' (common in cloud contexts) stay intact
     private static string Quote(string value) => "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 }

@@ -6,6 +6,7 @@
 @inject IClipboardService ClipboardService
 @inject StatusBarState StatusBar
 @inject IJSRuntime JS
+@inject NavigationManager Navigation
 
 @* a full-height column, like the resource lists, so the grid and details panel reach the status bar *@
 <div class="helm-page">
@@ -13,6 +14,10 @@
     <PageHeading>Helm Releases</PageHeading>
     <FluentButton OnClick="LoadAsync" Disabled="@_loading" Title="Reload">
         <FluentIcon Value="@(new Icons.Regular.Size16.ArrowClockwise())" />
+    </FluentButton>
+    <FluentButton OnClick="@(() => Navigation.NavigateTo("/helm/charts"))" Title="Browse your chart repositories, add repositories, and install a chart">
+        <FluentIcon Value="@(new Icons.Regular.Size16.Box())" Color="Color.Custom" CustomColor="currentColor" Slot="start" />
+        Charts…
     </FluentButton>
     @* the release count is in the status bar *@
 </div>
@@ -31,7 +36,7 @@ else if (_releases.Count == 0)
 }
 else
 {
-    <div class="helm-split">
+    <div class="helm-split @(_maximized && _selected is not null ? "maximized" : null)">
         <div class="helm-list">
             @* the same grid as Clusters and the resource lists, so every list looks alike *@
             @* sized like the resource lists (see GridWidths): with the details panel open it scrolls sideways rather than
@@ -68,7 +73,12 @@ else
                         <div class="helm-kind">Helm release · @release.Namespace</div>
                         <div class="helm-name">@release.Name <span class="helm-rev">revision @release.Revision@(release == selected.Latest ? "" : " (older)")</span></div>
                     </div>
-                    <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => { _selected = null; _revision = null; })" Title="Close">
+                    @* like the resource lists' details: across the whole page, the list hidden until restored *@
+                    <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => _maximized = !_maximized)"
+                                  Title="@(_maximized ? "Restore: show the list again" : "Maximise: the details across the whole page")">
+                        <FluentIcon Value="@(_maximized ? (Icon)new Icons.Regular.Size16.ArrowMinimize() : new Icons.Regular.Size16.ArrowMaximize())" />
+                    </FluentButton>
+                    <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => { _selected = null; _revision = null; _maximized = false; })" Title="Close">
                         <FluentIcon Value="@(new Icons.Regular.Size16.Dismiss())" />
                     </FluentButton>
                 </div>
@@ -76,6 +86,8 @@ else
                 @* changes go through the helm CLI (a dialog confirms, with a dry run); rolling back targets the revision
                    being viewed, or the one before when viewing the latest *@
                 <div class="helm-actions">
+                    <FluentButton Appearance="Appearance.Outline" OnClick="@(() => _upgrading = true)"
+                                  Title="@($"helm upgrade {selected.Latest.Name}: another chart version, or other values (a new revision)")">Upgrade…</FluentButton>
                     @if ((release == selected.Latest ? Previous(selected, release) : release) is { } target)
                     {
                         <FluentButton Appearance="Appearance.Outline" OnClick="@(() => _action = (target.Revision, target))"
@@ -89,6 +101,13 @@ else
                 {
                     <HelmActionDialog Release="selected.Latest" ContextName="@(_context!)" Revision="action.Revision" Target="action.Target"
                                       OnClose="OnActionClosedAsync" />
+                }
+
+                @if (_upgrading)
+                {
+                    @* always the latest revision: an upgrade starts from where the release is now *@
+                    <HelmInstallDialog ContextName="@(_context!)" Release="selected.Latest"
+                                       OnClose="@(async changed => { _upgrading = false; await OnActionClosedAsync(changed); })" />
                 }
 
                 <FluentTabs @bind-ActiveTabId="_tab" Size="TabSize.Medium">
@@ -207,6 +226,9 @@ else
     .helm-details { flex: none; width: 50%; min-width: 380px; display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 0 4px 0 12px; box-sizing: border-box; }
     .helm-splitter { width: 6px; flex: none; cursor: col-resize; background: var(--neutral-stroke-divider-rest); border-radius: 3px; margin: 0 2px; }
     .helm-splitter:hover { background: var(--accent-fill-rest); }
+    /* maximised: the list and splitter hidden, the panel across the page (over its remembered width) */
+    .helm-split.maximized .helm-list, .helm-split.maximized .helm-splitter { display: none; }
+    .helm-split.maximized .helm-details { flex: 1; width: auto !important; }
     .helm-details-header { display: flex; align-items: center; }
     .helm-title { flex: 1; min-width: 0; }
     .helm-name { font-size: 16px; font-weight: 600; }
@@ -259,6 +281,8 @@ else
 
     // the open rollback (Revision set) or uninstall (null) dialog
     private (int? Revision, HelmRelease? Target)? _action;
+    private bool _upgrading;
+    private bool _maximized; // the details panel across the page
 
     private async Task OnActionClosedAsync(bool changed)
     {

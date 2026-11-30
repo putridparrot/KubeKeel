@@ -56,10 +56,19 @@ public sealed class ClusterCatalog(IClusterManager clusters, KubeConfigEditor ed
     /// Connects to one context of a kubeconfig that hasn't been added yet and asks for the server's version (a request
     /// any signed-in user may make). Returns the version; throws with the reason when it can't connect.
     /// </summary>
-    public static async Task<string> TestConnectionAsync(string yaml, string context, TimeSpan timeout, CancellationToken cancellationToken = default)
+    /// <param name="signIn">A sign-in profile's variables for the credential plugin (a cloud account's clusters), if any.</param>
+    public static async Task<string> TestConnectionAsync(string yaml, string context, TimeSpan timeout, CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, string>? signIn = null)
     {
         using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(yaml));
-        var configuration = await KubernetesClientConfiguration.BuildConfigFromConfigFileAsync(stream, context);
+        var config = await KubernetesClientConfiguration.LoadKubeConfigAsync(stream);
+        var user = config.Contexts?.FirstOrDefault(c => c.Name == context)?.ContextDetails?.User;
+        if (signIn is { Count: > 0 } && user is not null && CredentialPlugins.For(config, user) is not null)
+        {
+            config = SignInProfiles.WithEnvironment(config, user, signIn);
+        }
+
+        var configuration = await Task.Run(() => KubernetesClientConfiguration.BuildConfigFromConfigObject(config, context), cancellationToken);
         using var client = new Kubernetes(configuration);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         limit.CancelAfter(timeout);
@@ -151,9 +160,14 @@ public sealed class ClusterCatalog(IClusterManager clusters, KubeConfigEditor ed
                 ProtectedContexts = before.ProtectedContexts,
                 Namespaces = before.Namespaces,
                 ContextDisplayNames = before.ContextDisplayNames,
+                SignInProfiles = before.SignInProfiles,
+                PrometheusEndpoints = before.PrometheusEndpoints,
                 HiddenContexts = before.HiddenContexts,
                 LogScopes = before.LogScopes,
-                ListScopes = before.ListScopes
+                ListScopes = before.ListScopes,
+                ProblemScopes = before.ProblemScopes,
+                ClusterTabs = before.ClusterTabs,
+                ActiveClusterTab = before.ActiveClusterTab
             });
             clusters.Reload();
         });
@@ -170,9 +184,13 @@ public sealed class ClusterCatalog(IClusterManager clusters, KubeConfigEditor ed
         ProtectedContexts = s.ProtectedContexts.Select(c => c == from ? to : c).Distinct().Order(StringComparer.Ordinal).ToList(),
         Namespaces = Rekey(s.Namespaces, from, to),
         ContextDisplayNames = Rekey(s.ContextDisplayNames, from, to),
+        SignInProfiles = Rekey(s.SignInProfiles, from, to),
+        PrometheusEndpoints = Rekey(s.PrometheusEndpoints, from, to),
         HiddenContexts = s.HiddenContexts.Select(c => c == from ? to : c).Distinct().ToList(),
         LogScopes = Rename(s.LogScopes, from, to),
         ListScopes = Rename(s.ListScopes, from, to),
+        ProblemScopes = Rename(s.ProblemScopes, from, to),
+        ClusterTabs = s.ClusterTabs.Select(t => t.Context == from ? t with { Context = to } : t).ToList(),
         LastContext = s.LastContext == from ? to : s.LastContext
     };
 
@@ -181,9 +199,13 @@ public sealed class ClusterCatalog(IClusterManager clusters, KubeConfigEditor ed
         ProtectedContexts = s.ProtectedContexts.Where(c => c != context).ToList(),
         Namespaces = s.Namespaces.Where(p => p.Key != context).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal),
         ContextDisplayNames = s.ContextDisplayNames.Where(p => p.Key != context).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal),
+        SignInProfiles = s.SignInProfiles.Where(p => p.Key != context).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal),
+        PrometheusEndpoints = s.PrometheusEndpoints.Where(p => p.Key != context).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal),
         HiddenContexts = s.HiddenContexts.Where(c => c != context).ToList(),
         LogScopes = s.LogScopes.Where(l => l.Context != context).ToList(),
         ListScopes = s.ListScopes.Where(l => l.Context != context).ToList(),
+        ProblemScopes = s.ProblemScopes.Where(l => l.Context != context).ToList(),
+        ClusterTabs = s.ClusterTabs.Where(t => t.Context != context).ToList(),
         LastContext = s.LastContext == context ? null : s.LastContext
     };
 

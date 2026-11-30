@@ -34,6 +34,21 @@ public interface IClusterManager
     /// <summary>True when the context comes from a file in <see cref="KubeConfigFolder"/> (so the app may change it).</summary>
     bool IsInKubeConfigFolder(KubeContext context);
 
+    /// <summary>Folders the user picked whose kubeconfig files are read too (read-only, like their own kubeconfig).</summary>
+    IReadOnlyList<string> WatchedFolders { get; }
+
+    /// <summary>The watched folder the context's file is in, or null.</summary>
+    string? WatchedFolderOf(KubeContext context);
+
+    /// <summary>Which cloud CLI the context's credential plugin signs in through (None without one).</summary>
+    CloudSignIn SignInKind(string contextName);
+
+    /// <summary>
+    /// The variables that select the context's sign-in profile (empty without one): added to its credential plugin,
+    /// and to helm and terminals for it. A change applies from the next connection (<see cref="Disconnect"/>).
+    /// </summary>
+    IReadOnlyDictionary<string, string> SignInEnvironment(string contextName);
+
     /// <summary>The result of the most recent load (files used, errors, merged configuration).</summary>
     KubeConfigLoadResult LastLoad { get; }
 

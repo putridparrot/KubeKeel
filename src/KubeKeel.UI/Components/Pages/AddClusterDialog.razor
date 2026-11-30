@@ -16,17 +16,26 @@
         </p>
 
         <div class="ac-source">
-            <label class="ac-file">
+            <label class="ac-file" title="Pick a kubeconfig file (e.g. one downloaded from your cloud console); its text appears below to check before adding">
                 <InputFile OnChange="OnFileAsync" accept=".yaml,.yml,.conf,.config,*" />
                 <span>Open a file…</span>
             </label>
+            @* or straight from a cloud account, through its CLI *@
+            <button type="button" class="ac-cloud" @onclick="@(() => OpenCloud(CloudSignIn.Azure))" title="List the AKS clusters an Azure sign-in can see, and add the ones you pick (az aks get-credentials)">From Azure…</button>
+            <button type="button" class="ac-cloud" @onclick="@(() => OpenCloud(CloudSignIn.Aws))" title="List the EKS clusters in a region, and add the ones you pick (aws eks update-kubeconfig)">From AWS…</button>
+            <button type="button" class="ac-cloud" @onclick="@(() => OpenCloud(CloudSignIn.Google))" title="List a project's GKE clusters, and add the ones you pick (gcloud container clusters get-credentials)">From Google Cloud…</button>
             @if (_fileName is not null)
             {
                 <span class="ac-hint">@_fileName</span>
             }
         </div>
 
-        <textarea class="ac-yaml" spellcheck="false" placeholder="apiVersion: v1&#10;kind: Config&#10;clusters: …"
+        @if (_cloud is { } cloud)
+        {
+            <CloudClusterPicker @key="cloud" Kind="cloud" OnFetched="OnCloudFetched" OnCancel="@(() => _cloud = null)" />
+        }
+
+        <textarea class="ac-yaml" spellcheck="false" placeholder="@YamlPlaceholder"
                   aria-label="Kubeconfig" @bind="Yaml" @bind:event="oninput" @bind:after="Check"></textarea>
 
         @if (_preview is { } preview && !string.IsNullOrWhiteSpace(_yaml))
@@ -57,7 +66,8 @@
                 </div>
 
                 <div class="ac-test">
-                    <FluentButton OnClick="TestAsync" Disabled="@_testing">Test connection</FluentButton>
+                    <FluentButton OnClick="TestAsync" Disabled="@_testing"
+                                  Title="Connect to the first context and ask for the Kubernetes version, before adding it (nothing is saved)">Test connection</FluentButton>
                     @if (_testing)
                     {
                         <FluentProgressRing Width="16px" />
@@ -76,8 +86,9 @@
         }
 
         <div class="buttons">
-            <FluentButton Appearance="Appearance.Accent" OnClick="AddAsync" Disabled="@(!CanAdd)">Add</FluentButton>
-            <FluentButton OnClick="CancelAsync">Cancel</FluentButton>
+            <FluentButton Appearance="Appearance.Accent" OnClick="AddAsync" Disabled="@(!CanAdd)"
+                          Title="Save it as its own file in KubeKeel's kubeconfig folder and switch to it; your own kubeconfig isn't changed">Add</FluentButton>
+            <FluentButton OnClick="CancelAsync" Title="Close without adding anything (Esc)">Cancel</FluentButton>
         </div>
     </div>
 </div>
@@ -89,6 +100,9 @@
     .ac-file input[type=file] { display: none; }
     .ac-file span { border: 1px solid var(--neutral-stroke-rest); border-radius: 4px; padding: 4px 10px; font-size: 13px; }
     .ac-file:hover span { background: var(--neutral-fill-secondary-rest); }
+    .ac-cloud { border: 1px solid var(--neutral-stroke-rest); border-radius: 4px; padding: 4px 10px; font: inherit; font-size: 13px; background: none; color: inherit; cursor: pointer; }
+    .ac-cloud:hover { background: var(--neutral-fill-secondary-rest); }
+    .ac-source { flex-wrap: wrap; }
     .ac-yaml { width: 100%; box-sizing: border-box; min-height: 200px; max-height: 40vh; resize: vertical; font-family: var(--kp-mono, Consolas, monospace); font-size: 12px;
                background: var(--neutral-layer-2); color: var(--neutral-foreground-rest); border: 1px solid var(--neutral-stroke-rest); border-radius: 4px; padding: 8px; }
     .ac-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
@@ -107,6 +121,32 @@
 
     private string _yaml = "";
     private string? _fileName;
+
+    // real line breaks: Blazor escapes attribute text, so "&#10;" in the markup showed as itself
+    private const string YamlPlaceholder = "Paste a kubeconfig here, e.g.\napiVersion: v1\nkind: Config\nclusters: …\ncontexts: …\nusers: …";
+
+    // ---------- from a cloud account ----------
+
+    private CloudSignIn? _cloud;        // the picker that's open
+    private CloudSignIn? _cloudKind;    // where the text came from
+    private string? _cloudProfile;      // the sign-in profile it was fetched with: the contexts added use it
+
+    private void OpenCloud(CloudSignIn cloud)
+    {
+        _cloud = cloud;
+        _error = null;
+    }
+
+    private void OnCloudFetched((string Yaml, string Source, string? Profile) fetched)
+    {
+        _yaml = fetched.Yaml;
+        _fileName = fetched.Source;
+        _cloudKind = _cloud;
+        _cloudProfile = fetched.Profile;
+        _cloud = null;
+        _renames.Clear();
+        Check();
+    }
     private KubeConfigPreview? _preview;
     private readonly Dictionary<string, string> _renames = new(StringComparer.Ordinal);
     private bool _testing;
@@ -162,6 +202,8 @@
     private async Task OnFileAsync(InputFileChangeEventArgs e)
     {
         _error = null;
+        _cloudProfile = null; // a file of its own: no cloud sign-in profile
+        _cloudKind = null;
         try
         {
             using var reader = new StreamReader(e.File.OpenReadStream(MaxFileSize));
@@ -188,7 +230,11 @@
         try
         {
             var context = preview.Contexts[0];
-            var version = await ClusterCatalog.TestConnectionAsync(_yaml, context, Settings.Current.ConnectTimeout);
+            // fetched with a sign-in profile: tested with it too, as it'll be used
+            var signIn = _cloudProfile is { } profile && _cloudKind is { } kind
+                ? SignInProfiles.Environment(kind, profile, AppIdentity.DataFile("sign-in"))
+                : null;
+            var version = await ClusterCatalog.TestConnectionAsync(_yaml, context, Settings.Current.ConnectTimeout, signIn: signIn);
             _testOk = true;
             _testResult = $"Connected to {context}: Kubernetes {version}";
         }
@@ -216,6 +262,22 @@
         {
             var renames = _preview!.Clashes.ToDictionary(c => c, c => _renames[c].Trim(), StringComparer.Ordinal);
             var added = Catalog.Add(_yaml, renames);
+
+            // fetched with a sign-in profile: the contexts keep using it (Clusters → Sign-in shows and changes it)
+            if (_cloudProfile is { } profile && added.Count > 0)
+            {
+                Settings.Update(s =>
+                {
+                    var profiles = new Dictionary<string, string>(s.SignInProfiles, StringComparer.Ordinal);
+                    foreach (var context in added)
+                    {
+                        profiles[context] = profile;
+                    }
+
+                    return s with { SignInProfiles = profiles };
+                });
+            }
+
             await OnDone.InvokeAsync(added);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException or YamlDotNet.Core.YamlException)

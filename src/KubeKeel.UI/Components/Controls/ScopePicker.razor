@@ -61,8 +61,9 @@
                     </select>
                 }
             }
-            <FluentButton Appearance="Appearance.Accent" OnClick="AddAsync" Disabled="@string.IsNullOrEmpty(_addContext)">Add</FluentButton>
-            <FluentButton OnClick="@(() => _adding = false)">Cancel</FluentButton>
+            <FluentButton Appearance="Appearance.Accent" OnClick="AddAsync" Disabled="@string.IsNullOrEmpty(_addContext)"
+                          Title="@(ClusterWide ? "Add this cluster" : "Add this cluster and namespace (All namespaces: every one it has)")">Add</FluentButton>
+            <FluentButton OnClick="@(() => _adding = false)" Title="Close without adding">Cancel</FluentButton>
         </span>
     }
     else

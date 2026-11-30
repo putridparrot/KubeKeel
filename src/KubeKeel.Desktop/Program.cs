@@ -34,6 +34,7 @@ internal static class Program
         builder.Services.AddSingleton<KubeKeel.Services.IExternalBrowser, ExternalBrowser>();
         builder.Services.AddSingleton<KubeKeel.Services.ITerminalLauncher, ExternalTerminal>();
         builder.Services.AddSingleton<KubeKeel.Services.IFileSaver, FileSaver>();
+        builder.Services.AddSingleton<KubeKeel.Services.IFolderPicker, FolderPicker>();
         builder.Services.AddSingleton<KubeKeel.Settings.ISettingsService>(_ => new KubeKeel.Settings.SettingsService(AppIdentity.DataFile("settings.json")));
 
         builder.RootComponents.Add<Routes>("#app");
@@ -42,6 +43,9 @@ internal static class Program
 
         // load the active cluster's nav and namespaces while the window opens and Blazor boots behind the splash
         app.Services.GetRequiredService<KubeKeel.Services.StartupPreloader>().Start();
+
+        // contexts added or changed in kubeconfig files (az aks get-credentials, kind, a watched folder) appear by themselves
+        app.Services.GetRequiredService<KubeKeel.Services.KubeConfigWatchService>().Start();
 
         var settings = WindowSettings.Load();
         var window = app.MainWindow

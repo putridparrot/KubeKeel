@@ -45,3 +45,6 @@ public sealed record ClusterScope(string Context, string? Namespace)
     /// <summary>True when an object in <paramref name="context"/>/<paramref name="ns"/> is in this scope.</summary>
     public bool Contains(string context, string? ns) => Context == context && (Namespace is null || Namespace == ns);
 }
+
+/// <summary>A cluster tab: a context, and the page it was last on (an app path, e.g. "/r/apps/v1/deployments").</summary>
+public sealed record ClusterTab(string Context, string? Path = null);

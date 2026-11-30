@@ -10,13 +10,17 @@
 @* injected here, at startup, so the history includes the first page *@
 @inject HistoryService History
 @inject AppCommands Commands
+@* also here at startup, so the first page shown is the first tab's *@
+@inject ClusterTabsState Tabs
 
 <FluentDesignTheme Mode="@ThemeMode" OnLuminanceChanged="OnLuminanceChangedAsync" />
 
 @* color-scheme: native controls (the namespace <select>'s list, scrollbars) follow the app's theme, not just the OS *@
 @* kp-dark: the status colours' dark values by class as well, for web views without CSS light-dark() *@
-<div class="kp-root @(Theme.IsDark ? "kp-dark" : "")" style="color-scheme: @(Theme.IsDark ? "dark" : "light")">
+@* kp-has-tabs: the cluster tabs' strip shows, and pages make room for it (--kp-header) *@
+<div class="kp-root @(Theme.IsDark ? "kp-dark" : "") @(Tabs.Visible ? "kp-has-tabs" : "")" style="color-scheme: @(Theme.IsDark ? "dark" : "light")">
     <AppHeader OnOpenSettings="@(() => _settingsOpen = true)" />
+    <ClusterTabsBar />
 
     <FluentLayout>
         <FluentStack Class="main" Orientation="Orientation.Horizontal" Width="100%">
@@ -85,7 +89,20 @@
         }
 
         Navigation.LocationChanged += OnLocationChanged;
+        Tabs.Changed += OnTabsChanged;
     }
+
+    // the strip appearing or going changes the page height
+    private bool _tabsShown;
+
+    private void OnTabsChanged(object? sender, EventArgs e) => InvokeAsync(() =>
+    {
+        if (Tabs.Visible != _tabsShown)
+        {
+            _tabsShown = Tabs.Visible;
+            StateHasChanged();
+        }
+    });
 
     // the page shown, kept for "open the last page" on the next start (only while that's on: no writes otherwise)
     private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
@@ -186,6 +203,7 @@
         Navigation.LocationChanged -= OnLocationChanged;
         Settings.Changed -= OnSettingsChanged;
         Commands.SettingsRequested -= OnSettingsRequested;
+        Tabs.Changed -= OnTabsChanged;
         _self?.Dispose();
     }
 }

@@ -163,9 +163,11 @@ body {
 .fluent-messagebar { box-sizing: border-box; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
 
 /* app header: pages subtract --kp-header from 100vh */
-:root { --kp-header: 52px; }
+:root { --kp-header-bar: 52px; --kp-header: 52px; }
+/* with cluster tabs, their strip sits under the header bar: pages subtract both (the strip is 32px) */
+.kp-root.kp-has-tabs { --kp-header: 84px; }
 .kp-header {
-    height: var(--kp-header); box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 0 8px 0 16px;
+    height: var(--kp-header-bar); box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 0 8px 0 16px;
     /* same background as the pages (the body's), with the theme's divider as the separator; the top line keeps it
        apart from the window's caption bar, which in the light theme is a very similar colour */
     border-top: 1px solid var(--neutral-stroke-divider-rest);
@@ -177,6 +179,9 @@ body {
 .kp-header fluent-button[appearance="stealth"]:active::part(control) { background: var(--neutral-fill-stealth-active); }
 .kp-brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; color: inherit; text-decoration: none; }
 .kp-scope { font-size: 12px; color: var(--neutral-foreground-hint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* the header's "+": a second cluster tab (with two or more, the strip under the header has its own) */
+.kp-new-tab { border: 0; background: none; color: var(--neutral-foreground-hint); cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 6px; border-radius: 4px; flex: none; }
+.kp-new-tab:hover { color: var(--neutral-foreground-rest); background: var(--neutral-fill-stealth-hover); }
 .kp-spacer { flex: 1; }
 
 .kp-search {
