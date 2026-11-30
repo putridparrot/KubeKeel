@@ -1,0 +1,27 @@
+# title: KEDA: scale on a schedule (cron)
+# description: Runs more replicas in working hours and fewer (or none) outside them, e.g. a DEV/TST environment that sleeps at night. Needs KEDA (Helm: kedacore/keda); don't also give the Deployment an HPA
+# param name: The ScaledObject's name
+# param deployment: The Deployment it scales
+# param timezone: The schedule's time zone (an IANA name, e.g. Europe/London)
+# param start: When the busy window starts (cron: minute hour day month weekday; "0 8 * * 1-5" is 08:00 on weekdays)
+# param end: When it ends ("0 18 * * 1-5" is 18:00 on weekdays)
+# param busyReplicas: Replicas in the window
+# param quietReplicas: Replicas outside it; 0 turns it off
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{name:my-app}}
+spec:
+  scaleTargetRef:
+    name: {{deployment:my-app}}
+  minReplicaCount: {{quietReplicas:0}}
+  maxReplicaCount: {{busyReplicas:3}}
+  cooldownPeriod: 300
+  triggers:
+    - type: cron
+      metadata:
+        timezone: {{timezone:Europe/London}}
+        start: "{{start:0 8 * * 1-5}}"
+        end: "{{end:0 18 * * 1-5}}"
+        desiredReplicas: "{{busyReplicas}}"
+    # add another trigger (cpu, prometheus...) to also scale with load in the window: KEDA uses whichever wants most

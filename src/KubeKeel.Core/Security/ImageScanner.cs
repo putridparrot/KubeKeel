@@ -60,14 +60,38 @@ public sealed class ImageScanner(Func<CliInvocation, CancellationToken, Task<Cli
     public bool IsScanning(string reference) => _running.ContainsKey(reference);
 
     /// <summary>Scans an image (one scan at a time per image; asking again while it runs waits for that one).</summary>
-    public Task<ImageScan> ScanAsync(string reference, CancellationToken cancellationToken = default) =>
-        _running.GetOrAdd(reference, r => RunAsync(r)).WaitAsync(cancellationToken);
+    public Task<ImageScan> ScanAsync(string reference, CancellationToken cancellationToken = default)
+    {
+        // stored before the work starts, so the work can't finish (and clear it) before it's there
+        var created = new TaskCompletionSource<ImageScan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var running = _running.GetOrAdd(reference, created.Task);
+        if (ReferenceEquals(running, created.Task))
+        {
+            _ = CompleteAsync(reference, created);
+        }
+
+        return running.WaitAsync(cancellationToken);
+    }
+
+    // no longer "scanning" by the time anyone sees the result
+    private async Task CompleteAsync(string reference, TaskCompletionSource<ImageScan> scan)
+    {
+        ImageScan result;
+        try
+        {
+            result = await RunAsync(reference);
+        }
+        catch (Exception e)
+        {
+            result = new ImageScan(reference, DateTimeOffset.UtcNow, [], $"The scan failed: {e.Message}");
+        }
+
+        _running.TryRemove(new KeyValuePair<string, Task<ImageScan>>(reference, scan.Task));
+        scan.SetResult(result);
+    }
 
     private async Task<ImageScan> RunAsync(string reference)
     {
-        // never finish before GetOrAdd has stored this task: the finally below removes it, and removing it first would
-        // leave it stored for good (the image "scanning" forever)
-        await Task.Yield();
         try
         {
             if (!IsSafe(reference))
@@ -97,10 +121,6 @@ public sealed class ImageScanner(Func<CliInvocation, CancellationToken, Task<Cli
         catch (JsonException e)
         {
             return new ImageScan(reference, DateTimeOffset.UtcNow, [], $"Trivy's answer couldn't be read: {e.Message}");
-        }
-        finally
-        {
-            _running.TryRemove(reference, out _);
         }
     }
 

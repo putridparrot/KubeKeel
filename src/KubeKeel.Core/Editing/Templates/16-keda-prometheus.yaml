@@ -1,0 +1,32 @@
+# title: KEDA: scale on a Prometheus query
+# description: Scales a Deployment on any Prometheus query (requests per second, queue length...), down to zero if you like. Needs KEDA (Helm: kedacore/keda); don't also give the Deployment an HPA (KEDA makes its own)
+# param name: The ScaledObject's name
+# param deployment: The Deployment it scales (in this namespace)
+# param min: Replicas when idle; 0 scales it right down (the first request then waits for a pod to start)
+# param max: The most replicas it scales to
+# param server: Prometheus, as KEDA reaches it (kube-prometheus-stack: http://prometheus-operated.monitoring.svc:9090)
+# param query: A PromQL query giving one number, e.g. the requests per second across the app's pods
+# param threshold: The value per replica: replicas = query result / threshold (100 rps with a threshold of 20: 5 replicas)
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{name:my-app}}
+spec:
+  scaleTargetRef:
+    name: {{deployment:my-app}}    # a Deployment; for a StatefulSet add kind: StatefulSet and apiVersion: apps/v1
+  minReplicaCount: {{min:1}}
+  maxReplicaCount: {{max:10}}
+  pollingInterval: 30              # seconds between checks
+  cooldownPeriod: 300              # seconds after the last activity before scaling to minReplicaCount (when that's 0)
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 300   # wait 5 minutes of lower load before removing pods
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: {{server:http://prometheus-operated.monitoring.svc:9090}}
+        query: {{query:sum(rate(http_requests_total{namespace="default",service="my-app"}[2m]))}}
+        threshold: "{{threshold:20}}"
+        # activationThreshold: "1"     # with minReplicaCount 0: wake from zero only above this
