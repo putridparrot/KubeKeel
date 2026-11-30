@@ -9,6 +9,18 @@ window.KubeKeel.setInputValue = function (element, text) {
 };
 
 // The startup splash (an overlay in the host page): fade it out over the loaded app, then remove it.
+// the theme setting ("dark", "light" or "system"), kept for the next start's splash (index.html reads it before
+// anything is drawn: the app's settings aren't readable that early)
+window.KubeKeel.theme = {
+    remember: function (mode) {
+        try {
+            localStorage.setItem("kp-theme", mode);
+        } catch (e) {
+            // storage refused: the splash follows the OS instead
+        }
+    }
+};
+
 window.KubeKeel.splash = {
     hide: function () {
         const splash = document.getElementById("kp-splash");
@@ -248,7 +260,7 @@ window.KubeKeel.shortcuts = {
         });
         // single keys (k9s-style: l logs, s shell, e YAML, Del delete, / filter, j/k rows, ? help): plain keys only,
         // and never while typing (text boxes, Fluent fields, the shell, Monaco) or while a dialog is open
-        const singleKeys = new Set(["l", "s", "d", "e", "m", "y", "j", "k", "/", "?", "Delete"]);
+        const singleKeys = new Set(["l", "s", "d", "e", "m", "y", "j", "k", "/", "?", "Delete", "Enter"]);
         const mac = /Mac/i.test(navigator.platform || navigator.userAgent);
         document.addEventListener("keydown", function (e) {
             // a Mac's ⌫ is the Delete key there (fn+⌫ is Delete itself); it still asks before deleting
@@ -263,6 +275,9 @@ window.KubeKeel.shortcuts = {
             }
             if (document.querySelector(".action-backdrop, fluent-dialog[open], .kp-keys-backdrop")) {
                 return; // a dialog (or this help) has the keyboard
+            }
+            if (key === "Enter" && target && target.closest("button, a, [role=button], fluent-button, fluent-tab, summary")) {
+                return; // Enter on a button or link is that button's
             }
             e.preventDefault();
             dotNet.invokeMethodAsync("SingleKey", key);
@@ -283,20 +298,25 @@ window.KubeKeel.shortcuts = {
     },
     // the row before or after the selected one, in the grid's own order (as sorted on screen), by its data-row-key;
     // with nothing selected, the first row. Scrolled into view. Null when there are no rows.
+    // (any list on the page: resource lists, Clusters, Helm releases; the row "at" is the keyboard cursor, else the
+    // selected one)
     neighbourRow: function (step) {
-        const keys = Array.from(document.querySelectorAll(".resource-grid [data-row-key]"));
+        const keys = Array.from(document.querySelectorAll(".content [data-row-key]"));
         if (keys.length === 0) {
             return null;
         }
         const rows = keys.map(k => k.closest("tr") || k.closest("[role=row]") || k);
-        const current = rows.findIndex(r => r.classList.contains("selected-row"));
+        let current = rows.findIndex(r => r.classList.contains("kp-cursor-row"));
+        if (current < 0) {
+            current = rows.findIndex(r => r.classList.contains("selected-row"));
+        }
         const next = current < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, current + step));
         rows[next].scrollIntoView({ block: "nearest" });
         return keys[next].getAttribute("data-row-key");
     },
     // "/": the list's filter box
     focusFilter: function () {
-        const box = document.querySelector(".resource-page fluent-search");
+        const box = document.querySelector(".content fluent-search");
         if (box) {
             box.focus();
             return true;

@@ -7,6 +7,7 @@
 @inject StatusBarState StatusBar
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
+@inject AppCommands Commands
 
 @* a full-height column, like the resource lists, so the grid and details panel reach the status bar *@
 <div class="helm-page">
@@ -45,7 +46,10 @@ else
             <FluentDataGrid @key="@(_namespace ?? "*")" TGridItem="HelmReleaseHistory" Items="@_releaseItems" ItemKey="@(h => h.Latest.Key)"
                             GridTemplateColumns="@_gridTemplate" ResizableColumns="true"
                             OnRowClick="@(row => { if (row.Item is { } h) Select(h); })" RowClass="@ReleaseRowClass">
-                <PropertyColumn Title="Name" Property="@(h => h.Latest.Name)" Sortable="true" IsDefaultSortColumn="true" />
+                @* data-row-key: j/k move through the releases in the grid's own (sorted) order *@
+                <TemplateColumn Title="Name" Sortable="true" IsDefaultSortColumn="true" SortBy="@(GridSort<HelmReleaseHistory>.ByAscending(h => h.Latest.Name))">
+                    <span data-row-key="@context.Latest.Key">@context.Latest.Name</span>
+                </TemplateColumn>
                 @if (_namespace is null)
                 {
                     <PropertyColumn Title="Namespace" Property="@(h => h.Latest.Namespace)" Sortable="true" />
@@ -306,6 +310,7 @@ else
     {
         KubernetesClientService.NamespaceChanged += OnScopeChanged;
         KubernetesClientService.ContextChanged += OnScopeChanged;
+        Commands.KeyPressed += OnKey;
         await LoadAsync();
     }
 
@@ -410,11 +415,46 @@ else
             : new PageStatus($"{_releases.Count} Helm release{(_releases.Count == 1 ? "" : "s")}", PageStatusKind.Neutral,
                 "Read when the page opens (releases embed whole charts, so they aren't watched); use reload to refresh."));
 
+    // ---------- keys: j/k pick a release (its panel opens), Del uninstalls it (the dialog asks first) ----------
+
+    private void OnKey(object? sender, KeyCommand command)
+    {
+        if (command.Key is not ("j" or "k" or "Delete"))
+        {
+            return;
+        }
+
+        command.Handled = true;
+        _ = InvokeAsync(async () =>
+        {
+            if (command.Key is "j" or "k")
+            {
+                var key = await JS.InvokeAsync<string?>("KubeKeel.shortcuts.neighbourRow", command.Key == "j" ? 1 : -1);
+                // Select toggles: only for another release (j on the last one keeps it open)
+                if (_releases.FirstOrDefault(h => h.Latest.Key == key) is { } release && release.Latest.Key != _selected?.Latest.Key)
+                {
+                    Select(release);
+                }
+            }
+            else if (_selected is not null)
+            {
+                _action = (null, null);
+            }
+            else
+            {
+                StatusBar.Post("Pick a release first (j/k, or click it)");
+            }
+
+            StateHasChanged();
+        });
+    }
+
     public void Dispose()
     {
         StatusBar.SetPage(this, null);
         KubernetesClientService.NamespaceChanged -= OnScopeChanged;
         KubernetesClientService.ContextChanged -= OnScopeChanged;
+        Commands.KeyPressed -= OnKey;
         _load?.Cancel();
     }
 }

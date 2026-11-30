@@ -9,6 +9,11 @@
     run is shown first. With Target.Delete, the pod is deleted when this closes (the tab, the drawer, the app).
 *@
 <div class="debug-shell">
+    @* busy (starting the debug container): the progress line, at the top, as everywhere *@
+    @if (_starting)
+    {
+        <FluentProgress />
+    }
     @if (_target is null)
     {
         <div class="debug-intro">@Intro</div>
@@ -39,7 +44,6 @@
             <span class="debug-image">Runs <code>@Image</code></span>
             @if (_starting)
             {
-                <FluentProgressRing Width="16px" />
                 <span class="debug-progress">@_progress</span>
                 <FluentButton Appearance="Appearance.Stealth" OnClick="CancelStart">Cancel</FluentButton>
             }

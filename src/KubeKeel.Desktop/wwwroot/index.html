@@ -6,12 +6,28 @@
     <!-- the app name (title, splash) is also in AppIdentity.DisplayName (src/KubeKeel.Core/AppIdentity.cs): keep them in step -->
     <title>KubeKeel</title>
     <base href="/" />
-    <link rel="stylesheet" href="_content/KubeKeel.UI/css/app.css" />
-    <!-- host bundle, named after the AssemblyName: @imports the (fingerprinted) scoped CSS of KubeKeel.UI and FluentUI -->
-    <link rel="stylesheet" href="KubeKeel.styles.css" />
+    <script>
+        // the theme picked in the app (saved by MainLayout as it changes), for the splash before the app loads: dark or
+        // light wins over the OS; "system" (or nothing saved yet) leaves it to the OS (prefers-color-scheme, below)
+        try {
+            var kpTheme = localStorage.getItem("kp-theme");
+            if (kpTheme === "dark" || kpTheme === "light") {
+                document.documentElement.className = "kp-theme-" + kpTheme;
+            }
+        } catch (e) { /* storage refused: the OS's setting */ }
+
+        // the app's own files with a per-launch suffix: the web view can't keep serving a stale copy after a rebuild
+        // or an update (their names don't change between versions)
+        (function () {
+            var v = "?v=" + Date.now();
+            document.write('<link rel="stylesheet" href="_content/KubeKeel.UI/css/app.css' + v + '" />');
+            // host bundle, named after the AssemblyName: @imports the (fingerprinted) scoped CSS of KubeKeel.UI and FluentUI
+            document.write('<link rel="stylesheet" href="KubeKeel.styles.css' + v + '" />');
+            document.write('<script src="_content/KubeKeel.UI/KubeKeel.js' + v + '"><\/script>');
+        })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="_content/KubeKeel.UI/img/KubeKeel.svg">
     <script src="_content/Microsoft.FluentUI.AspNetCore.Components/Microsoft.FluentUI.AspNetCore.Components.lib.module.js" type="module" async></script>
-    <script src="_content/KubeKeel.UI/KubeKeel.js"></script>
     <!-- terminal (UMD): must load before Monaco's AMD loader, or it registers as an AMD module instead of a global -->
     <link rel="stylesheet" href="_content/KubeKeel.UI/lib/xterm/xterm.css" />
     <script src="_content/KubeKeel.UI/lib/xterm/xterm.js"></script>
@@ -56,6 +72,11 @@
         @media (prefers-color-scheme: dark) {
             .kp-splash { background: #1f1f1f; color: #f0f0f0; }
         }
+        /* the app's own setting, when it's Dark or Light (the script in <head>): over the OS's */
+        .kp-theme-dark .kp-splash { background: #1f1f1f; color: #f0f0f0; }
+        .kp-theme-light .kp-splash { background: #fafafa; color: #242424; }
+        .kp-theme-dark body { background: #1f1f1f; }
+        .kp-theme-light body { background: #fafafa; }
         @media (prefers-reduced-motion: reduce) {
             .kp-splash img, .kp-splash-name { animation: none; }
             .kp-splash-bar > div { animation-duration: 3s; }

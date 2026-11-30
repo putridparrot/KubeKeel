@@ -68,21 +68,26 @@
                         </div>
                     }
                 </div>
-
-                <div class="ac-test">
-                    <FluentButton OnClick="TestAsync" Disabled="@_testing"
-                                  Title="Connect to the first context and ask for the Kubernetes version, before adding it (nothing is saved)">Test connection</FluentButton>
-                    @if (_testing)
-                    {
-                        <span class="ac-hint">Testing…</span>
-                    }
-                    else if (_testResult is not null)
-                    {
-                        <span class="@(_testOk ? "ac-ok" : "ac-bad")">@_testResult</span>
-                    }
-                </div>
             }
         }
+
+        @* always there (greyed out until there's a kubeconfig that can be read), so it's found before it's needed *@
+        <div class="ac-test">
+            <FluentButton OnClick="TestAsync" Disabled="@(_testing || _preview is not { CanAdd: true })"
+                          Title="@(_preview is { CanAdd: true } ? "Connect to the first context and ask for the Kubernetes version, before adding it (nothing is saved)" : "Paste or open a kubeconfig first, then test it here")">Test connection</FluentButton>
+            @if (_testing)
+            {
+                <span class="ac-hint">Testing…</span>
+            }
+            else if (_testResult is not null)
+            {
+                <span class="@(_testOk ? "ac-ok" : "ac-bad")">@_testResult</span>
+            }
+            else if (_preview is not { CanAdd: true })
+            {
+                <span class="ac-hint">Paste or open a kubeconfig first</span>
+            }
+        </div>
 
         @if (_error is not null)
         {

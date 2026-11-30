@@ -576,8 +576,11 @@ else
     {
         KubernetesClientService.NamespaceChanged += OnNamespaceChanged;
         Commands.KeyPressed += OnKey;
+        Favourites.Changed += OnPinsChanged; // the list's ★ follows a pin changed elsewhere
         _ = RenderLoopAsync(_disposed.Token);
     }
+
+    private void OnPinsChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
 
     private void ToggleListPin()
     {
@@ -1210,6 +1213,7 @@ else
     {
         KubernetesClientService.NamespaceChanged -= OnNamespaceChanged;
         Commands.KeyPressed -= OnKey;
+        Favourites.Changed -= OnPinsChanged;
         StatusBar.SetPage(this, null);
         await _disposed.CancelAsync();
         ReleaseLease();

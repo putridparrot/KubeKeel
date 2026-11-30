@@ -12,6 +12,11 @@
     added to the pod until Connect.
 *@
 <div class="diag">
+    @* busy (connecting, or collecting): the progress line, at the top, as everywhere *@
+    @if (_starting || _running is not null)
+    {
+        <FluentProgress />
+    }
     @if (_session is null)
     {
         @if (!IsRunning)
@@ -70,7 +75,6 @@
             <FluentButton Appearance="Appearance.Accent" OnClick="ConnectAsync" Disabled="@(_starting || !IsRunning || Selected is null || _target is null)">Connect</FluentButton>
             @if (_starting)
             {
-                <FluentProgressRing Width="16px" />
                 <span class="diag-hint">@_progress</span>
                 <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => _start?.Cancel())">Cancel</FluentButton>
             }
@@ -125,7 +129,6 @@
         @if (_running is { } running)
         {
             <div class="diag-run">
-                <FluentProgressRing Width="16px" />
                 <span>@running.Name… @Elapsed@(_written > 0 ? $" · {Bytes(_written)}" : "")</span>
                 <FluentButton Appearance="Appearance.Stealth" OnClick="@(() => _action?.Cancel())">Cancel</FluentButton>
             </div>

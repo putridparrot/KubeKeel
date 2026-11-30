@@ -218,6 +218,15 @@
         {
             // Monaco not loaded (yet); editors read ThemeState when they're created
         }
+
+        // for the next start's splash, which shows before the settings can be read
+        try
+        {
+            await JS.InvokeVoidAsync("KubeKeel.theme.remember", Settings.Current.Theme.ToString().ToLowerInvariant());
+        }
+        catch (JSException)
+        {
+        }
     }
 
     public void Dispose()

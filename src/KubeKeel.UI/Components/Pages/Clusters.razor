@@ -5,6 +5,8 @@
 @inject ISettingsService Settings
 @inject ClusterCatalog Catalog
 @inject StatusBarState StatusBar
+@inject AppCommands Commands
+@inject IJSRuntime JS
 
 @* busy while the selected (just switched-to) cluster connects: a missing one can take a while to fail *@
 <ListComponent Title="Clusters" IsLoading="@_loading" IsBusy="@Connecting" Selected="@_selected?.Context" IsCluster="true" OnRefresh="ReloadAsync" RefreshTitle="Read the kubeconfig again (after adding or changing contexts)">
@@ -67,7 +69,7 @@
                 <TemplateColumn Title="Context" Sortable="true" IsDefaultSortColumn="true"
                                 SortBy="@(GridSort<Selectable<ClusterViewModel>>.ByAscending(p => Catalog.DisplayName(p.Item.Context.Name)))">
                     @{ var ctx = context.Item.Context; var shown = Catalog.DisplayName(ctx.Name); }
-                    <span title="@(shown == ctx.Name ? null : $"{ctx.Name} in your kubeconfig (the name kubectl uses)")" class="@(Catalog.IsHidden(ctx.Name) ? "cluster-hidden" : null)">
+                    <span data-row-key="@ctx.Name" title="@(shown == ctx.Name ? null : $"{ctx.Name} in your kubeconfig (the name kubectl uses)")" class="@(Catalog.IsHidden(ctx.Name) ? "cluster-hidden" : null)">
                         @shown
                         @if (shown != ctx.Name)
                         {
@@ -411,6 +413,7 @@
     {
         KubernetesClientService.NamespaceChanged += OnNamespaceChanged;
         ClusterManager.ContextsChanged += OnContextsChanged;
+        Commands.KeyPressed += OnKey;
         await LoadAsync();
     }
 
@@ -461,10 +464,50 @@
     {
         KubernetesClientService.NamespaceChanged -= OnNamespaceChanged;
         ClusterManager.ContextsChanged -= OnContextsChanged;
+        Commands.KeyPressed -= OnKey;
+    }
+
+    // ---------- keys: j/k move a cursor (switching cluster on every press would connect to each), Enter switches, Del hides/removes ----------
+
+    private string? _cursor;
+
+    private void OnKey(object? sender, KeyCommand command)
+    {
+        if (command.Key is not ("j" or "k" or "Enter" or "Delete"))
+        {
+            return;
+        }
+
+        command.Handled = true;
+        _ = InvokeAsync(async () =>
+        {
+            if (command.Key is "j" or "k")
+            {
+                _cursor = await JS.InvokeAsync<string?>("KubeKeel.shortcuts.neighbourRow", command.Key == "j" ? 1 : -1) ?? _cursor;
+            }
+            else if (_list?.FirstOrDefault(r => r.Item.Context.Name == (_cursor ?? _activeContext)) is { } row)
+            {
+                if (command.Key == "Enter")
+                {
+                    foreach (var other in _list!)
+                    {
+                        other.Selected = false;
+                    }
+
+                    Select(row, true);
+                }
+                else
+                {
+                    _removing = row.Item.Context; // hide or remove: the dialog asks first
+                }
+            }
+
+            StateHasChanged();
+        });
     }
 
     private string? RowClass(Selectable<ClusterViewModel> item) =>
-        item.Item.Context.Name == _activeContext ? "highlight-row" : null;
+        string.Join(" ", new[] { item.Item.Context.Name == _activeContext ? "highlight-row" : null, item.Item.Context.Name == _cursor ? "kp-cursor-row" : null }.OfType<string>()) is { Length: > 0 } classes ? classes : null;
 
     private async Task ReloadAsync()
     {

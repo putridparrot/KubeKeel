@@ -4,6 +4,8 @@
 @inject IApiDiscovery Discovery
 @inject IResourceWatcherPool WatcherPool
 @inject StatusBarState StatusBar
+@inject AppCommands Commands
+@inject IJSRuntime JS
 
 <PageHeading>Events</PageHeading>
 
@@ -91,6 +93,7 @@ else
     {
         KubernetesClientService.NamespaceChanged += OnScopeChanged;
         KubernetesClientService.ContextChanged += OnScopeChanged;
+        Commands.KeyPressed += OnKey; // "/" to the filter
         _ = RenderLoopAsync(_disposed.Token);
         await StartAsync();
     }
@@ -208,10 +211,20 @@ else
             _ => new PageStatus("Loading events…", PageStatusKind.Loading)
         });
 
+    private void OnKey(object? sender, KeyCommand command)
+    {
+        if (command.Key == "/")
+        {
+            command.Handled = true;
+            _ = InvokeAsync(async () => await JS.InvokeAsync<bool>("KubeKeel.shortcuts.focusFilter"));
+        }
+    }
+
     public void Dispose()
     {
         StatusBar.SetPage(this, null);
         KubernetesClientService.NamespaceChanged -= OnScopeChanged;
+        Commands.KeyPressed -= OnKey;
         KubernetesClientService.ContextChanged -= OnScopeChanged;
         _disposed.Cancel();
         Release();

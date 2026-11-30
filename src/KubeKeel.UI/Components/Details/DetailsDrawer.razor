@@ -1,3 +1,4 @@
+@implements IDisposable
 @inject IClipboardService ClipboardService
 @inject IClusterManager ClusterManager
 @inject KubeKeel.Actions.PermissionChecker Permissions
@@ -364,6 +365,13 @@
             StateHasChanged();
         }
     }
+
+    // a pin changed elsewhere (unpinned from the nav, say): the ★ follows
+    protected override void OnInitialized() => Favourites.Changed += OnPinsChanged;
+
+    private void OnPinsChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Favourites.Changed -= OnPinsChanged;
 
     protected override void OnParametersSet()
     {
