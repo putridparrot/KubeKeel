@@ -1,32 +1,42 @@
 @page "/logs"
 @using System.Text.RegularExpressions
+@using KubeKeel.Logs
 @implements IDisposable
 @inject IKubernetesClientService KubernetesClientService
 @inject StatusBarState StatusBar
+@inject ISettingsService Settings
+@inject IClusterManager ClusterManager
 
 <div class="logs-page">
     <div class="logs-head">
         <PageHeading>Logs</PageHeading>
         <FilterBox @ref="_box" OnChanged="OnTypedChanged" Delay="TypingPause" Placeholder="Pod name contains… (e.g. myapi)" Style="width: 280px" />
         <FluentSwitch Value="@_regex" ValueChanged="@(v => { _regex = v; Apply(); })" Label="Regex" />
-        <span class="logs-scope">
-            @(_namespace is null ? "in all namespaces" : $"in namespace {_namespace}") · pods that start later join in automatically
-        </span>
+        <FluentButton Id="LogsRefresh" Appearance="Appearance.Stealth" OnClick="RefreshAll" Disabled="@(ActiveScopes.Count == 0)" aria-label="Refresh">
+            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowClockwise())" Color="Color.Custom" CustomColor="currentColor" />
+        </FluentButton>
+        <FluentTooltip Anchor="LogsRefresh">Sign in again and start following afresh: for after your permissions change, or you've signed in as someone else (the clusters are reconnected, so the new sign-in is used).</FluentTooltip>
+        <span class="logs-scope">pods that start later join in automatically</span>
     </div>
+
+    @* where to look: the header's context/namespace by default, or several picked here (remembered) *@
+    <ScopePicker Scopes="@_scopes" ScopesChanged="SaveScopes" HeaderContext="@_context" HeaderNamespace="@_namespace"
+                 AriaLabel="Where to follow pods" AddTitle="Follow the same pods in another namespace or cluster too, merged into one timeline" />
 
     @if (_error is not null)
     {
         <div class="logs-error">@_error</div>
     }
 
-    @if (_context is null)
+    @if (ActiveScopes.Count == 0)
     {
-        <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">No cluster context is selected. Pick one on the Clusters page.</FluentMessageBar>
+        <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">No cluster context is selected. Pick one on the Clusters page, or add one above.</FluentMessageBar>
     }
     else if (string.IsNullOrWhiteSpace(_applied))
     {
         <div class="logs-hint">
             Type part of a pod name to follow every matching pod's logs live, merged and colour-coded by pod.
+            Add other namespaces or clusters to follow the same pods there too (DEV and TST, say), in one timeline.
             It starts with new lines only; pick "Last 15 minutes" (or a line count) to load recent history too.
             Filter by level, hide noise such as health checks, and save what's shown to a file.
         </div>
@@ -34,7 +44,8 @@
     else
     {
         <div class="logs-viewer">
-            <LogViewer ContextName="@_context" PodMatch="_match" MatchKey="@($"{_applied}|{_regex}")" MatchNamespace="@_namespace" InitialTail="0" />
+            <LogViewer @key="_restarts" ContextName="@ActiveScopes[0].Context" PodMatch="_match" MatchKey="@($"{_applied}|{_regex}")"
+                       MatchScopes="@ActiveScopes" InitialTail="0" />
         </div>
     }
 </div>
@@ -69,6 +80,35 @@
         KubernetesClientService.ContextChanged += OnScopeChanged;
         KubernetesClientService.NamespaceChanged += OnScopeChanged;
         ReadScope();
+        _scopes = Settings.Current.LogScopes;
+    }
+
+    // ---------- where to look: the header's, or several picked here (remembered) ----------
+
+    private IReadOnlyList<ClusterScope> _scopes = [];
+
+    // Refresh: who you are may have changed outside the app (another kubeconfig user, az login as someone else), so
+    // each cluster followed is signed in to afresh, then the viewer starts again (a new key: new watches and streams)
+    private int _restarts;
+
+    private void RefreshAll()
+    {
+        foreach (var context in ActiveScopes.Select(s => s.Context).Distinct(StringComparer.Ordinal))
+        {
+            ClusterManager.Reconnect(context);
+        }
+
+        _restarts++;
+        StatusBar.Post("Signed in again; following afresh");
+    }
+
+    private IReadOnlyList<ClusterScope> ActiveScopes =>
+        ClusterScope.Resolve(_scopes, _context, _namespace, ClusterManager.Contexts.Select(c => c.Name));
+
+    private void SaveScopes(IReadOnlyList<ClusterScope> scopes)
+    {
+        _scopes = scopes;
+        Settings.Update(s => s with { LogScopes = scopes });
     }
 
     private string? _appliedQuery;
@@ -162,7 +202,8 @@
 
     protected override void OnAfterRender(bool firstRender) =>
         StatusBar.SetPage(this, string.IsNullOrWhiteSpace(_applied) ? null
-            : new PageStatus($"Following pods matching \"{_applied}\"", PageStatusKind.Live, "Logs stream live; new matching pods join in"));
+            : new PageStatus($"Following pods matching \"{_applied}\"{(ActiveScopes.Count > 1 ? $" in {ActiveScopes.Count} places" : "")}",
+                PageStatusKind.Live, "Logs stream live; new matching pods join in"));
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 

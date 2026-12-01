@@ -64,7 +64,9 @@
                     <li><a href="#finding">Finding your way</a></li>
                     <li><a href="#details">The details panel</a></li>
                     <li><a href="#overview">Overview</a></li>
+                    <li><a href="#map">Map</a></li>
                     <li><a href="#insights">Insights and fixes</a></li>
+                    <li><a href="#access">Access</a></li>
                     <li><a href="#logs">Logs</a></li>
                     <li><a href="#events">Events</a></li>
                     <li><a href="#helm">Helm</a></li>
@@ -105,9 +107,15 @@
                 <!-- ============================================================================================ -->
                 <section id="clusters">
                     <h2>Clusters and namespaces</h2>
-                    <p>The <b>Clusters</b> page lists every context in your kubeconfig. Select one to switch to it; a slow or missing cluster shows a progress
-                        line, then says it can't be reached (how long it waits is in Settings). Each cluster remembers its namespace.</p>
+                    <p>The <b>Clusters</b> page lists every context in your kubeconfig. Click a row to switch to it (the current one is highlighted); a slow
+                        or missing cluster shows a progress line, then says it can't be reached (how long it waits is in Settings). Each cluster remembers its
+                        namespace.</p>
                     <p>The <b>namespace</b> picker (header, or the Clusters row) is followed by every list, Search, Events, Logs, Helm and Insights.</p>
+                    <h3>Several clusters at once</h3>
+                    <p><b>+</b> beside the cluster's name in the header opens another cluster in a <b>tab</b>; each tab remembers its page, and a dot says
+                        whether its cluster answers. Resource lists and Logs can look in several places at once: <b>+ Add namespace or cluster…</b> on a list
+                        (or Logs) merges them into one list or timeline, with a Cluster column. <b>Problems</b> (<i>Across clusters…</i> on the Overview)
+                        shows each cluster's Overview findings side by side: DEV, TST, PROD at a glance.</p>
                     <p>The <b>🔒 Protected</b> column marks a context <span data-name>KubeKeel</span> mustn't change, such as production: see
                         <a href="#safety">Protected contexts</a>.</p>
                     <h3>Signing in to cloud clusters</h3>
@@ -115,6 +123,9 @@
                         <code>gke-gcloud-auth-plugin</code>. <span data-name>KubeKeel</span> runs it just as kubectl does. When it fails, the app says what it said
                         and what to do: <i>sign in to Azure again (az login), then retry</i>, or which tool to install. Once you've signed in again, the
                         live views pick up by themselves.</p>
+                    <p><b>Signed in as someone else</b> (another <code>az login</code> account, another kubeconfig user) and a list still says you have no
+                        permission? Click its <b>⟳ Refresh</b>: where something was refused, <span data-name>KubeKeel</span> reads the kubeconfig again and
+                        signs in afresh, rather than asking again with the token it already had. The Overview and Logs have the same button.</p>
                 </section>
 
                 <!-- ============================================================================================ -->
@@ -129,6 +140,10 @@
                         <div class="window"><img src="img/screens/deployments.webp" width="3360" height="2100" loading="lazy" alt="The Deployments list with a Deployment's details open"></div>
                         <figcaption>A list, with a row's details panel open on the right.</figcaption>
                     </figure>
+                    <h3>Pinned favourites</h3>
+                    <p>☆ in a details panel pins that object; ☆ in a list's toolbar pins the list; <kbd>Ctrl K</kbd> → <i>Pin this page</i> pins a page.
+                        Pins sit under Clusters in the navigation, one click away, from any cluster (another cluster's show its name, and opening one switches
+                        to it). One that's gone from the cluster is greyed rather than dropped.</p>
                     <h3>Search and commands: <kbd>Ctrl K</kbd></h3>
                     <p>Finds any object by name across every type. A word can name the kind: <code>deploy web</code>, <code>svc api</code>, <code>cm config</code>.
                         Start with <code>&gt;</code> for commands only, as in VS Code: go to a page, <i>New Deployment</i> (from a template), follow logs,
@@ -144,9 +159,12 @@
                     <table>
                         <tr><th>Tab</th><th>What it does</th></tr>
                         <tr><td>Overview</td><td>Status and conditions, owner and related objects (a Deployment's pods, a Service's endpoints, the pods using a Secret), containers, probes, resources against usage. A Service that reaches no pods says which label differs, and the kubectl that fixes it.</td></tr>
-                        <tr><td>YAML</td><td>The object; edit it and see the diff before you save. Secret values are hidden until you reveal them.</td></tr>
+                        <tr><td>YAML</td><td>The object; edit it and see the diff before you save. A Secret's values are masked until you reveal them (see below).</td></tr>
                         <tr><td>Events</td><td>Its events, newest first.</td></tr>
                         <tr><td>Logs</td><td>Its logs (a workload's, from all its pods). See <a href="#logs">Logs</a>.</td></tr>
+                        <tr><td>Metrics</td><td>A pod's or node's CPU and memory over time, from the cluster's Prometheus (found by itself, or set in Settings).</td></tr>
+                        <tr><td>Map</td><td>What connects to it: the Ingress and Service in front, the workload and pods behind. See <a href="#map">Map</a>.</td></tr>
+                        <tr><td>Vulnerabilities</td><td>Known vulnerabilities in the images it runs, scanned with Trivy (installed on your machine): severity, package, and the version that fixes it.</td></tr>
                         <tr><td>Shell</td><td>A terminal in a container (pods), or on the node itself (nodes).</td></tr>
                         <tr><td>Debug</td><td>A debug container beside the app's, for images with no shell. See <a href="#debug">Debugging</a>.</td></tr>
                         <tr><td>Diagnostics</td><td>Dumps, traces and counters from the running app. See <a href="#debug">Diagnostics</a>.</td></tr>
@@ -155,6 +173,16 @@
                         <div class="window"><img src="img/screens/service-diagnosis.webp" width="3360" height="2100" loading="lazy" alt="A Service's details explaining why it reaches no pods"></div>
                         <figcaption>A Service that reaches no pods: the closest pod, the label that differs, and the fix.</figcaption>
                     </figure>
+                    <h3>Secret values</h3>
+                    <p>A Secret's values are masked: in its <b>Data</b> section (decoded, with certificates' names and expiry, and pull secrets' registries) and in
+                        its <b>YAML</b>, where kubectl's <code>last-applied-configuration</code> copy of them is masked too. <b>Reveal</b> shows one; the button
+                        then counts down (<i>Hide (42 s)</i>) and it hides again by itself, and everything revealed hides the moment the window loses focus.
+                        <b>Copy</b> copies a value without showing it, and it's cleared from the clipboard after the same time, unless you've copied something
+                        else since. Editing a Secret's YAML shows its values, as it has to. All of this is in Settings → <a href="#settings">Privacy</a>.</p>
+                    <figure>
+                        <div class="window"><img src="img/screens/secret-yaml.webp" width="3360" height="2100" loading="lazy" alt="A Secret's YAML with its values masked and a Reveal values button"></div>
+                        <figcaption>A Secret's YAML, values masked until revealed.</figcaption>
+                    </figure>
                 </section>
 
                 <!-- ============================================================================================ -->
@@ -162,15 +190,29 @@
                     <h2>Overview</h2>
                     <p>The cluster (or namespace) at a glance: nodes, pods and workloads with what's failing, capacity against requests and usage,
                         Services that reach nothing, recent warnings, Helm releases that failed. Everything links to its details.</p>
+                    <p>With a namespace picked that has a <b>ResourceQuota</b>, the capacity meters add its rows: <i>Quota req.</i> and <i>Quota limits</i>,
+                        what Kubernetes counts against the quota of what it allows (amber from 90%), so you can see how much room is left before new pods
+                        are refused. <b>⟳</b> reads everything again (see <a href="#clusters">signed in as someone else</a>).</p>
                     <figure>
                         <div class="window"><img src="img/screens/overview.webp" width="3360" height="2100" loading="lazy" alt="The Overview page"></div>
                     </figure>
                 </section>
 
                 <!-- ============================================================================================ -->
+                <section id="map">
+                    <h2>Map</h2>
+                    <p><b>Map</b> (from the Overview) draws the namespace as a graph: Ingresses, Services, workloads, ReplicaSets and pods, left to right,
+                        joined by what sends traffic to what and what runs what. Failing parts are marked red, ones to look at amber; hover a box for why,
+                        click it to open its details. A single object's <b>Map</b> tab shows just what connects to it.</p>
+                    <figure>
+                        <div class="window"><img src="img/screens/map.webp" width="3360" height="2100" loading="lazy" alt="The Map of a namespace with failing pods marked"></div>
+                    </figure>
+                </section>
+
+                <!-- ============================================================================================ -->
                 <section id="insights">
                     <h2>Insights and fixes</h2>
-                    <p><b>Insights</b> checks the cluster (or namespace) against 29 rules and lists what it finds, grouped by rule, most serious first:</p>
+                    <p><b>Insights</b> checks the cluster (or namespace) against 30 rules and lists what it finds, grouped by rule, most serious first:</p>
                     <ul>
                         <li><b>Health</b>: crash loops, images that won't pull, many restarts, stuck pending, unavailable replicas, failed Jobs, unbound volumes, nodes not ready or under pressure, containers killed for running out of memory.</li>
                         <li><b>Resources</b>: no memory limit, no requests, close to the memory limit, quotas nearly used up.</li>
@@ -195,6 +237,23 @@
                         <div class="window"><img src="img/screens/insight-fix.webp" width="3360" height="2100" loading="lazy" alt="A fix dialog with a memory limit to set and the patch it will apply"></div>
                     </figure>
                     <p>Changes that need judgement (removing privileges or host access, pinning images, moving secrets) stay as advice.</p>
+                    <h3>Vulnerable images</h3>
+                    <p><b>Scan images</b> runs <a href="https://trivy.dev" target="_blank" rel="noopener">Trivy</a> on your machine against the images the
+                        scanned pods run (by the digest they actually run), one at a time; images with critical or high vulnerabilities then show as findings,
+                        with how many are fixable. Results are kept for a day. Trivy has to be installed (<code>winget install AquaSecurity.Trivy</code>,
+                        <code>brew install trivy</code>); if it isn't, a message says how, and can be closed. A pod's <b>Vulnerabilities</b> tab lists each one.</p>
+                </section>
+
+                <!-- ============================================================================================ -->
+                <section id="access">
+                    <h2>Access</h2>
+                    <p><b>Access</b> explains RBAC in the namespace. Ask a question at the top, <i>can this service account (or user, or group) get, list, delete…
+                        pods (or any resource) here?</i>, and the answer comes with the binding and role that grant it; or, the other way round, who can. Below,
+                        <b>who has access</b>: each subject and its roles. It reads the cluster's Roles, ClusterRoles and their bindings; other authorizers
+                        (webhooks) and a user's sign-in groups aren't visible to it.</p>
+                    <figure>
+                        <div class="window"><img src="img/screens/access.webp" width="3360" height="2100" loading="lazy" alt="The Access page"></div>
+                    </figure>
                 </section>
 
                 <!-- ============================================================================================ -->
@@ -203,7 +262,8 @@
                     <p>Type part of a pod name to follow every matching pod's logs, merged and colour-coded by pod; pods that start later join in.
                         Pick a time range or the last N lines; filter by text and by level (error, warning...); stack traces fold into the line they belong
                         to; JSON logs can be shown as fields, and filtered on them (<code>status=500</code>, <code>duration&gt;=1000</code>). <b>Download</b>
-                        saves what's shown.</p>
+                        saves what's shown. <b>+ Add namespace or cluster…</b> follows the same pods in other places too, in one timeline; <b>⟳</b> starts
+                        following afresh, signed in again.</p>
                     <figure>
                         <div class="window"><img src="img/screens/logs.webp" width="3360" height="2100" loading="lazy" alt="Logs from two pods merged"></div>
                     </figure>
@@ -239,8 +299,9 @@
                     <h2>Apply YAML and templates</h2>
                     <p>Paste or write manifests (several, separated by <code>---</code>) and <b>Apply</b> them with server-side apply, or <b>Dry run</b> to
                         have the server check them first. The results link to what was created or changed.</p>
-                    <p><b>Insert a template…</b> starts from one of 15 (Deployment, Service, Ingress, StatefulSet, CronJob, NetworkPolicy, RBAC...). A template
-                        asks for its values (name, image, port) before it's inserted.</p>
+                    <p><b>Insert a template…</b> starts from one of 19 (Deployment, Service, Ingress, StatefulSet, CronJob, NetworkPolicy, RBAC, a
+                        HorizontalPodAutoscaler or VerticalPodAutoscaler, KEDA ScaledObjects scaling on Prometheus, Azure Service Bus or a cron schedule...).
+                        A template asks for its values (name, image, port) before it's inserted.</p>
                     <figure>
                         <div class="window"><img src="img/screens/templates.webp" width="3360" height="2100" loading="lazy" alt="A Deployment template asking for its values"></div>
                     </figure>
@@ -307,11 +368,21 @@
                 <!-- ============================================================================================ -->
                 <section id="settings">
                     <h2>Settings and troubleshooting</h2>
-                    <p>Settings (⚙ in the header): theme; labels on the header buttons; revealing the current list in the navigation; what the details
-                        panel does when you change type; checking for updates (asks GitHub for the latest release; nothing about you is sent); the connect
-                        timeout; which terminal the terminal button opens; and which page opens at start-up (the Overview, or the one you were last on).</p>
+                    <p><b>Settings</b> (⚙ in the header) is a page, a section at a time; changes apply straight away. Back leaves it in one step, and
+                        Forward returns to the section you were on.</p>
+                    <ul>
+                        <li><b>General</b>: theme; which page opens at start-up; labels on the header buttons; revealing the current list in the navigation;
+                            what the details panel does when you change type.</li>
+                        <li><b>Clusters &amp; connections</b>: the connect timeout, extra kubeconfig folders, and which clusters are protected.</li>
+                        <li><b>Terminal</b>: what the terminal button opens.</li>
+                        <li><b>Insights</b>: system namespaces, reloading your own rules, and every rule on or off.</li>
+                        <li><b>Metrics</b>: where each cluster's Prometheus is, when it isn't found by itself.</li>
+                        <li><b>Privacy</b>: how long a revealed secret value stays shown (default 1 minute, or until you hide it), hiding everything when the
+                            window loses focus, and clearing copied secret values from the clipboard.</li>
+                        <li><b>Updates</b>: checking for a new release (asks GitHub; nothing about you is sent).</li>
+                    </ul>
                     <figure>
-                        <div class="window"><img src="img/screens/settings.webp" width="3360" height="2100" loading="lazy" alt="The Settings dialog"></div>
+                        <div class="window"><img src="img/screens/settings.webp" width="3360" height="2100" loading="lazy" alt="The Settings page on its Privacy section"></div>
                     </figure>
                     <h3>Something's wrong?</h3>
                     <ul>

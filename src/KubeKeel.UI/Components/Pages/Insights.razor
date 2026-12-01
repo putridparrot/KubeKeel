@@ -6,6 +6,7 @@
 @inject InsightRulesService Rules
 @inject ISettingsService Settings
 @inject StatusBarState StatusBar
+@inject KubeKeel.Security.ImageScanner Scanner
 @using KubeKeel.Insights
 
 @*
@@ -14,10 +15,17 @@
     to do. A scan is a one-off read (nothing is watched or changed); Scan again refreshes it.
 *@
 
+@* the same right-hand gutter as the other pages, so chips, cards and the footer don't touch the edge *@
+<div class="in-page">
 <PageHeading>Insights</PageHeading>
 
 <div class="in-toolbar">
     <FluentButton Appearance="Appearance.Accent" OnClick="ScanAsync" Disabled="@(_scanning || _context is null)">@(_scanning ? "Scanning…" : "Scan again")</FluentButton>
+    @* images for known vulnerabilities (Trivy): the ones not scanned in the last day, one at a time; findings appear as they finish *@
+    <FluentButton OnClick="ScanImagesAsync" Disabled="@(_scan is null || _scanning)"
+                  Title="@(_imagesTotal > 0 ? "Stop after the image being scanned" : "Scan the images these pods run with Trivy, for known vulnerabilities (the ones not scanned in the last day; the first scan downloads Trivy's database)")">
+        @(_imagesTotal > 0 ? $"Scanning images… {_imagesDone}/{_imagesTotal} (stop)" : "Scan images")
+    </FluentButton>
 
     @foreach (var severity in Severities)
     {
@@ -53,6 +61,12 @@
 @if (_error is not null)
 {
     <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
+}
+
+@if (_trivyProblem is not null)
+{
+    @* image scans need Trivy: not an error in the scan itself, so it can be closed (it's back on the next Scan images) *@
+    <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="true" OnDismissed="@(() => _trivyProblem = null)">@_trivyProblem</FluentMessageBar>
 }
 
 @if (_lastFix is { Count: > 0 } lastFix)
@@ -210,8 +224,10 @@
         <div>Scanned @_scan.Objects.Count objects at @_scan.At.ToLocalTime().ToString("HH:mm:ss")@(_scan.PodMetrics.Count > 0 ? ", with pod metrics" : " (no metrics-server: rules on memory use are skipped)").</div>
     }
 </div>
+</div>
 
 <style>
+    .in-page { padding-right: 16px; box-sizing: border-box; }
     .in-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
     .in-scope, .in-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
     .in-category { width: 160px; }
@@ -359,6 +375,82 @@
         }
     }
 
+    // ---------- image scans (Trivy) ----------
+
+    // why the image scans couldn't run (Trivy not installed): shown until closed, or the next Scan images
+    private string? _trivyProblem;
+
+    private int _imagesDone;
+    private int _imagesTotal;
+    private CancellationTokenSource? _imageScan;
+
+    private async Task ScanImagesAsync()
+    {
+        if (_imageScan is not null)
+        {
+            _imageScan.Cancel(); // the button stops it, after the image being scanned
+            return;
+        }
+
+        _trivyProblem = null; // trying again (Trivy may have been installed since)
+
+        if (_scan is null)
+        {
+            return;
+        }
+
+        // what the scanned pods run (by digest), not yet scanned today; system namespaces only when they're shown
+        var includeSystem = Settings.Current.InsightsIncludeSystem;
+        var references = _scan.Objects
+            .Where(o => o.Kind == "Pod" && (includeSystem || !InsightScan.IsSystemNamespace(o.Namespace)))
+            .SelectMany(KubeKeel.Security.ImageScanner.ImagesOf)
+            .Select(i => i.Reference)
+            .Distinct(StringComparer.Ordinal)
+            .Where(r => Scanner.Last(r) is null)
+            .ToList();
+        if (references.Count == 0)
+        {
+            StatusBar.Post("Every image here has been scanned in the last day");
+            return;
+        }
+
+        var stop = _imageScan = new CancellationTokenSource();
+        (_imagesDone, _imagesTotal) = (0, references.Count);
+        try
+        {
+            foreach (var reference in references)
+            {
+                if (stop.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                var scan = await Scanner.ScanAsync(reference, stop.Token);
+                _imagesDone++;
+                if (scan.Problem is { } problem && problem.StartsWith("Trivy isn't installed", StringComparison.Ordinal))
+                {
+                    _trivyProblem = problem; // no point trying the rest
+                    break;
+                }
+
+                Evaluate(); // its findings show straight away
+                StateHasChanged();
+            }
+
+            StatusBar.Post($"Scanned {_imagesDone} of {_imagesTotal} images");
+        }
+        catch (OperationCanceledException)
+        {
+            StatusBar.Post($"Stopped after {_imagesDone} of {_imagesTotal} images");
+        }
+        finally
+        {
+            _imageScan = null;
+            (_imagesDone, _imagesTotal) = (0, 0);
+            Evaluate();
+        }
+    }
+
     private void Evaluate()
     {
         if (_scan is null)
@@ -366,7 +458,8 @@
             return;
         }
 
-        var input = new InsightInput(_scan.Objects, _scan.At) { PodMetrics = _scan.PodMetrics };
+        // images scanned on a Vulnerabilities tab (or with "Scan images" here) count too
+        var input = new InsightInput(_scan.Objects, _scan.At) { PodMetrics = _scan.PodMetrics, ImageScans = Scanner.Last };
         _findings = InsightEngine.Evaluate(Rules.Enabled, input);
     }
 
@@ -495,6 +588,7 @@
     public void Dispose()
     {
         _cts?.Cancel();
+        _imageScan?.Cancel(); // leaving the page stops the image scans (the one running finishes, and is kept)
         KubernetesClientService.NamespaceChanged -= OnScopeChanged;
         KubernetesClientService.ContextChanged -= OnScopeChanged;
         Rules.Changed -= OnRulesChanged;

@@ -6,9 +6,9 @@ using KubeKeel.Services;
 namespace KubeKeel.Desktop;
 
 /// <summary>
-/// Opens a terminal with KUBECONFIG set, so kubectl and helm in it use the chosen context and namespace. Windows:
-/// Windows Terminal (when installed), PowerShell or Command Prompt. macOS: Terminal or iTerm2. Linux: the first
-/// terminal found. Any platform: a custom command line.
+/// Opens a terminal with KUBECONFIG (and a sign-in profile's variables) set, so kubectl and helm in it use the chosen
+/// context and namespace. Windows: Windows Terminal (when installed), PowerShell or Command Prompt. macOS: Terminal or
+/// iTerm2. Linux: the first terminal found. Any platform: a custom command line.
 /// </summary>
 internal sealed class ExternalTerminal : ITerminalLauncher
 {
@@ -19,42 +19,43 @@ internal sealed class ExternalTerminal : ITerminalLauncher
                 ? [("auto", "Terminal"), ("iterm", "iTerm2"), ("custom", "Custom command")]
                 : [("auto", "Automatic (the first terminal found)"), ("custom", "Custom command")];
 
-    public void Open(string kubeconfig, string title, string banner, string terminal = "auto", string? customCommand = null)
+    public void Open(IReadOnlyDictionary<string, string> environment, string title, string banner, string terminal = "auto",
+        string? customCommand = null, string? run = null)
     {
         try
         {
             switch (terminal)
             {
                 case "custom":
-                    OpenCustom(kubeconfig, title, banner, customCommand);
+                    OpenCustom(environment, title, banner, customCommand);
                     break;
                 case "windows-terminal" when OperatingSystem.IsWindows():
-                    OpenWindowsTerminal(kubeconfig, title, banner, required: true);
+                    OpenWindowsTerminal(environment, title, banner, run, required: true);
                     break;
                 case "powershell" when OperatingSystem.IsWindows():
-                    OpenPowerShell(kubeconfig, title, banner);
+                    OpenPowerShell(environment, title, banner, run);
                     break;
                 case "cmd" when OperatingSystem.IsWindows():
-                    OpenCmd(kubeconfig, title, banner);
+                    OpenCmd(environment, title, banner, run);
                     break;
                 case "iterm" when OperatingSystem.IsMacOS():
-                    OpenITerm(kubeconfig, banner);
+                    OpenITerm(environment, banner, run);
                     break;
                 default:
                     if (OperatingSystem.IsWindows())
                     {
-                        if (!OpenWindowsTerminal(kubeconfig, title, banner, required: false))
+                        if (!OpenWindowsTerminal(environment, title, banner, run, required: false))
                         {
-                            OpenPowerShell(kubeconfig, title, banner);
+                            OpenPowerShell(environment, title, banner, run);
                         }
                     }
                     else if (OperatingSystem.IsMacOS())
                     {
-                        OpenMacTerminal(kubeconfig, banner);
+                        OpenMacTerminal(environment, banner, run);
                     }
                     else
                     {
-                        OpenLinux(kubeconfig, banner);
+                        OpenLinux(environment, banner, run);
                     }
 
                     break;
@@ -69,8 +70,8 @@ internal sealed class ExternalTerminal : ITerminalLauncher
     // ---------- Windows ----------
 
     // Windows Terminal often hands a new tab to an already-open window, which doesn't get our environment, so the
-    // tab's PowerShell sets KUBECONFIG itself. wt treats ';' as its own command separator, hence "\;".
-    private static bool OpenWindowsTerminal(string kubeconfig, string title, string banner, bool required)
+    // tab's PowerShell sets the variables itself. wt treats ';' as its own command separator, hence "\;".
+    private static bool OpenWindowsTerminal(IReadOnlyDictionary<string, string> environment, string title, string banner, string? run, bool required)
     {
         if (OnPath("wt.exe") is not { } wt)
         {
@@ -80,7 +81,7 @@ internal sealed class ExternalTerminal : ITerminalLauncher
         }
 
         var shell = OnPath("pwsh.exe") is not null ? "pwsh.exe" : "powershell.exe";
-        var command = $"$env:KUBECONFIG = '{PsQuote(kubeconfig)}'; Write-Host '{PsQuote(banner)}' -ForegroundColor Cyan".Replace(";", "\\;");
+        var command = (PsSetVariables(environment) + $"Write-Host '{PsQuote(banner)}' -ForegroundColor Cyan" + PsRun(run)).Replace(";", "\\;");
 
         var start = new ProcessStartInfo(wt) { UseShellExecute = false, WorkingDirectory = Home };
         foreach (var arg in new[] { "-w", "0", "new-tab", "--title", title, "--suppressApplicationTitle", shell, "-NoExit", "-NoLogo", "-Command", command })
@@ -88,45 +89,45 @@ internal sealed class ExternalTerminal : ITerminalLauncher
             start.ArgumentList.Add(arg);
         }
 
-        start.Environment["KUBECONFIG"] = kubeconfig;
+        SetVariables(start, environment);
         Process.Start(start);
         return true;
     }
 
-    private static void OpenPowerShell(string kubeconfig, string title, string banner)
+    private static void OpenPowerShell(IReadOnlyDictionary<string, string> environment, string title, string banner, string? run)
     {
         // a console program started from a GUI app gets its own window; PowerShell 7 if it's installed
         var start = new ProcessStartInfo(OnPath("pwsh.exe") ?? "powershell.exe") { UseShellExecute = false, CreateNoWindow = false, WorkingDirectory = Home };
-        foreach (var arg in new[] { "-NoExit", "-NoLogo", "-Command", $"$Host.UI.RawUI.WindowTitle = '{PsQuote(title)}'; Write-Host '{PsQuote(banner)}' -ForegroundColor Cyan" })
+        foreach (var arg in new[] { "-NoExit", "-NoLogo", "-Command", $"$Host.UI.RawUI.WindowTitle = '{PsQuote(title)}'; Write-Host '{PsQuote(banner)}' -ForegroundColor Cyan{PsRun(run)}" })
         {
             start.ArgumentList.Add(arg);
         }
 
-        start.Environment["KUBECONFIG"] = kubeconfig;
+        SetVariables(start, environment);
         Process.Start(start);
     }
 
-    private static void OpenCmd(string kubeconfig, string title, string banner)
+    private static void OpenCmd(IReadOnlyDictionary<string, string> environment, string title, string banner, string? run)
     {
         var start = new ProcessStartInfo("cmd.exe") { UseShellExecute = false, CreateNoWindow = false, WorkingDirectory = Home };
         start.ArgumentList.Add("/k");
-        start.ArgumentList.Add($"title {CmdSafe(title)} & echo {CmdSafe(banner)}");
-        start.Environment["KUBECONFIG"] = kubeconfig;
+        start.ArgumentList.Add($"title {CmdSafe(title)} & echo {CmdSafe(banner)}{(run is null ? "" : $" & {run}")}");
+        SetVariables(start, environment);
         Process.Start(start);
     }
 
     // ---------- macOS ----------
 
     // macOS terminals don't inherit our environment, so the shell they open is told to export it
-    private static void OpenMacTerminal(string kubeconfig, string banner) =>
-        OsaScript($"tell application \"Terminal\" to do script \"{AppleQuote(ExportScript(kubeconfig, banner))}\"",
+    private static void OpenMacTerminal(IReadOnlyDictionary<string, string> environment, string banner, string? run) =>
+        OsaScript($"tell application \"Terminal\" to do script \"{AppleQuote(ExportScript(environment, banner, run))}\"",
             "tell application \"Terminal\" to activate");
 
-    private static void OpenITerm(string kubeconfig, string banner) =>
+    private static void OpenITerm(IReadOnlyDictionary<string, string> environment, string banner, string? run) =>
         OsaScript("tell application \"iTerm\"",
             "activate",
             "set w to (create window with default profile)",
-            $"tell current session of w to write text \"{AppleQuote(ExportScript(kubeconfig, banner))}\"",
+            $"tell current session of w to write text \"{AppleQuote(ExportScript(environment, banner, run))}\"",
             "end tell");
 
     private static void OsaScript(params string[] lines)
@@ -143,10 +144,10 @@ internal sealed class ExternalTerminal : ITerminalLauncher
 
     // ---------- Linux ----------
 
-    private static void OpenLinux(string kubeconfig, string banner)
+    private static void OpenLinux(IReadOnlyDictionary<string, string> environment, string banner, string? run)
     {
         // explicit export: some terminals (gnome-terminal) run shells from a server that doesn't inherit our environment
-        var command = $"{ExportScript(kubeconfig, banner)}; exec \"${{SHELL:-bash}}\"";
+        var command = $"{ExportScript(environment, banner, run)}; exec \"${{SHELL:-bash}}\"";
         foreach (var (program, separator) in new[] { ("x-terminal-emulator", "-e"), ("gnome-terminal", "--"), ("konsole", "-e"), ("xfce4-terminal", "-x"), ("xterm", "-e") })
         {
             if (OnPath(program) is not { } path)
@@ -160,7 +161,7 @@ internal sealed class ExternalTerminal : ITerminalLauncher
                 start.ArgumentList.Add(arg);
             }
 
-            start.Environment["KUBECONFIG"] = kubeconfig;
+            SetVariables(start, environment);
             Process.Start(start);
             return;
         }
@@ -170,9 +171,9 @@ internal sealed class ExternalTerminal : ITerminalLauncher
 
     // ---------- custom ----------
 
-    private static void OpenCustom(string kubeconfig, string title, string banner, string? commandLine)
+    private static void OpenCustom(IReadOnlyDictionary<string, string> environment, string title, string banner, string? commandLine)
     {
-        var parts = CommandLine.Expand(CommandLine.Split(commandLine ?? ""), kubeconfig, title, banner);
+        var parts = CommandLine.Expand(CommandLine.Split(commandLine ?? ""), environment.GetValueOrDefault("KUBECONFIG") ?? "", title, banner);
         if (parts.Count == 0)
         {
             throw new InvalidOperationException("No custom terminal command is set. Add one in Settings, or pick another terminal.");
@@ -184,7 +185,7 @@ internal sealed class ExternalTerminal : ITerminalLauncher
             start.ArgumentList.Add(arg);
         }
 
-        start.Environment["KUBECONFIG"] = kubeconfig;
+        SetVariables(start, environment);
         Process.Start(start);
     }
 
@@ -192,7 +193,21 @@ internal sealed class ExternalTerminal : ITerminalLauncher
 
     private static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-    private static string ExportScript(string kubeconfig, string banner) => $"export KUBECONFIG={ShQuote(kubeconfig)}; clear; echo {ShQuote(banner)}";
+    private static void SetVariables(ProcessStartInfo start, IReadOnlyDictionary<string, string> environment)
+    {
+        foreach (var (name, value) in environment)
+        {
+            start.Environment[name] = value;
+        }
+    }
+
+    private static string PsSetVariables(IReadOnlyDictionary<string, string> environment) =>
+        string.Concat(environment.Select(p => $"$env:{p.Key} = '{PsQuote(p.Value)}'; "));
+
+    private static string PsRun(string? run) => run is null ? "" : $"; {run}";
+
+    private static string ExportScript(IReadOnlyDictionary<string, string> environment, string banner, string? run) =>
+        string.Concat(environment.Select(p => $"export {p.Key}={ShQuote(p.Value)}; ")) + $"clear; echo {ShQuote(banner)}" + (run is null ? "" : $"; {run}");
 
     private static string? OnPath(string program) =>
         (Environment.GetEnvironmentVariable("PATH") ?? "")

@@ -1,0 +1,281 @@
+@*
+    Add cluster's "From Azure / AWS / Google Cloud": lists the clusters an account has through its CLI, and fetches the
+    kubeconfig for the ones picked (the CLI's own get-credentials, into a temporary file). The text goes back to the
+    dialog to check and add like a pasted one. A sign-in profile picks the account (several can be signed in at once);
+    the contexts added use it.
+*@
+@inject CloudClusters Cloud
+@inject ISettingsService Settings
+@inject ITerminalLauncher Terminals
+
+<div class="cloud-picker">
+    @if (_busy)
+    {
+        <FluentProgress />
+    }
+    <div class="cloud-row">
+        <b>@Title</b>
+        <span class="cloud-hint">through the @SignInProfiles.CliName(Kind) on this computer</span>
+    </div>
+
+    @* which account: the CLI's usual sign-in, or a profile's (STG/PROD's account while DEV/TST's stays signed in) *@
+    <div class="cloud-row">
+        <label class="cloud-label" for="cloud-profile">Sign-in profile</label>
+        <input id="cloud-profile" class="kp-select cloud-input" value="@_profile" @onchange="OnProfileChanged" placeholder="default"
+               spellcheck="false" title="Empty: the CLI's usual sign-in. A profile name: its own sign-in (Clusters → Sign-in); the clusters added use it" />
+        @foreach (var existing in ExistingProfiles)
+        {
+            <button type="button" class="cloud-chip" @onclick="@(() => SetProfileAsync(existing))" title="@($"Use profile {existing}")">@existing</button>
+        }
+        <FluentButton Appearance="Appearance.Lightweight" OnClick="SignIn"
+                      Title="@($"Open a terminal that runs {SignInProfiles.SignInCommand(Kind, _profile ?? "")} for this profile; come back and load once it's done")">Sign in…</FluentButton>
+    </div>
+    @if (ProfileProblem is { } problem)
+    {
+        <div class="cloud-error">@problem</div>
+    }
+
+    <div class="cloud-row">
+        <label class="cloud-label" for="cloud-scope">@ScopeLabel</label>
+        @if (_accounts.Count > 0)
+        {
+            <select id="cloud-scope" class="kp-select cloud-input" value="@_scope" @onchange="OnScopeChanged">
+                @foreach (var account in _accounts)
+                {
+                    <option @key="account.Id" value="@account.Id">@(account.Name == account.Id ? account.Id : $"{account.Name} ({account.Id})")@(account.IsDefault ? " · default" : "")</option>
+                }
+            </select>
+        }
+        else
+        {
+            <input id="cloud-scope" class="kp-select cloud-input" @bind="_scope" placeholder="@ScopePlaceholder" spellcheck="false" />
+        }
+        @if (Kind != CloudSignIn.Aws)
+        {
+            <FluentButton OnClick="LoadAccountsAsync" Disabled="@(_busy || ProfileProblem is not null)"
+                          Title="@($"Read the {(Kind == CloudSignIn.Azure ? "subscriptions" : "projects")} this sign-in can see")">@(_accounts.Count > 0 ? "Reload" : $"Load {(Kind == CloudSignIn.Azure ? "subscriptions" : "projects")}")</FluentButton>
+        }
+        <FluentButton Appearance="Appearance.Accent" OnClick="ListAsync" Disabled="@(_busy || string.IsNullOrWhiteSpace(_scope) || ProfileProblem is not null)"
+                      Title="@($"List the clusters in this {ScopeLabel.ToLowerInvariant()}")">List clusters</FluentButton>
+        @if (_busy)
+        {
+            <span class="cloud-hint">@_busyText</span>
+        }
+    </div>
+
+    @if (_error is not null)
+    {
+        <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@_error</FluentMessageBar>
+    }
+
+    @if (_clusters is { } clusters)
+    {
+        @if (clusters.Count == 0)
+        {
+            <div class="cloud-hint">No clusters there (or none this sign-in can see).</div>
+        }
+        else
+        {
+            <div class="cloud-list" role="group" aria-label="Clusters">
+                @foreach (var cluster in clusters)
+                {
+                    <label class="cloud-cluster">
+                        <input type="checkbox" checked="@_picked.Contains(cluster)" @onchange="@(e => Toggle(cluster, e.Value is true))" />
+                        @cluster.Label
+                    </label>
+                }
+            </div>
+            <div class="cloud-row">
+                @if (Kind == CloudSignIn.Azure)
+                {
+                    <label class="cloud-cluster" title="az aks get-credentials --admin: the cluster admin's certificate, for clusters with local accounts on. Usually off: you sign in as yourself">
+                        <input type="checkbox" @bind="_admin" /> Admin credentials
+                    </label>
+                }
+                <FluentButton Appearance="Appearance.Accent" OnClick="FetchAsync" Disabled="@(_busy || _picked.Count == 0)"
+                              Title="Fetch their kubeconfig with the CLI's get-credentials (into a temporary file, not your kubeconfig), to check and add below">
+                    Get kubeconfig@(_picked.Count > 1 ? $" ({_picked.Count})" : "")
+                </FluentButton>
+                <FluentButton OnClick="@(() => OnCancel.InvokeAsync())" Title="Close this and go back to pasting or opening a file">Close</FluentButton>
+            </div>
+        }
+    }
+</div>
+
+<style>
+    .cloud-picker { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--neutral-stroke-rest); border-radius: 6px; }
+    .cloud-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .cloud-label { font-size: 13px; width: 110px; }
+    .cloud-input { width: 260px; }
+    .cloud-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .cloud-error { font-size: 12px; color: var(--kp-warn); }
+    .cloud-chip { border: 1px solid var(--neutral-stroke-rest); border-radius: 12px; background: none; color: inherit; font: inherit; font-size: 12px; padding: 1px 10px; cursor: pointer; }
+    .cloud-chip:hover { background: var(--neutral-fill-stealth-hover); }
+    .cloud-list { display: flex; flex-direction: column; gap: 2px; max-height: 180px; overflow: auto; }
+    .cloud-cluster { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public CloudSignIn Kind { get; set; }
+
+    /// <summary>The kubeconfig fetched, a description of where from, and the profile used (null: the default sign-in).</summary>
+    [Parameter] public EventCallback<(string Yaml, string Source, string? Profile)> OnFetched { get; set; }
+
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private string? _profile;
+    private string? _scope;
+    private List<CloudAccount> _accounts = [];
+    private IReadOnlyList<CloudCluster>? _clusters;
+    private readonly HashSet<CloudCluster> _picked = [];
+    private bool _admin;
+    private bool _busy;
+    private string? _busyText;
+    private string? _error;
+
+    private string Title => Kind switch { CloudSignIn.Azure => "From Azure (AKS)", CloudSignIn.Aws => "From AWS (EKS)", _ => "From Google Cloud (GKE)" };
+    private string ScopeLabel => Kind switch { CloudSignIn.Azure => "Subscription", CloudSignIn.Aws => "Region", _ => "Project" };
+    private string ScopePlaceholder => Kind switch { CloudSignIn.Azure => "subscription id", CloudSignIn.Aws => "e.g. eu-west-1", _ => "project id" };
+
+    private IEnumerable<string> ExistingProfiles => Settings.Current.SignInProfiles.Values.Distinct().Order(StringComparer.OrdinalIgnoreCase);
+
+    private string? Profile => string.IsNullOrWhiteSpace(_profile) ? null : _profile.Trim();
+
+    private string? ProfileProblem => Profile is { } p ? SignInProfiles.Problem(p) : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // AWS has no account list: start from its configured region; the others list what the sign-in can see
+        if (Kind == CloudSignIn.Aws)
+        {
+            await RunAsync("Reading the AWS CLI's region…", async () => _scope = await Cloud.DefaultScopeAsync(Kind, Profile));
+        }
+        else
+        {
+            await LoadAccountsAsync();
+        }
+    }
+
+    private async Task OnProfileChanged(ChangeEventArgs e) => await SetProfileAsync(e.Value as string);
+
+    private async Task SetProfileAsync(string? profile)
+    {
+        _profile = profile;
+        _accounts = [];
+        _clusters = null;
+        _picked.Clear();
+        _error = null;
+        if (ProfileProblem is null)
+        {
+            await OnInitializedAsync(); // another account: what it can see
+        }
+    }
+
+    private async Task LoadAccountsAsync()
+    {
+        _clusters = null;
+        _picked.Clear();
+        await RunAsync($"Reading the {(Kind == CloudSignIn.Azure ? "subscriptions" : "projects")}…", async () =>
+        {
+            _accounts = (await Cloud.AccountsAsync(Kind, Profile)).ToList();
+            _scope = _accounts.FirstOrDefault(a => a.IsDefault)?.Id ?? _accounts.FirstOrDefault()?.Id;
+        });
+    }
+
+    private async Task OnScopeChanged(ChangeEventArgs e)
+    {
+        _scope = e.Value as string;
+        await ListAsync();
+    }
+
+    private async Task ListAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_scope))
+        {
+            return;
+        }
+
+        _picked.Clear();
+        await RunAsync("Listing the clusters…", async () =>
+        {
+            _clusters = await Cloud.ListAsync(Kind, Profile, _scope.Trim());
+            if (_clusters.Count == 1)
+            {
+                _picked.Add(_clusters[0]);
+            }
+        });
+    }
+
+    private void Toggle(CloudCluster cluster, bool on)
+    {
+        if (on)
+        {
+            _picked.Add(cluster);
+        }
+        else
+        {
+            _picked.Remove(cluster);
+        }
+    }
+
+    private async Task FetchAsync()
+    {
+        var picked = _clusters?.Where(_picked.Contains).ToList() ?? [];
+        string? yaml = null;
+        await RunAsync("Fetching the kubeconfig…", async () => yaml = await Cloud.KubeconfigAsync(picked, Profile, _admin));
+        if (yaml is not null)
+        {
+            var source = $"{Title}: {string.Join(", ", picked.Select(c => c.Name))}{(Profile is { } p ? $" (profile {p})" : "")}";
+            await OnFetched.InvokeAsync((yaml, source, Profile));
+        }
+    }
+
+    private async Task RunAsync(string what, Func<Task> work)
+    {
+        _busy = true;
+        _busyText = what;
+        _error = null;
+        StateHasChanged();
+        try
+        {
+            await work();
+        }
+        catch (CloudCliException e)
+        {
+            _error = e.Message;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            _error = e.Message;
+        }
+        finally
+        {
+            _busy = false;
+            _busyText = null;
+        }
+    }
+
+    // a terminal with the profile's variables, running the CLI's login (az login opens the browser)
+    private void SignIn()
+    {
+        if (ProfileProblem is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            var environment = Profile is { } profile
+                ? SignInProfiles.Environment(Kind, profile, AppIdentity.DataFile("sign-in"))
+                : new Dictionary<string, string>();
+            var who = Profile is { } p ? $"profile {p}" : "the default sign-in";
+            Terminals.Open(environment, $"{AppIdentity.DisplayName}: sign in ({who})", $"{AppIdentity.DisplayName}: signing in to {who}; then load again in Add cluster",
+                Settings.Current.Terminal == "custom" ? "auto" : Settings.Current.Terminal, run: SignInProfiles.SignInCommand(Kind, Profile ?? "default"));
+            _error = null;
+        }
+        catch (Exception e)
+        {
+            _error = e.Message;
+        }
+    }
+}

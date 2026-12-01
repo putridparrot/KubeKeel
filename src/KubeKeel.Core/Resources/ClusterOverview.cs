@@ -35,6 +35,22 @@ public sealed record PodSummary(IReadOnlyDictionary<PodHealth, int> Counts, int 
 /// <param name="Used">Actual usage, when metrics-server reports node metrics.</param>
 public sealed record CapacitySummary(Usage Allocatable, Usage Requests, Usage Limits, Usage? Used);
 
+/// <summary>One ResourceQuota ceiling: what's counted against it (as Kubernetes counts it) and what's allowed.</summary>
+/// <param name="Quota">The ResourceQuota's name.</param>
+public sealed record QuotaLine(decimal Used, decimal Hard, string Quota)
+{
+    public decimal Share => Hard > 0 ? Used / Hard : 0;
+}
+
+/// <summary>
+/// A namespace's ResourceQuota ceilings for CPU and memory, requests and limits; null where no quota sets one. With
+/// several quotas setting the same one, the tightest (least left) is the one that bites, so that's the one shown.
+/// </summary>
+public sealed record QuotaSummary(QuotaLine? RequestsCpu, QuotaLine? RequestsMemory, QuotaLine? LimitsCpu, QuotaLine? LimitsMemory)
+{
+    public bool Any => RequestsCpu is not null || RequestsMemory is not null || LimitsCpu is not null || LimitsMemory is not null;
+}
+
 /// <summary>
 /// The "is anything wrong?" summary for a cluster's overview page, from objects the app already watches.
 /// </summary>
@@ -237,6 +253,36 @@ public static class ClusterOverview
         var usage = metrics?.ToList();
         Usage? used = usage is { Count: > 0 } ? usage.Aggregate(new Usage(), (sum, m) => sum + ResourceMetrics.UsageOf(m)) : null;
         return new CapacitySummary(allocatable, requests, limits, used);
+    }
+
+    /// <summary>
+    /// The CPU and memory ceilings a namespace's ResourceQuotas set. "cpu" and "memory" are the same as
+    /// "requests.cpu" and "requests.memory". Used comes from the quota's status (Kubernetes' own count, which can
+    /// differ a little from adding up container requests: init containers, pods not yet scheduled).
+    /// </summary>
+    public static QuotaSummary Quotas(IEnumerable<KubeObject> quotas)
+    {
+        var list = quotas.ToList();
+        QuotaLine? Tightest(params string[] names) =>
+            list.Select(q => LineOf(q, names)).OfType<QuotaLine>().OrderBy(l => l.Hard - l.Used).FirstOrDefault();
+
+        return new QuotaSummary(Tightest("requests.cpu", "cpu"), Tightest("requests.memory", "memory"),
+            Tightest("limits.cpu"), Tightest("limits.memory"));
+    }
+
+    private static QuotaLine? LineOf(KubeObject quota, string[] names)
+    {
+        // status.hard is what's enforced (the spec as the quota controller has taken it); the spec until it's caught up
+        foreach (var name in names)
+        {
+            var hard = ResourceMetrics.Parse(quota.GetString("status", "hard", name) ?? quota.GetString("spec", "hard", name));
+            if (hard is { } h)
+            {
+                return new QuotaLine(ResourceMetrics.Parse(quota.GetString("status", "used", name)) ?? 0, h, quota.Name);
+            }
+        }
+
+        return null;
     }
 
     private static bool AllContainersReady(KubeObject pod)

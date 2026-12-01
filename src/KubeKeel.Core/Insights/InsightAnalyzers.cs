@@ -23,7 +23,61 @@ public static class InsightAnalyzers
         new("quota-nearly-used", ["ResourceQuota"], false, QuotaNearlyUsed),
         new("no-disruption-budget", ["Deployment", "StatefulSet", "PodDisruptionBudget"], true, NoDisruptionBudget),
         new("no-network-policy", ["Namespace", "Pod", "NetworkPolicy"], true, NoNetworkPolicy),
+        new("vulnerable-image", [.. InsightRule.PodSpecKinds], false, VulnerableImage),
     ];
+
+    // ---------- images with known vulnerabilities (from scans run on the Vulnerabilities tab) ----------
+
+    /// <summary>How many of an image's worst vulnerabilities a finding lists.</summary>
+    public const int VulnerabilitiesShown = 5;
+
+    private static IEnumerable<InsightFinding> VulnerableImage(InsightRule rule, InsightInput input)
+    {
+        var reported = new HashSet<(string, string, string)>();
+        foreach (var item in InsightRule.PodSpecKinds.SelectMany(input.OfKind))
+        {
+            // a pod run by a workload is the workload's finding (one for a Deployment, not one per replica); on its own
+            // (the details panel) it's reported where it is
+            var owner = item.Kind == "Pod" && input.Complete ? InsightEngine.TopController(item, input) : null;
+            if (input.Complete && item.Kind != "Pod" && InsightEngine.ControllerOf(item) is not null)
+            {
+                continue; // a ReplicaSet of a Deployment, a Job of a CronJob: its owner speaks for it
+            }
+
+            var reportOn = owner ?? item;
+            foreach (var image in KubeKeel.Security.ImageScanner.ImagesOf(item))
+            {
+                // a pod's digest, else the image as written (a workload's template, or a scan run on the workload)
+                if ((input.ImageScans(image.Reference) ?? input.ImageScans(image.Image)) is not { Problem: null } scan)
+                {
+                    continue;
+                }
+
+                var critical = scan.Count(KubeKeel.Security.VulnerabilitySeverity.Critical);
+                var high = scan.Count(KubeKeel.Security.VulnerabilitySeverity.High);
+                if (critical + high == 0 || !reported.Add((reportOn.Kind ?? "", reportOn.Key, image.Image)))
+                {
+                    continue; // medium and low stay on the Vulnerabilities tab: here, what needs doing
+                }
+
+                var worst = scan.Vulnerabilities
+                    .Where(v => v.Severity >= KubeKeel.Security.VulnerabilitySeverity.High)
+                    .Take(VulnerabilitiesShown)
+                    .Select(v => new InsightEvidence(v.Id, $"{v.Severity.ToString().ToLowerInvariant()} in {v.Package} {v.InstalledVersion}{(v.FixedVersion is { } f ? $", fixed in {f}" : ", no fix yet")}"));
+                var fixable = scan.Vulnerabilities.Count(v => v.Severity >= KubeKeel.Security.VulnerabilitySeverity.High && v.FixedVersion is not null);
+
+                yield return new InsightFinding(rule, reportOn, image.Container,
+                    $"{image.Container} runs {image.Image}: {Counted(critical, "critical")}{(critical > 0 && high > 0 ? ", " : "")}{Counted(high, "high")} known vulnerabilities ({fixable} fixable)",
+                    [new("image", image.Reference), new("scanned", scan.ScannedAt.ToLocalTime().ToString("g")), .. worst])
+                {
+                    // critical vulnerabilities are; only high ones are a warning
+                    Severity = critical > 0 ? InsightSeverity.Critical : InsightSeverity.Warning
+                };
+            }
+        }
+    }
+
+    private static string Counted(int count, string what) => count == 0 ? "" : $"{count} {what}";
 
     public static IReadOnlyList<string> Names { get; } = All.Select(a => a.Name).ToList();
 

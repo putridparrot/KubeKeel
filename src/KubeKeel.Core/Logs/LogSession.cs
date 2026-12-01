@@ -13,7 +13,7 @@ namespace KubeKeel.Logs;
 /// </summary>
 public sealed class LogSession : IAsyncDisposable
 {
-    private readonly Func<IKubeApi> _api;
+    private readonly Func<string?, IKubeApi> _api;
     private readonly Func<int, TimeSpan> _backoff;
     private readonly TimeSpan _reconnectDelay;
     private readonly Lock _lock = new();
@@ -28,6 +28,18 @@ public sealed class LogSession : IAsyncDisposable
     /// <param name="backoff">Delay before retry N after consecutive failures (default 1s doubling to 30s).</param>
     /// <param name="reconnectDelay">Delay before reopening a followed stream that ended normally (default 2s).</param>
     public LogSession(Func<IKubeApi> api, int capacity = 50_000, Func<int, TimeSpan>? backoff = null, TimeSpan? reconnectDelay = null)
+        : this(_ => api(), capacity, backoff, reconnectDelay)
+    {
+    }
+
+    /// <param name="api">
+    /// Resolves the API for a target's <see cref="LogTarget.Context"/> on each (re)connect (null: the default one), so
+    /// one session can stream from several clusters into one timeline.
+    /// </param>
+    /// <param name="capacity">Maximum lines kept; the oldest are dropped first.</param>
+    /// <param name="backoff">Delay before retry N after consecutive failures (default 1s doubling to 30s).</param>
+    /// <param name="reconnectDelay">Delay before reopening a followed stream that ended normally (default 2s).</param>
+    public LogSession(Func<string?, IKubeApi> api, int capacity = 50_000, Func<int, TimeSpan>? backoff = null, TimeSpan? reconnectDelay = null)
     {
         _api = api;
         Capacity = capacity;
@@ -129,7 +141,7 @@ public sealed class LogSession : IAsyncDisposable
             try
             {
                 var received = false;
-                await foreach (var raw in _api().StreamLinesAsync(BuildPath(stream.Target, stream.Options, last), token))
+                await foreach (var raw in _api(stream.Target.Context).StreamLinesAsync(BuildPath(stream.Target, stream.Options, last), token))
                 {
                     if (!received)
                     {

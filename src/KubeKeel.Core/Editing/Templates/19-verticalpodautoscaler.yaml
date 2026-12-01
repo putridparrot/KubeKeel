@@ -1,0 +1,31 @@
+# title: VerticalPodAutoscaler
+# description: Works out the CPU and memory requests a Deployment's pods really need. Starts in recommendation-only mode (Off): read them in its status, then let it apply them. Needs the VPA (kubernetes/autoscaler; AKS: --enable-vpa); don't let it set CPU while an HPA also scales on CPU
+# param name: The VPA's name
+# param deployment: The Deployment whose pods it sizes
+# param mode: Off (recommend only), Initial (set requests when pods start), Recreate (also evict pods to resize them) or InPlaceOrRecreate (resize running pods where the cluster can)
+# param minCpu: The least CPU it'll request per container
+# param maxCpu: The most CPU it'll request per container
+# param minMemory: The least memory it'll request per container
+# param maxMemory: The most memory it'll request per container
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: {{name:my-app}}
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{deployment:my-app}}
+  updatePolicy:
+    updateMode: "{{mode:Off}}"     # recommendations appear in status.recommendation after a few minutes of traffic
+  resourcePolicy:
+    containerPolicies:
+      - containerName: "*"
+        controlledResources: ["cpu", "memory"]   # just ["memory"] alongside an HPA that scales on CPU
+        controlledValues: RequestsAndLimits      # keeps each limit's ratio to its request; RequestsOnly leaves limits alone
+        minAllowed:
+          cpu: {{minCpu:50m}}
+          memory: {{minMemory:64Mi}}
+        maxAllowed:
+          cpu: {{maxCpu:2}}
+          memory: {{maxMemory:2Gi}}

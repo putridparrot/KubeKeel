@@ -1,5 +1,7 @@
 @inject IClipboardService ClipboardService
 @inject StatusBarState StatusBar
+@inject SecretVisibility Secrets
+@implements IDisposable
 
 @* A ConfigMap's or Secret's data as readable fields. Secret values stay masked until revealed (per key); copying
    doesn't reveal. Certificates show their names and expiry; pull secrets their registries. *@
@@ -18,7 +20,7 @@
 
     @foreach (var entry in _entries)
     {
-        var revealed = !_isSecret || _revealed.Contains(entry.Key);
+        var revealed = !_isSecret || _revealed.IsRevealed(entry.Key);
         var cert = entry.Text is { } pem ? DataEntries.Certificate(pem) : null;
         <div class="data-entry">
             <div class="data-key">
@@ -27,7 +29,11 @@
                 <span class="data-buttons">
                     @if (_isSecret && !entry.IsBinary)
                     {
-                        <button class="data-btn" @onclick="@(() => Toggle(entry.Key))">@(revealed ? "Hide" : "Reveal")</button>
+                        @* the countdown: a revealed value hides again by itself (Settings → Privacy) *@
+                        <button class="data-btn" @onclick="@(() => _revealed.Toggle(entry.Key))"
+                                title="@(revealed ? null : Secrets.HideAfter is { } t ? $"Show the value (hidden again after {SecretVisibility.Describe(t)})" : "Show the value")">
+                            @(revealed ? _revealed.SecondsLeft(entry.Key) is { } left ? $"Hide ({left} s)" : "Hide" : "Reveal")
+                        </button>
                     }
                     @if (!entry.IsBinary)
                     {
@@ -106,9 +112,22 @@
     private IReadOnlyList<DataEntry> _entries = [];
     private IReadOnlyList<string> _registries = [];
     private bool _isSecret;
-    private readonly HashSet<string> _revealed = [];
+    private RevealSet<string> _revealed = default!;
     private string? _key;
     private string? _version;
+
+    protected override void OnInitialized()
+    {
+        _revealed = new RevealSet<string>(() => Secrets.HideAfter, () => InvokeAsync(StateHasChanged));
+        Secrets.HideAll += OnHideAll;
+    }
+
+    // the window lost focus: every value masked again
+    private void OnHideAll(object? sender, EventArgs e) => InvokeAsync(() =>
+    {
+        _revealed.HideAll();
+        StateHasChanged();
+    });
 
     protected override void OnParametersSet()
     {
@@ -116,7 +135,7 @@
         if (key != _key)
         {
             _key = key;
-            _revealed.Clear(); // another object: everything masked again
+            _revealed.HideAll(); // another object: everything masked again
         }
 
         if (Item.ResourceVersion == _version)
@@ -130,18 +149,24 @@
         _registries = _entries.Where(e => e.Key is ".dockerconfigjson" or ".dockercfg").SelectMany(e => DataEntries.Registries(e.Text)).ToList();
     }
 
-    private void Toggle(string key)
-    {
-        if (!_revealed.Remove(key))
-        {
-            _revealed.Add(key);
-        }
-    }
-
+    // a Secret's value leaves the clipboard again after a while (Settings → Privacy); a ConfigMap's is just copied
     private async Task CopyAsync(DataEntry entry)
     {
+        if (_isSecret)
+        {
+            var clearedAfter = await Secrets.CopyAsync(entry.Text ?? "");
+            StatusBar.Post($"Copied the value of {entry.Key}{SecretVisibility.ClearedNote(clearedAfter)}");
+            return;
+        }
+
         await ClipboardService.ToClipboardAsync(entry.Text ?? "");
         StatusBar.Post($"Copied the value of {entry.Key}");
+    }
+
+    public void Dispose()
+    {
+        Secrets.HideAll -= OnHideAll;
+        _revealed.Dispose();
     }
 
     private static string Size(int bytes) => bytes < 1024 ? $"{bytes} B" : $"{bytes / 1024.0:0.#} KiB";

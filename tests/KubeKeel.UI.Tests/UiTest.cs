@@ -25,6 +25,12 @@ public abstract class UiTest : BunitContext
         Services.AddScoped<HistoryService>(); // page headings' back/forward
         Services.AddSingleton<IExternalBrowser, NoBrowser>();
         Services.AddSingleton<IClipboardService, NoClipboard>();
+        Services.AddSingleton(new KubeKeel.Security.ImageScanner()); // nothing scanned: no image findings unless a test scans
+
+        // resolved only when a component asks (it needs the IClusterManager from UseCluster); nothing here writes files
+        var scratch = Path.Combine(Path.GetTempPath(), "KubeKeel-ui-tests");
+        Services.AddSingleton(sp => new ClusterCatalog(sp.GetRequiredService<IClusterManager>(),
+            new KubeConfigEditor(Path.Combine(scratch, "kubeconfigs"), Path.Combine(scratch, "backups")), Settings));
     }
 
     protected SettingsService Settings { get; } = new();

@@ -240,6 +240,42 @@ public class LogSessionTests
     }
 
     [Fact]
+    public async Task TargetsInSeveralClusters_StreamFromTheirOwn_IntoOneTimeline()
+    {
+        var dev = new FakeKubeApi();
+        var tst = new FakeKubeApi();
+        var asked = new List<string?>();
+        await using var session = new LogSession(context =>
+        {
+            lock (asked)
+            {
+                asked.Add(context);
+            }
+
+            return context == "tst" ? tst : dev;
+        }, backoff: _ => TimeSpan.FromMilliseconds(10), reconnectDelay: TimeSpan.FromMilliseconds(10));
+
+        var inDev = Web with { Context = "dev" };
+        var inTst = Web with { Context = "tst" }; // the same pod name in another cluster: a separate stream
+        session.SetTargets([inDev, inTst], new LogOptions());
+        var devStream = await dev.NextStreamAsync();
+        var tstStream = await tst.NextStreamAsync();
+
+        devStream.Send(Line(1, "dev-1"), Line(3, "dev-3"));
+        await Eventually.TrueAsync(() => session.Snapshot().Count == 2);
+        tstStream.Send(Line(2, "tst-2"));
+
+        await Eventually.TrueAsync(() => session.Snapshot().Count == 3);
+        Assert.Equal(["dev-1", "tst-2", "dev-3"], Texts(session));
+        Assert.Equal(inTst, session.Snapshot()[1].Source);
+        lock (asked)
+        {
+            Assert.Contains("dev", asked);
+            Assert.Contains("tst", asked);
+        }
+    }
+
+    [Fact]
     public async Task SetTargets_StopsRemovedTargetsAndKeepsTheirLines()
     {
         var api = new FakeKubeApi();

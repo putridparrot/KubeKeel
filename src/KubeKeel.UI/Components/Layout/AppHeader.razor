@@ -6,6 +6,8 @@
 @inject StatusBarState StatusBar
 @inject PortForwardManager PortForwards
 @inject AppCommands Commands
+@inject ClusterCatalog Catalog
+@inject ClusterTabsState Tabs
 
 <header class="kp-header">
     <a class="kp-brand" href="/" title="Clusters">
@@ -16,8 +18,14 @@
     @if (!string.IsNullOrEmpty(_context))
     {
         @* where you are: the context (changed on the Clusters page) / the namespace every view follows *@
-        <span class="kp-scope" title="Active context (change it on the Clusters page)">@_context</span>
+        var shown = Catalog.DisplayName(_context);
+        <span class="kp-scope" title="@(shown == _context ? "Active context (change it on the Clusters page)" : $"Active context: {_context} in your kubeconfig (change it on the Clusters page)")">@shown</span>
         <ProtectedBadge ContextName="@_context" />
+        @if (!Tabs.Visible)
+        {
+            @* with one tab the strip is hidden: this opens a second (then the strip's own + does) *@
+            <button type="button" class="kp-new-tab" @onclick="@(() => Tabs.StartPicking())" title="Open another cluster in a new tab (switch between them under the header)" aria-label="New cluster tab">+</button>
+        }
         <span class="kp-scope-sep" aria-hidden="true">/</span>
         <NamespacePicker ContextName="@_context" />
     }
@@ -113,6 +121,7 @@
     protected override void OnInitialized()
     {
         Settings.Changed += OnChanged;
+        Tabs.Changed += OnChanged;
         KubernetesClientService.ContextChanged += OnChanged;
         PortForwards.Changed += OnChanged;
         Commands.TerminalRequested += OnTerminalRequested;
@@ -159,7 +168,7 @@
         {
             var selector = TerminalKubeconfig.Write(AppIdentity.DataFile("terminal"), context, string.IsNullOrEmpty(ns) ? null : ns);
             var where = $"{context.Name}{(string.IsNullOrEmpty(ns) ? "" : $" / {ns}")}";
-            Terminals.Open(TerminalKubeconfig.KubeconfigVariable(selector, ClusterManager.KubeConfigPaths),
+            Terminals.Open(TerminalKubeconfig.Environment(selector, ClusterManager.KubeConfigPaths, ClusterManager.SignInEnvironment(context.Name)),
                 $"{AppIdentity.DisplayName}: {where}", $"{AppIdentity.DisplayName}: kubectl and helm here use {where}",
                 Settings.Current.Terminal, Settings.Current.TerminalCommand);
             StatusBar.Post($"Opened a terminal on {where}");
@@ -183,6 +192,7 @@
     public void Dispose()
     {
         Settings.Changed -= OnChanged;
+        Tabs.Changed -= OnChanged;
         KubernetesClientService.ContextChanged -= OnChanged;
         PortForwards.Changed -= OnChanged;
         Commands.TerminalRequested -= OnTerminalRequested;

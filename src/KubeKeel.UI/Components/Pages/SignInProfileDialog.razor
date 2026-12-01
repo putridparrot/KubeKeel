@@ -1,0 +1,197 @@
+@*
+    A context's sign-in profile: its own cloud CLI configuration (AZURE_CONFIG_DIR, AWS_PROFILE, CLOUDSDK_CONFIG), so
+    contexts on different cloud accounts stay signed in at the same time. Saved in settings; the kubeconfig isn't
+    changed. "Sign in" opens a terminal on the context with the profile set, running the CLI's login.
+*@
+@inject IClusterManager ClusterManager
+@inject ISettingsService Settings
+@inject ClusterCatalog Catalog
+@inject ITerminalLauncher Terminals
+@inject StatusBarState StatusBar
+
+<div class="action-backdrop" @onclick="CloseAsync">
+    <div class="action-dialog sign-in-dialog" role="dialog" aria-modal="true" aria-label="Sign-in profile" @onclick:stopPropagation="true"
+         @onkeydown="OnKeyDown" @onkeydown:stopPropagation="true" tabindex="-1">
+        <h3>Sign-in for @Catalog.DisplayName(Context.Name)</h3>
+        <p>
+            It signs in through the @SignInProfiles.CliName(_kind) (<code>@_command</code>). Give it a <b>profile</b> to keep its
+            own sign-in, so contexts on other accounts stay signed in too: DEV and TST on one profile, STG and PROD on
+            another, and no more switching. Contexts with the same profile share its sign-in. Your kubeconfig isn't changed.
+        </p>
+
+        @if (_kind == CloudSignIn.Azure && _kubeloginMode is { } mode && mode != "azurecli")
+        {
+            <FluentMessageBar Intent="MessageIntent.Info" AllowDismiss="false">
+                kubelogin here uses its <b>@mode</b> login, which keeps its own token cache rather than the Azure CLI's, so it may
+                not need a profile. A profile only changes sign-in through the Azure CLI (<code>kubelogin -l azurecli</code>).
+            </FluentMessageBar>
+        }
+        @if (_kind == CloudSignIn.Aws)
+        {
+            <p class="sign-in-hint">For AWS the profile is one from your AWS CLI config, e.g. made with <code>aws configure sso --profile prod</code>.</p>
+        }
+
+        <FluentTextField @bind-Value="_profile" Immediate="true" Label="Profile" Placeholder="e.g. prod" Style="width: 100%" AutoFocus="true" />
+        @{ var existingProfiles = Settings.Current.SignInProfiles.Values.Distinct().Order(StringComparer.OrdinalIgnoreCase).ToList(); }
+        @if (existingProfiles.Count > 0)
+        {
+            @* the profiles already in use: picking one shares its sign-in *@
+            <div class="sign-in-existing">
+                <span class="sign-in-hint">In use:</span>
+                @foreach (var existing in existingProfiles)
+                {
+                    <button type="button" class="sign-in-chip" @onclick="@(() => _profile = existing)"
+                            title="@($"Used by {string.Join(", ", Settings.Current.SignInProfiles.Where(p => p.Value == existing).Select(p => Catalog.DisplayName(p.Key)))}")">@existing</button>
+                }
+            </div>
+        }
+        @if (Problem is { } problem && !string.IsNullOrEmpty(_profile))
+        {
+            <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@problem</FluentMessageBar>
+        }
+        else if (Variables is { Count: > 0 } variables)
+        {
+            <p class="sign-in-hint">
+                Sets @foreach (var (name, value) in variables)
+                {
+                    <code>@name=@value</code>
+                }
+                for its sign-in, helm, and terminals KubeKeel opens on it.
+            </p>
+        }
+
+        @if (_error is not null)
+        {
+            <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
+        }
+
+        <div class="buttons">
+            <FluentButton Appearance="Appearance.Accent" OnClick="@(() => SaveAsync(signIn: true))" Disabled="@(Problem is not null)"
+                          Title="@($"Save, and open a terminal that runs {SignInProfiles.SignInCommand(_kind, _profile ?? "")} for this profile")">Save and sign in</FluentButton>
+            <FluentButton OnClick="@(() => SaveAsync(signIn: false))" Disabled="@(Problem is not null)"
+                          Title="Use this profile from now on, without signing in now (e.g. it's already signed in, or shared with another context)">Save</FluentButton>
+            @if (_current is not null)
+            {
+                <FluentButton OnClick="RemoveAsync" Title="Sign in as before, through the CLI's usual configuration">Remove profile</FluentButton>
+            }
+            <FluentButton OnClick="CloseAsync" Title="Close without changing anything (Esc)">Cancel</FluentButton>
+        </div>
+    </div>
+</div>
+
+<style>
+    .sign-in-dialog { width: min(620px, 92vw); }
+    .sign-in-hint { font-size: 12px; color: var(--neutral-foreground-hint); overflow-wrap: anywhere; }
+    .sign-in-hint code { margin-right: 6px; }
+    .sign-in-existing { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+    .sign-in-chip { border: 1px solid var(--neutral-stroke-rest); border-radius: 12px; background: none; color: inherit; font: inherit; font-size: 12px; padding: 1px 10px; cursor: pointer; }
+    .sign-in-chip:hover { background: var(--neutral-fill-stealth-hover); }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public KubeContext Context { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private CloudSignIn _kind;
+    private string? _command;
+    private string? _kubeloginMode;
+    private string? _current;
+    private string? _profile;
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        var exec = CredentialPlugins.For(ClusterManager.LastLoad.Configuration, Context.UserName);
+        _kind = SignInProfiles.Kind(exec);
+        _command = Path.GetFileNameWithoutExtension(exec?.Command ?? "");
+        _kubeloginMode = SignInProfiles.KubeloginMode(exec);
+        _current = Settings.Current.SignInProfiles.GetValueOrDefault(Context.Name);
+        _profile = _current;
+    }
+
+    private string? Problem => SignInProfiles.Problem((_profile ?? "").Trim());
+
+    private IReadOnlyDictionary<string, string>? Variables =>
+        Problem is null ? SignInProfiles.Environment(_kind, _profile!.Trim(), AppIdentity.DataFile("sign-in")) : null;
+
+    private async Task SaveAsync(bool signIn)
+    {
+        if (Problem is not null)
+        {
+            return;
+        }
+
+        var profile = _profile!.Trim();
+        Save(profile);
+
+        if (signIn)
+        {
+            try
+            {
+                OpenSignInTerminal(profile);
+                StatusBar.Post($"Signing in to profile {profile} in a terminal; refresh once it's done");
+            }
+            catch (Exception e)
+            {
+                _error = e.Message;
+                return;
+            }
+        }
+        else
+        {
+            StatusBar.Post($"{Catalog.DisplayName(Context.Name)} signs in with profile {profile}");
+        }
+
+        await OnClose.InvokeAsync();
+    }
+
+    private async Task RemoveAsync()
+    {
+        Save(null);
+        StatusBar.Post($"{Catalog.DisplayName(Context.Name)} signs in as before (no profile)");
+        await OnClose.InvokeAsync();
+    }
+
+    private void Save(string? profile)
+    {
+        var context = Context.Name;
+        Settings.Update(s =>
+        {
+            var profiles = new Dictionary<string, string>(s.SignInProfiles, StringComparer.Ordinal);
+            if (profile is null)
+            {
+                profiles.Remove(context);
+            }
+            else
+            {
+                profiles[context] = profile;
+            }
+
+            return s with { SignInProfiles = profiles };
+        });
+
+        // the open connection signed in the old way: the next request connects again, with the profile
+        ClusterManager.Disconnect(context);
+    }
+
+    // a terminal on the context, with the profile set, running the CLI's login (az login opens the browser)
+    private void OpenSignInTerminal(string profile)
+    {
+        var selector = TerminalKubeconfig.Write(AppIdentity.DataFile("terminal"), Context, null);
+        var environment = TerminalKubeconfig.Environment(selector, ClusterManager.KubeConfigPaths, ClusterManager.SignInEnvironment(Context.Name));
+        var name = Catalog.DisplayName(Context.Name);
+        Terminals.Open(environment, $"{AppIdentity.DisplayName}: sign in ({profile})",
+            $"{AppIdentity.DisplayName}: signing in to profile {profile} for {name}; kubectl and helm here use {name}",
+            Settings.Current.Terminal == "custom" ? "auto" : Settings.Current.Terminal, run: SignInProfiles.SignInCommand(_kind, profile));
+    }
+
+    private Task CloseAsync() => OnClose.InvokeAsync();
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            await CloseAsync();
+        }
+    }
+}

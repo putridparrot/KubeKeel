@@ -99,13 +99,22 @@ internal static class Shots
             await p.WaitForAsync("document.querySelector('.content table')", "the forwards list");
         }),
 
-        // Settings, over the Overview
-        new("settings", "/overview", async p =>
+        // Settings: a page of its own now, on its Privacy section (secrets that hide again, the clipboard cleared)
+        new("settings", "/settings?section=privacy", p => p.WaitForAsync("document.querySelector('.st-content .setting')", "the settings"), Settle: 1200),
+
+        // the namespace as a graph: what sends traffic where, and what runs it
+        new("map", "/map", p => p.WaitForAsync("document.querySelectorAll('.rm-box').length > 3", "the map"), Settle: 2000),
+
+        // who can do what in the namespace (RBAC), from its Roles and bindings
+        new("access", "/access", p => p.WaitForAsync("document.querySelector('.ac-table tbody tr')", "the access table"), Settle: 1500),
+
+        // a Secret's YAML with its values masked (and kubectl's last-applied copy of them)
+        new("secret-yaml", "/r/core/v1/secrets", async p =>
         {
-            await p.WaitForAsync("document.querySelector('.ov h4')", "the overview");
-            await p.EvalAsync("[...document.querySelectorAll('fluent-button')].find(b => b.getAttribute('title') === 'Settings').click()");
-            await p.WaitForAsync("document.querySelector('.action-dialog .setting')", "the settings");
-        }, Settle: 1200),
+            await p.PickRowAsync("payments-keys");
+            await p.ClickAsync("fluent-tab", "YAML");
+            await p.WaitForAsync("(document.querySelector('.yaml-tab .monaco-editor')?.textContent || '').includes('••••••')", "the masked YAML");
+        }, Settle: 1500),
 
         // a template's values asked for before it's inserted
         new("templates", "/apply?template=deployment", p => p.WaitForAsync("document.querySelector('.action-dialog fluent-text-field')", "the template form"), Settle: 2500),

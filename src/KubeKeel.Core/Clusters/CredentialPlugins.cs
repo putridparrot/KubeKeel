@@ -36,6 +36,8 @@ public static class CredentialPlugins
                 $"Signing in to {context} needs \"{command}\", which isn't installed (or isn't on the PATH KubeKeel sees). {InstallHint(command)}",
             { TimedOut: true } =>
                 $"Signing in to {context}: \"{command}\" didn't finish within {Timeout.TotalSeconds:0}s. It may be waiting for an interactive login, which KubeKeel can't show: sign in from a terminal (e.g. run kubectl once), then retry.",
+            { ExitCode: not 0 } when ProfileVariable(exec) is { } profile =>
+                $"Signing in to {context} failed: \"{command}\" said: {LastLines(run.Error)} It signs in with its own CLI configuration ({profile}): sign in to that one, from Clusters (its Sign-in button, then Save and sign in), not a plain terminal.",
             { ExitCode: not 0 } =>
                 $"Signing in to {context} failed: \"{command}\" said: {LastLines(run.Error)} {SignInHint(command, run.Error)}".TrimEnd(),
             _ when !LooksLikeCredential(run.Output) =>
@@ -45,6 +47,14 @@ public static class CredentialPlugins
 
         return new KubeApiException(HttpStatusCode.Unauthorized, message.Trim(), "CredentialPlugin");
     }
+
+    // a sign-in profile's variable on the plugin (KubeKeel's, or set in the kubeconfig by hand): "az login" in an
+    // ordinary terminal wouldn't sign in to it
+    private static string? ProfileVariable(ExternalExecution exec) =>
+        (exec.EnvironmentVariables ?? [])
+        .Where(v => v.TryGetValue("name", out var name) && name is "AZURE_CONFIG_DIR" or "AWS_PROFILE" or "CLOUDSDK_CONFIG")
+        .Select(v => $"{v["name"]}={v.GetValueOrDefault("value")}")
+        .FirstOrDefault();
 
     private sealed record Run(bool NotFound, bool TimedOut, int ExitCode, string Output, string Error);
 

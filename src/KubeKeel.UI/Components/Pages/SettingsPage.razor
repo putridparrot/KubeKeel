@@ -1,0 +1,470 @@
+@page "/settings"
+@using KubeKeel.Insights
+@using KubeKeel.Metrics
+@using KubeKeel.Components.Layout
+@implements IDisposable
+@inject NavigationManager Navigation
+@inject ISettingsService Settings
+@inject ITerminalLauncher Terminals
+@inject IClusterManager ClusterManager
+@inject ClusterCatalog Catalog
+@inject InsightRulesService Rules
+@inject PrometheusMetrics Prometheus
+@inject StatusBarState StatusBar
+@inject HistoryService History
+
+@*
+    Every setting in one place, a section at a time (?section= links straight to one). Changes apply straight away
+    and are saved in settings.json: there's nothing to save or cancel. Settings that belong to one cluster (its
+    sign-in profile, display name) are still changed on the Clusters page, which this links to.
+*@
+<div class="st-page">
+    <PageHeading>Settings</PageHeading>
+
+    <div class="st-body">
+        <nav class="st-nav" aria-label="Settings sections">
+            @foreach (var (id, title) in Sections)
+            {
+                <button type="button" class="st-nav-item @(id == _section ? "active" : null)" aria-current="@(id == _section ? "page" : null)"
+                        @onclick="@(() => Show(id))">@title</button>
+            }
+        </nav>
+
+        <div class="st-content">
+            @switch (_section)
+            {
+                case "general":
+                    <h2>General</h2>
+                    <section class="setting">
+                        <div class="setting-name">Theme</div>
+                        <FluentRadioGroup TValue="ThemeMode" Value="@Current.Theme" ValueChanged="@(v => Settings.Update(s => s with { Theme = v }))"
+                                          Orientation="Orientation.Horizontal" Name="theme">
+                            <FluentRadio Value="ThemeMode.System">Follow the system</FluentRadio>
+                            <FluentRadio Value="ThemeMode.Light">Light</FluentRadio>
+                            <FluentRadio Value="ThemeMode.Dark">Dark</FluentRadio>
+                        </FluentRadioGroup>
+                    </section>
+                    <section class="setting">
+                        <div class="setting-name">On start, open</div>
+                        @* "the page I was last on": this page is where you are now, so the Overview is remembered instead *@
+                        <FluentRadioGroup TValue="bool" Value="@Current.OpenLastPage"
+                                          ValueChanged="@(v => Settings.Update(s => s with { OpenLastPage = v, LastPage = v ? "/overview" : null }))"
+                                          Orientation="Orientation.Horizontal" Name="start-page">
+                            <FluentRadio Value="false">The Overview</FluentRadio>
+                            <FluentRadio Value="true">The page I was last on</FluentRadio>
+                        </FluentRadioGroup>
+                    </section>
+                    <section class="setting">
+                        <FluentSwitch Value="@Current.ShowHeaderLabels" ValueChanged="@(v => Settings.Update(s => s with { ShowHeaderLabels = v }))"
+                                      Label="Show labels on the header buttons" />
+                        <div class="setting-hint">Overview, Events, Logs, Helm Releases, Port Forwards and Apply YAML. Off: icons only (hover to see which is which).</div>
+                    </section>
+                    <section class="setting">
+                        <FluentSwitch Value="@Current.RevealInNavigation" ValueChanged="@(v => Settings.Update(s => s with { RevealInNavigation = v }))"
+                                      Label="Reveal the current page in the navigation" />
+                        <div class="setting-hint">Opening a resource list (from Search, a link or an event) expands its group in the navigation and scrolls to it.</div>
+                    </section>
+                    <section class="setting">
+                        <div class="setting-name">When switching to another resource type, the details panel</div>
+                        <FluentRadioGroup TValue="DrawerOnTypeChange" Value="@Current.DrawerOnTypeChange"
+                                          ValueChanged="@(v => Settings.Update(s => s with { DrawerOnTypeChange = v }))"
+                                          Orientation="Orientation.Vertical" Name="drawer">
+                            <FluentRadio Value="DrawerOnTypeChange.Close">Closes</FluentRadio>
+                            <FluentRadio Value="DrawerOnTypeChange.KeepLast">Stays on the object you were looking at (until you pick another or close it)</FluentRadio>
+                        </FluentRadioGroup>
+                    </section>
+                    break;
+
+                case "clusters":
+                    <h2>Clusters &amp; connections</h2>
+                    <section class="setting">
+                        <label class="setting-name" for="kp-connect-timeout">Connect timeout: @ConnectSeconds s</label>
+                        @* saved on release (onchange), shown while dragging (oninput) *@
+                        <input id="kp-connect-timeout" type="range" class="setting-range"
+                               min="@AppSettings.MinConnectTimeoutSeconds" max="@AppSettings.MaxConnectTimeoutSeconds" step="1"
+                               value="@ConnectSeconds"
+                               @oninput="@(e => _dragSeconds = ParseSeconds(e.Value))"
+                               @onchange="@(e => SaveConnectTimeout(e.Value))" />
+                        <div class="setting-hint">How long to wait to reach a cluster before saying it can't be reached. Lower fails faster on a missing cluster; raise it for slow VPNs.</div>
+                    </section>
+                    <section class="setting">
+                        <div class="setting-name">Kubeconfig folders</div>
+                        @if (ClusterManager.WatchedFolders.Count == 0)
+                        {
+                            <div class="setting-hint">Only your own kubeconfig (@string.Join(", ", ClusterManager.UserKubeConfigPaths)) and clusters added in the app are read.</div>
+                        }
+                        else
+                        {
+                            <ul class="st-list">
+                                @foreach (var folder in ClusterManager.WatchedFolders)
+                                {
+                                    <li><code>@folder</code></li>
+                                }
+                            </ul>
+                        }
+                        <div class="setting-row">
+                            <FluentButton OnClick="@(() => _folders = true)">Folders…</FluentButton>
+                        </div>
+                        <div class="setting-hint">Folders of kubeconfig files to read as well (read-only, like your own kubeconfig), watched for changes.</div>
+                    </section>
+                    <section class="setting">
+                        <div class="setting-name">Protected clusters</div>
+                        @if (Current.ProtectedContexts.Count == 0)
+                        {
+                            <div class="setting-hint">None. A protected cluster asks before any change (apply, edit, delete, scale, Helm...) and shows a red badge.</div>
+                        }
+                        else
+                        {
+                            <div class="st-chips">
+                                @foreach (var context in Current.ProtectedContexts)
+                                {
+                                    <span class="st-chip">
+                                        <FluentIcon Value="@(new Icons.Filled.Size12.LockClosed())" Color="Color.Custom" CustomColor="var(--kp-bad)" />
+                                        @Catalog.DisplayName(context)
+                                    </span>
+                                }
+                            </div>
+                            <div class="setting-hint">These ask before any change (apply, edit, delete, scale, Helm...).</div>
+                        }
+                    </section>
+                    <section class="setting">
+                        <div class="setting-name">Per cluster</div>
+                        <div class="setting-hint">
+                            Protecting a cluster, its display name, its sign-in profile (which cloud account its credential plugin uses), hiding or removing it:
+                            on the <a href="/">Clusters page</a>, from each cluster's row.
+                        </div>
+                    </section>
+                    break;
+
+                case "terminal":
+                    <h2>Terminal</h2>
+                    <section class="setting">
+                        <label class="setting-name" for="kp-terminal">Terminal</label>
+                        <select id="kp-terminal" class="kp-select" value="@TerminalChoice" @onchange="@(e => Settings.Update(s => s with { Terminal = e.Value?.ToString() ?? "auto" }))">
+                            @foreach (var (value, label) in Terminals.Choices)
+                            {
+                                <option value="@value">@label</option>
+                            }
+                        </select>
+                        @if (TerminalChoice == "custom")
+                        {
+                            <input class="kp-select" value="@Current.TerminalCommand" aria-label="Custom terminal command" spellcheck="false"
+                                   placeholder="@CustomExample"
+                                   @onchange="@(e => Settings.Update(s => s with { TerminalCommand = e.Value?.ToString() }))" />
+                            <div class="setting-hint">
+                                The program and its arguments ("quote" paths with spaces). KUBECONFIG is set for it; {kubeconfig}, {title} and {banner} are filled in
+                                for terminals that need them passed, e.g. <code>@CustomExample</code>.
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="setting-hint">What the header's terminal button opens. kubectl and helm in it use the current context and namespace; your kubeconfig isn't changed.</div>
+                        }
+                    </section>
+                    break;
+
+                case "insights":
+                    <h2>Insights</h2>
+                    <section class="setting">
+                        <FluentSwitch Value="@Current.InsightsIncludeSystem" ValueChanged="@(v => Settings.Update(s => s with { InsightsIncludeSystem = v }))"
+                                      Label="Include system namespaces" />
+                        <div class="setting-hint">kube-system and other *-system namespaces: add-ons there often need privileges by design, so they're left out by default.</div>
+                    </section>
+                    <section class="setting">
+                        <div class="setting-name">Your rules</div>
+                        <div class="setting-hint">
+                            Add rules as .yaml files in <PathLink Name="insights" /> (the format is in the user guide); a file with a built-in's id replaces it.
+                        </div>
+                        @if (Rules.Errors.Count > 0)
+                        {
+                            <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">Some couldn't be read: @string.Join("; ", Rules.Errors)</FluentMessageBar>
+                        }
+                        <div class="setting-row">
+                            <FluentButton OnClick="ReloadRules" Title="Read the rule files again (after adding or editing one)">Reload rules</FluentButton>
+                        </div>
+                    </section>
+                    <section class="setting">
+                        <div class="setting-name">Rules (@Rules.All.Count(r => Rules.IsEnabled(r.Id)) of @Rules.All.Count on)</div>
+                        <table class="st-rules">
+                            <tbody>
+                                @foreach (var group in Rules.All.GroupBy(r => r.Category).OrderBy(g => g.Key))
+                                {
+                                    <tr><th colspan="3">@group.Key</th></tr>
+                                    @foreach (var rule in group.OrderByDescending(r => r.Severity).ThenBy(r => r.Title, StringComparer.OrdinalIgnoreCase))
+                                    {
+                                        var on = Rules.IsEnabled(rule.Id);
+                                        <tr class="@(on ? null : "off")">
+                                            <td>
+                                                <input type="checkbox" checked="@on" aria-label="@($"{rule.Title}: on")"
+                                                       @onchange="@(e => Rules.SetEnabled(rule.Id, e.Value is true))" />
+                                            </td>
+                                            <td title="@rule.Why">@rule.Title @if (rule.Source != "built-in") { <span class="setting-hint"> · yours</span> }</td>
+                                            <td class="st-severity @rule.Severity.ToString().ToLowerInvariant()">@rule.Severity</td>
+                                        </tr>
+                                    }
+                                }
+                            </tbody>
+                        </table>
+                    </section>
+                    break;
+
+                case "metrics":
+                    <h2>Metrics</h2>
+                    <section class="setting">
+                        <div class="setting-name">Prometheus, per cluster</div>
+                        <div class="setting-hint">
+                            Where to chart CPU and memory over time from, as <code>namespace/service:port</code>, reached through the API server (no port-forward).
+                            Leave empty to let KubeKeel look for the usual installs.
+                        </div>
+                        <table class="st-prom">
+                            <tbody>
+                                @foreach (var context in Catalog.Visible.OrderBy(c => Catalog.DisplayName(c.Name), StringComparer.OrdinalIgnoreCase))
+                                {
+                                    var name = context.Name;
+                                    var value = Current.PrometheusEndpoints.GetValueOrDefault(name);
+                                    <tr>
+                                        <td>@Catalog.DisplayName(name)</td>
+                                        <td>
+                                            <input class="kp-select" value="@value" placeholder="found automatically" spellcheck="false"
+                                                   aria-label="@($"Prometheus for {Catalog.DisplayName(name)}")"
+                                                   @onchange="@(e => SavePrometheus(name, e.Value?.ToString()))" />
+                                            @if (_promError.GetValueOrDefault(name) is { } error)
+                                            {
+                                                <div class="st-error">@error</div>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </section>
+                    break;
+
+                case "privacy":
+                    <h2>Privacy</h2>
+                    <section class="setting">
+                        <label class="setting-name" for="kp-secret-hide">Hide revealed secret values again after</label>
+                        <select id="kp-secret-hide" class="kp-select st-narrow" value="@Current.SecretHideSeconds"
+                                @onchange="@(e => Settings.Update(s => s with { SecretHideSeconds = int.TryParse(e.Value?.ToString(), out var v) ? v : 60 }))">
+                            @foreach (var seconds in SecretHideOptions)
+                            {
+                                <option value="@seconds">@(seconds == 0 ? "Never (until hidden by hand)" : SecretVisibility.Describe(TimeSpan.FromSeconds(seconds)))</option>
+                            }
+                        </select>
+                        <div class="setting-hint">A Secret's values (its Data section, and its YAML, where they're masked) show on Reveal and hide again by themselves, with a countdown on the Hide button.</div>
+                    </section>
+                    <section class="setting">
+                        <FluentSwitch Value="@Current.HideSecretsOnBlur" ValueChanged="@(v => Settings.Update(s => s with { HideSecretsOnBlur = v }))"
+                                      Label="Hide them as soon as KubeKeel loses focus" />
+                        <div class="setting-hint">Switching to another app, minimising, or sharing your screen from another window: nothing revealed is left showing.</div>
+                    </section>
+                    <section class="setting">
+                        <FluentSwitch Value="@Current.ClearCopiedSecrets" ValueChanged="@(v => Settings.Update(s => s with { ClearCopiedSecrets = v }))"
+                                      Disabled="@(Current.SecretHideAfter is null)" Label="Clear copied secret values from the clipboard after the same time" />
+                        <div class="setting-hint">
+                            @(Current.SecretHideAfter is null ? "Needs a time above (not Never)." : "")
+                            Not if you've copied something else in KubeKeel since. Something copied in another app meanwhile may be cleared too:
+                            the web view can't always read the clipboard to check.
+                        </div>
+                    </section>
+                    break;
+
+                case "updates":
+                    <h2>Updates</h2>
+                    <section class="setting">
+                        @if (AppIdentity.IsStoreInstall)
+                        {
+                            <div class="setting-hint">Installed from the Microsoft Store, which keeps it up to date.</div>
+                        }
+                        else
+                        {
+                            <FluentSwitch Value="@Current.CheckForUpdates" ValueChanged="@(v => Settings.Update(s => s with { CheckForUpdates = v }))"
+                                          Label="Check for updates" />
+                            <div class="setting-hint">Asks GitHub for the latest release every 12 hours (nothing about you or your clusters is sent) and shows a newer one in the status bar.</div>
+                        }
+                    </section>
+                    break;
+
+                case "troubleshooting":
+                    <h2>Troubleshooting</h2>
+                    <section class="setting">
+                        <div class="setting-row">
+                            <FluentButton OnClick="@(() => _diagnostics = true)">Copy diagnostics…</FluentButton>
+                        </div>
+                        <div class="setting-hint">
+                            For a bug report: the app, OS, tools and the recent log (shown before it's copied; no names, servers or credentials).
+                            The log is kept in <PathLink Name="logs" /> for a week.
+                        </div>
+                    </section>
+                    <section class="setting">
+                        <div class="setting-name">Where things are kept</div>
+                        <div class="setting-hint">Settings: <PathLink Name="settings.json" /> · Insights rules: <PathLink Name="insights" /> · logs: <PathLink Name="logs" /></div>
+                    </section>
+                    break;
+            }
+
+            <div class="setting-hint st-footer">Changes apply straight away and are saved in <PathLink Name="settings.json" />.</div>
+        </div>
+    </div>
+</div>
+
+@if (_diagnostics)
+{
+    <DiagnosticsDialog OnClose="@(() => _diagnostics = false)" />
+}
+
+@if (_folders)
+{
+    <KubeConfigFoldersDialog OnClose="@(() => _folders = false)" />
+}
+
+<style>
+    .st-page { padding: 0 16px 24px 0; }
+    .st-body { display: grid; grid-template-columns: 200px minmax(0, 720px); gap: 24px; align-items: start; }
+    .st-nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; }
+    .st-nav-item { text-align: left; border: 0; background: none; color: inherit; font: inherit; padding: 6px 10px; border-radius: 4px; cursor: pointer; }
+    .st-nav-item:hover { background: var(--neutral-fill-stealth-hover); }
+    .st-nav-item.active { background: var(--neutral-fill-secondary-rest); font-weight: 600; box-shadow: inset 3px 0 var(--accent-fill-rest); }
+    .st-content { display: flex; flex-direction: column; gap: 18px; }
+    .st-content h2 { margin: 0; font-size: 18px; font-weight: 600; }
+    .setting-row { display: flex; gap: 8px; }
+    .setting { display: flex; flex-direction: column; gap: 6px; }
+    .setting-name { font-weight: 600; }
+    .setting-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .setting-range { width: 100%; max-width: 420px; accent-color: var(--accent-fill-rest); }
+    .st-narrow { width: 260px; }
+    .st-list { margin: 0; padding-left: 18px; font-size: 13px; }
+    .st-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+    .st-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border: 1px solid var(--neutral-stroke-rest); border-radius: 12px; font-size: 12px; }
+    .st-rules, .st-prom { border-collapse: collapse; font-size: 13px; width: 100%; }
+    .st-rules th { text-align: left; font-size: 12px; color: var(--neutral-foreground-hint); font-weight: 600; padding: 10px 0 4px; }
+    .st-rules td, .st-prom td { padding: 3px 8px 3px 0; vertical-align: top; }
+    .st-rules td:first-child { width: 24px; }
+    .st-rules tr.off td:not(:first-child) { color: var(--neutral-foreground-hint); }
+    .st-severity { font-size: 12px; text-align: right; white-space: nowrap; }
+    .st-severity.critical { color: var(--kp-bad); }
+    .st-severity.warning { color: var(--kp-warn); }
+    .st-prom td:first-child { width: 200px; padding-top: 8px; }
+    .st-prom .kp-select { width: 100%; max-width: 360px; }
+    .st-error { font-size: 12px; color: var(--kp-bad); margin-top: 2px; }
+    .st-footer { margin-top: 8px; }
+</style>
+
+@code {
+    /// <summary>?section=insights (a link from another page) opens straight on that section.</summary>
+    [SupplyParameterFromQuery(Name = "section")] public string? Section { get; set; }
+
+    private static readonly (string Id, string Title)[] Sections =
+    [
+        ("general", "General"), ("clusters", "Clusters & connections"), ("terminal", "Terminal"), ("insights", "Insights"),
+        ("metrics", "Metrics"), ("privacy", "Privacy"), ("updates", "Updates"), ("troubleshooting", "Troubleshooting")
+    ];
+
+    // the offered times, plus whatever a hand-edited settings file says, so the list shows it rather than a blank
+    private IEnumerable<int> SecretHideOptions => AppSettings.SecretHideChoices.Append(Current.SecretHideSeconds).Distinct().Order();
+
+    private string _section = "general";
+    private bool _diagnostics;
+    private bool _folders;
+    private readonly Dictionary<string, string> _promError = new(StringComparer.Ordinal);
+
+    private AppSettings Current => Settings.Current;
+
+    protected override void OnInitialized()
+    {
+        Settings.Changed += OnChanged;
+        Rules.Changed += OnChanged;
+        ClusterManager.ContextsChanged += OnChanged;
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (Section is { } section && Sections.Any(s => s.Id == section))
+        {
+            _section = section;
+        }
+    }
+
+    // Picking a section isn't a navigation: Back leaves Settings in one step rather than stepping through the
+    // sections. The history entry is updated instead, so Forward (back to Settings) opens on the section last shown.
+    private void Show(string id)
+    {
+        _section = id;
+        History.ReplaceCurrent(Navigation.GetUriWithQueryParameter("section", id));
+    }
+
+    private void OnChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
+
+    // ---------- terminal ----------
+
+    // a value this platform doesn't offer (settings copied from another OS) shows as the default
+    private string TerminalChoice => Terminals.Choices.Any(c => c.Value == Current.Terminal) ? Current.Terminal : "auto";
+
+    private static string CustomExample => OperatingSystem.IsWindows()
+        ? "\"C:\\Program Files\\Alacritty\\alacritty.exe\" --title {title}"
+        : OperatingSystem.IsMacOS() ? "open -na Alacritty --args --title {title}" : "kitty --title {title}";
+
+    // ---------- connect timeout ----------
+
+    private int? _dragSeconds;
+
+    private int ConnectSeconds => _dragSeconds ?? (int)Current.ConnectTimeout.TotalSeconds;
+
+    private static int? ParseSeconds(object? value) => int.TryParse(value?.ToString(), out var seconds)
+        ? Math.Clamp(seconds, AppSettings.MinConnectTimeoutSeconds, AppSettings.MaxConnectTimeoutSeconds)
+        : null;
+
+    private void SaveConnectTimeout(object? value)
+    {
+        _dragSeconds = null;
+        if (ParseSeconds(value) is { } seconds)
+        {
+            Settings.Update(s => s with { ConnectTimeoutSeconds = seconds });
+        }
+    }
+
+    // ---------- insights ----------
+
+    private void ReloadRules()
+    {
+        Rules.Reload();
+        StatusBar.Post(Rules.Errors.Count == 0 ? $"Read {Rules.All.Count} rules" : $"Read the rules; {Rules.Errors.Count} file(s) couldn't be", success: Rules.Errors.Count == 0);
+    }
+
+    // ---------- metrics ----------
+
+    // as the Metrics tab saves it: empty clears the override (back to finding it), anything else must look like one
+    private void SavePrometheus(string context, string? text)
+    {
+        text = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+        if (text is not null && PrometheusEndpoint.Parse(text) is null)
+        {
+            _promError[context] = "Not an endpoint: use namespace/service:port, e.g. monitoring/prometheus-operated:9090";
+            return;
+        }
+
+        _promError.Remove(context);
+        Settings.Update(s =>
+        {
+            var endpoints = new Dictionary<string, string>(s.PrometheusEndpoints, StringComparer.Ordinal);
+            if (text is null)
+            {
+                endpoints.Remove(context);
+            }
+            else
+            {
+                endpoints[context] = text;
+            }
+
+            return s with { PrometheusEndpoints = endpoints };
+        });
+        Prometheus.Forget(context);
+    }
+
+    public void Dispose()
+    {
+        Settings.Changed -= OnChanged;
+        Rules.Changed -= OnChanged;
+        ClusterManager.ContextsChanged -= OnChanged;
+    }
+}

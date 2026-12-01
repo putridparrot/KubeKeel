@@ -150,7 +150,8 @@ internal sealed class NoBrowser : IExternalBrowser
 internal sealed class NoTerminal : ITerminalLauncher
 {
     public IReadOnlyList<(string Value, string Label)> Choices => [("auto", "Automatic")];
-    public void Open(string kubeconfig, string title, string banner, string terminal = "auto", string? customCommand = null) { }
+    public void Open(IReadOnlyDictionary<string, string> environment, string title, string banner, string terminal = "auto",
+        string? customCommand = null, string? run = null) { }
 }
 
 /// <summary>The picture size in CSS pixels (saved at twice this, for high-DPI screens).</summary>

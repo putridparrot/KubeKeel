@@ -9,6 +9,7 @@
 @inject IJSRuntime JS
 @inject StatusBarState StatusBar
 @inject IServiceProvider Services
+@inject ClusterCatalog Catalog
 
 <div class="log-viewer">
     <div class="log-toolbar">
@@ -63,9 +64,14 @@
         <div class="log-note">@_note</div>
     }
 
+    @foreach (var problem in _scopeProblems)
+    {
+        <div class="log-note warning">@problem</div>
+    }
+
     @foreach (var (target, status) in _problems)
     {
-        <div class="log-note warning">@target.Label: @status.Message</div>
+        <div class="log-note warning">@SourceLabel(target): @status.Message</div>
     }
 
     @if (_regexError is not null)
@@ -239,17 +245,25 @@
     /// <summary>With <see cref="PodMatch"/>: the namespace to look in; null for all.</summary>
     [Parameter] public string? MatchNamespace { get; set; }
 
+    /// <summary>
+    /// With <see cref="PodMatch"/>: several places to look (context and namespace pairs), merged into one timeline
+    /// with each line tagged with where it came from. Overrides <see cref="ContextName"/>/<see cref="MatchNamespace"/>
+    /// for finding pods.
+    /// </summary>
+    [Parameter] public IReadOnlyList<ClusterScope>? MatchScopes { get; set; }
+
     /// <summary>The lines to load per container when streams open (0 = new lines only).</summary>
     [Parameter] public int InitialTail { get; set; } = 500;
 
-    // which pods a workload (or a name filter) follows
+    // which pods a workload (or a name filter) follows, and where: one pods watcher per scope
     private Func<KubeObject, bool>? _podMatch;
-    private string? _podNamespace;
+    private IReadOnlyList<ClusterScope> _scopes = [];
+    private readonly List<(ClusterScope Scope, WatcherLease Lease)> _leases = [];
+    private List<string> _scopeProblems = [];
 
     private string? _itemKey;
     private bool _isPod;
     private LogSession? _session;
-    private WatcherLease? _podsLease;
     private long _podsVersion = -1;
 
     private List<string> _containerChoices = [AllContainers];
@@ -320,7 +334,9 @@
         // the drawer passes the live object on every update; only (re)start when it's a different object
         var key = Item is not null
             ? $"{ContextName}|{Item.ApiVersion}|{Item.Kind}|{Item.Key}"
-            : $"{ContextName}|match|{MatchNamespace}|{MatchKey}";
+            : MatchScopes is { Count: > 0 } matchScopes
+                ? $"scopes|{string.Join(";", matchScopes.Select(s => s.Label))}|{MatchKey}"
+                : $"{ContextName}|match|{MatchNamespace}|{MatchKey}";
         if (key == _itemKey)
         {
             if (_isPod)
@@ -339,7 +355,7 @@
         _note = null;
 
         await StopAsync();
-        _session = new LogSession(() => ClusterManager.GetConnection(ContextName).Api, LogCapacity);
+        _session = new LogSession(context => ClusterManager.GetConnection(context ?? ContextName).Api, LogCapacity);
 
         if (_isPod)
         {
@@ -360,12 +376,12 @@
 
             var ns = Item.Namespace;
             _podMatch = p => p.Namespace == ns && LabelSelector.Matches(selector, p.Labels);
-            _podNamespace = ns;
+            _scopes = [new ClusterScope(ContextName, ns)];
         }
         else if (PodMatch is not null)
         {
             _podMatch = PodMatch;
-            _podNamespace = MatchNamespace;
+            _scopes = MatchScopes is { Count: > 0 } scopes ? ClusterScope.Normalise(scopes) : [new ClusterScope(ContextName, MatchNamespace)];
         }
         else
         {
@@ -373,23 +389,32 @@
             return;
         }
 
-        try
+        // each scope on its own: one cluster that can't be reached doesn't stop the others
+        var token = _disposed.Token;
+        await Task.WhenAll(_scopes.Select(async scope =>
         {
-            var pods = (await Discovery.GetAsync(ContextName)).Find("core", "v1", "pods");
-            if (pods is null)
+            try
             {
-                _note = "This cluster doesn't serve pods.";
-                return;
-            }
+                var pods = (await Discovery.GetAsync(scope.Context, cancellationToken: token)).Find("core", "v1", "pods");
+                if (pods is null)
+                {
+                    _scopeProblems.Add($"{ScopeText(scope)}: this cluster doesn't serve pods.");
+                    return;
+                }
 
-            _podsLease = WatcherPool.Acquire(ContextName, pods, _podNamespace);
-            _podsVersion = -1;
-            RefreshWorkloadPods();
-        }
-        catch (Exception e)
-        {
-            _note = $"Couldn't find the pods: {e.Message}";
-        }
+                if (_itemKey == key && !token.IsCancellationRequested)
+                {
+                    _leases.Add((scope, WatcherPool.Acquire(scope.Context, pods, scope.Namespace)));
+                }
+            }
+            catch (Exception e) when (!token.IsCancellationRequested)
+            {
+                _scopeProblems.Add(_scopes.Count == 1 ? $"Couldn't find the pods: {e.Message}" : $"{ScopeText(scope)}: couldn't find the pods: {e.Message}");
+            }
+        }));
+
+        _podsVersion = -1;
+        RefreshWorkloadPods();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -453,38 +478,54 @@
         _session.SetTargets(list, Options);
     }
 
-    private List<KubeObject> _workloadPods = [];
+    private List<(string Context, KubeObject Pod)> _workloadPods = [];
 
     private void RefreshWorkloadPods()
     {
-        if (_podsLease is null || _podsLease.Watcher.Version == _podsVersion || _podMatch is null)
+        if (_leases.Count == 0 || _podMatch is null)
+        {
+            if (_scopeProblems.Count > 0 && _leases.Count == 0)
+            {
+                _note = null; // nothing to follow: the problems say why
+            }
+
+            return;
+        }
+
+        // watcher versions only go up, so their sum changes whenever any of them does
+        var version = _leases.Sum(l => l.Lease.Watcher.Version);
+        if (version == _podsVersion)
         {
             return;
         }
 
-        _podsVersion = _podsLease.Watcher.Version;
-        var matching = _podsLease.Watcher.Snapshot()
-            .Where(p => p.DeletionTimestamp is null)
-            .Where(_podMatch)
-            .OrderBy(p => p.CreationTimestamp)
+        _podsVersion = version;
+        var match = _podMatch;
+        var matching = _leases
+            .SelectMany(l => l.Lease.Watcher.Snapshot().Select(p => (l.Scope.Context, Pod: p)))
+            .Where(p => p.Pod.DeletionTimestamp is null)
+            .Where(p => match(p.Pod))
+            .DistinctBy(p => (p.Context, p.Pod.Namespace, p.Pod.Name))
+            .OrderBy(p => p.Pod.CreationTimestamp)
             .ToList();
 
         _workloadPods = matching.Take(MaxPods).ToList();
+        var where = _scopes.Count > 1 ? $" across {_scopes.Count} places" : "";
         _note = matching.Count switch
         {
-            0 => Item is null ? "No pods match yet; they'll join in as soon as one starts." : "No pods match this object's selector.",
-            > MaxPods => $"Showing logs from {MaxPods} of {matching.Count} pods.",
-            _ => $"Merged logs from {matching.Count} pod{(matching.Count == 1 ? "" : "s")}."
+            0 => Item is null ? $"No pods match yet{where}; they'll join in as soon as one starts." : "No pods match this object's selector.",
+            > MaxPods => $"Showing logs from {MaxPods} of {matching.Count} pods{where} (the oldest {MaxPods}).",
+            _ => $"Merged logs from {matching.Count} pod{(matching.Count == 1 ? "" : "s")}{where}."
         };
 
-        UpdateContainerChoices(_workloadPods.SelectMany(p => PodContainers(p, includeInit: false)).Distinct());
+        UpdateContainerChoices(_workloadPods.SelectMany(p => PodContainers(p.Pod, includeInit: false)).Distinct());
         ApplyTargets();
     }
 
     private IEnumerable<LogTarget> WorkloadTargets() =>
-        _workloadPods.SelectMany(pod =>
-            (_container == AllContainers ? PodContainers(pod, includeInit: false) : PodContainers(pod).Where(c => c == _container))
-            .Select(c => new LogTarget(pod.Namespace ?? "default", pod.Name, c)));
+        _workloadPods.SelectMany(p =>
+            (_container == AllContainers ? PodContainers(p.Pod, includeInit: false) : PodContainers(p.Pod).Where(c => c == _container))
+            .Select(c => new LogTarget(p.Pod.Namespace ?? "default", p.Pod.Name, c, p.Context)));
 
     private static IEnumerable<string> PodContainers(KubeObject pod, bool includeInit = true)
     {
@@ -761,9 +802,31 @@
         builder.AddContent(seq, text[position..]);
     };
 
-    private string SourceLabel(LogTarget source) => _isPod ? source.Container : source.Label;
+    // where a line came from: just the container for one pod; pod/container for several; with several scopes, the
+    // namespace before it (and the cluster too when there's more than one)
+    private string SourceLabel(LogTarget source)
+    {
+        if (_isPod)
+        {
+            return source.Container;
+        }
 
-    private static int SourceColour(LogTarget source) => (int)((uint)StringComparer.Ordinal.GetHashCode(source.Label) % 6);
+        if (_scopes.Count < 2)
+        {
+            return source.Label;
+        }
+
+        var several = _scopes.Select(s => s.Context).Distinct().Skip(1).Any();
+        var context = source.Context ?? ContextName;
+        return several
+            ? $"{Catalog.DisplayName(context)}/{source.Namespace} {source.Label}"
+            : $"{source.Namespace} {source.Label}";
+    }
+
+    private string ScopeText(ClusterScope scope) =>
+        $"{Catalog.DisplayName(scope.Context)} / {scope.Namespace ?? "all namespaces"}";
+
+    private int SourceColour(LogTarget source) => (int)((uint)StringComparer.Ordinal.GetHashCode(SourceLabel(source)) % 6);
 
     // what's shown, as shown: the pod/container when merged, and timestamps when they're on
     private string ShownText(IEnumerable<LogLine> lines) => string.Join("\n", lines.Select(l =>
@@ -808,8 +871,13 @@
 
     private async Task StopAsync()
     {
-        _podsLease?.Dispose();
-        _podsLease = null;
+        foreach (var (_, lease) in _leases)
+        {
+            lease.Dispose();
+        }
+
+        _leases.Clear();
+        _scopeProblems = [];
         _workloadPods = [];
 
         if (_session is not null)

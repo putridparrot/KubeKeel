@@ -1,0 +1,225 @@
+@using KubeKeel.Metrics
+@implements IDisposable
+@inject PrometheusMetrics Prometheus
+@inject ISettingsService Settings
+
+@*
+    A pod's or node's CPU and memory over time, from the cluster's Prometheus (found by itself, or set here). Refreshed
+    every minute while it's open; the time range is remembered for the session.
+*@
+<div class="mt">
+    @if (_loading)
+    {
+        <FluentProgress />
+    }
+    <div class="mt-bar">
+        <span class="mt-ranges" role="group" aria-label="Time range">
+            @foreach (var (label, range) in Ranges)
+            {
+                <button type="button" class="mt-range @(range == _range ? "on" : null)" aria-pressed="@(range == _range)"
+                        @onclick="@(() => SetRangeAsync(range))" title="@($"The last {label}")">@label</button>
+            }
+        </span>
+        <FluentButton OnClick="@(() => LoadAsync())" Disabled="@_loading" Title="Read the values again (they also refresh every minute)">
+            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowClockwise())" Color="Color.Custom" CustomColor="currentColor" />
+        </FluentButton>
+        <span class="mt-source" title="Queried through the API server's service proxy (no port-forward)">
+            @if (_result?.Endpoint is { } endpoint)
+            {
+                <span>Prometheus <code>@endpoint</code>@(Override is null ? " (found)" : "")</span>
+            }
+            <button type="button" class="mt-link" @onclick="@(() => { _editing = !_editing; _typed = Override ?? _result?.Endpoint?.ToString(); })"
+                    title="Set which Prometheus to use for this cluster (namespace/service:port)">@(_editing ? "Cancel" : "Change…")</button>
+        </span>
+    </div>
+
+    @if (_editing)
+    {
+        <div class="mt-edit">
+            <input class="kp-select" @bind="_typed" @bind:event="oninput" placeholder="monitoring/prometheus-operated:9090" spellcheck="false"
+                   aria-label="Prometheus service" @onkeydown="@(e => e.Key == "Enter" ? SaveOverrideAsync() : Task.CompletedTask)" />
+            <FluentButton Appearance="Appearance.Accent" OnClick="SaveOverrideAsync" Disabled="@(!string.IsNullOrWhiteSpace(_typed) && PrometheusEndpoint.Parse(_typed) is null)"
+                          Title="Use this Prometheus for this cluster (empty: look for it again by itself)">Save</FluentButton>
+            <span class="mt-hint">namespace/service:port of the Prometheus Service; empty to find it by itself.</span>
+        </div>
+    }
+
+    @if (_result?.Problem is { } problem)
+    {
+        <FluentMessageBar Intent="MessageIntent.Info" AllowDismiss="false">
+            @problem
+            @if (_result.Endpoint is null)
+            {
+                <span> KubeKeel looks for the usual installs (Prometheus Operator / kube-prometheus-stack, the prometheus Helm chart). If yours is elsewhere, <b>Change…</b> says where.</span>
+            }
+        </FluentMessageBar>
+    }
+    else if (_error is not null)
+    {
+        <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@_error</FluentMessageBar>
+    }
+
+    <div class="mt-charts">
+        @foreach (var chart in _result?.Charts ?? [])
+        {
+            <TimeChart Chart="chart" />
+        }
+    </div>
+</div>
+
+<style>
+    .mt { display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0; }
+    /* padding-right: a gutter so "Change…" (and the charts below) don't touch the panel's edge */
+    .mt-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-right: 16px; }
+    .mt-ranges { display: inline-flex; border: 1px solid var(--neutral-stroke-rest); border-radius: 4px; overflow: hidden; }
+    .mt-range { border: 0; background: none; color: inherit; font: inherit; font-size: 12px; padding: 3px 10px; cursor: pointer; }
+    .mt-range + .mt-range { border-left: 1px solid var(--neutral-stroke-rest); }
+    .mt-range.on { background: var(--neutral-fill-secondary-rest); font-weight: 600; }
+    .mt-source { margin-left: auto; font-size: 12px; color: var(--neutral-foreground-hint); display: inline-flex; gap: 8px; align-items: center; }
+    .mt-link { border: 0; background: none; padding: 0; font: inherit; color: var(--accent-foreground-rest); cursor: pointer; text-decoration: underline; }
+    .mt-edit { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .mt-edit .kp-select { width: 300px; }
+    .mt-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .mt-charts { flex: 1; min-height: 0; overflow: auto; padding-right: 16px; }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    private static readonly (string Label, TimeSpan Range)[] Ranges =
+    [
+        ("15m", TimeSpan.FromMinutes(15)), ("1h", TimeSpan.FromHours(1)), ("6h", TimeSpan.FromHours(6)),
+        ("24h", TimeSpan.FromDays(1)), ("7d", TimeSpan.FromDays(7)),
+    ];
+
+    // the last range picked, for the next object opened
+    private static TimeSpan s_lastRange = TimeSpan.FromHours(1);
+
+    private TimeSpan _range = s_lastRange;
+    private MetricsResult? _result;
+    private string? _error;
+    private bool _loading;
+    private bool _editing;
+    private string? _typed;
+    private string? _loadedFor;
+    private CancellationTokenSource? _load;
+    private readonly CancellationTokenSource _disposed = new();
+
+    private string? Override => Settings.Current.PrometheusEndpoints.GetValueOrDefault(ContextName);
+
+    protected override void OnInitialized() => _ = RefreshLoopAsync(_disposed.Token);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // the drawer passes the live object on every change: load again only for a different one
+        var key = $"{ContextName}|{Item.Kind}|{Item.Key}";
+        if (key != _loadedFor)
+        {
+            _loadedFor = key;
+            _result = null;
+            await LoadAsync();
+        }
+    }
+
+    private async Task SetRangeAsync(TimeSpan range)
+    {
+        _range = s_lastRange = range;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync(bool quiet = false)
+    {
+        _load?.Cancel();
+        var load = _load = CancellationTokenSource.CreateLinkedTokenSource(_disposed.Token);
+        _loading = !quiet;
+        _error = null;
+        try
+        {
+            var result = Item.Kind switch
+            {
+                "Node" => await Prometheus.NodeAsync(ContextName, Item.Name, _range, load.Token),
+                "Pod" => await Prometheus.PodAsync(ContextName, Item.Namespace ?? "default", Item.Name, _range, load.Token),
+                // a workload: its pods (past ones too), a line each
+                _ => await Prometheus.WorkloadAsync(ContextName, Item.Kind ?? "", Item.Namespace ?? "default", Item.Name, _range, load.Token)
+            };
+            if (!load.IsCancellationRequested)
+            {
+                _result = result;
+            }
+        }
+        catch (OperationCanceledException) when (load.IsCancellationRequested)
+        {
+        }
+        catch (Exception e)
+        {
+            _error = $"Couldn't read the metrics: {e.Message}";
+        }
+        finally
+        {
+            if (ReferenceEquals(load, _load))
+            {
+                _loading = false;
+            }
+        }
+    }
+
+    private async Task SaveOverrideAsync()
+    {
+        var text = string.IsNullOrWhiteSpace(_typed) ? null : _typed.Trim();
+        if (text is not null && PrometheusEndpoint.Parse(text) is null)
+        {
+            return;
+        }
+
+        var context = ContextName;
+        Settings.Update(s =>
+        {
+            var endpoints = new Dictionary<string, string>(s.PrometheusEndpoints, StringComparer.Ordinal);
+            if (text is null)
+            {
+                endpoints.Remove(context);
+            }
+            else
+            {
+                endpoints[context] = text;
+            }
+
+            return s with { PrometheusEndpoints = endpoints };
+        });
+        Prometheus.Forget(context);
+        _editing = false;
+        await LoadAsync();
+    }
+
+    // new values every minute while the tab is open (quietly: no spinner); without a Prometheus yet, it looks again, so
+    // one that's still starting appears by itself
+    private async Task RefreshLoopAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                await InvokeAsync(async () =>
+                {
+                    if (!_loading && !_editing)
+                    {
+                        await LoadAsync(quiet: true);
+                        StateHasChanged();
+                    }
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed.Cancel();
+        _load?.Cancel();
+        _disposed.Dispose();
+    }
+}

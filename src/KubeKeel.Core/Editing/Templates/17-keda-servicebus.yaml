@@ -1,0 +1,39 @@
+# title: KEDA: scale on an Azure Service Bus queue
+# description: Scales a Deployment with the messages waiting in a Service Bus queue, signing in with workload identity (no secrets). Needs KEDA (Helm: kedacore/keda) with workload identity set up for its operator; don't also give the Deployment an HPA
+# param name: The ScaledObject's name (the TriggerAuthentication is named after it)
+# param deployment: The Deployment that processes the messages
+# param min: Replicas when the queue is empty; 0 stops the consumers entirely
+# param max: The most replicas it scales to
+# param namespaceName: The Service Bus namespace (the name before .servicebus.windows.net)
+# param queue: The queue to watch
+# param messagesPerReplica: Messages per replica: 50 waiting with 5 per replica gives 10 replicas
+# param clientId: The managed identity's client id, which needs the Azure Service Bus Data Receiver role on the queue (or namespace)
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: {{name:orders-worker}}-servicebus
+spec:
+  podIdentity:
+    provider: azure-workload        # KEDA's operator signs in as this identity (federated with its service account)
+    identityId: "{{clientId:00000000-0000-0000-0000-000000000000}}"   # quoted: KEDA wants text
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{name}}
+spec:
+  scaleTargetRef:
+    name: {{deployment:orders-worker}}
+  minReplicaCount: {{min:0}}
+  maxReplicaCount: {{max:20}}
+  pollingInterval: 15
+  cooldownPeriod: 300
+  triggers:
+    - type: azure-servicebus
+      metadata:
+        namespace: "{{namespaceName:my-servicebus}}"
+        queueName: "{{queue:orders}}"
+        messageCount: "{{messagesPerReplica:5}}"
+        # topicName / subscriptionName instead of queueName for a topic subscription
+      authenticationRef:
+        name: {{name}}-servicebus

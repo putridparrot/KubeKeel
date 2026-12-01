@@ -163,9 +163,11 @@ body {
 .fluent-messagebar { box-sizing: border-box; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
 
 /* app header: pages subtract --kp-header from 100vh */
-:root { --kp-header: 52px; }
+:root { --kp-header-bar: 52px; --kp-header: 52px; }
+/* with cluster tabs, their strip sits under the header bar: pages subtract both (the strip is 32px) */
+.kp-root.kp-has-tabs { --kp-header: 84px; }
 .kp-header {
-    height: var(--kp-header); box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 0 8px 0 16px;
+    height: var(--kp-header-bar); box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 0 8px 0 16px;
     /* same background as the pages (the body's), with the theme's divider as the separator; the top line keeps it
        apart from the window's caption bar, which in the light theme is a very similar colour */
     border-top: 1px solid var(--neutral-stroke-divider-rest);
@@ -177,6 +179,12 @@ body {
 .kp-header fluent-button[appearance="stealth"]:active::part(control) { background: var(--neutral-fill-stealth-active); }
 .kp-brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; color: inherit; text-decoration: none; }
 .kp-scope { font-size: 12px; color: var(--neutral-foreground-hint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* the header's "+": a second cluster tab (with two or more, the strip under the header has its own) */
+.kp-new-tab { border: 0; background: none; color: var(--neutral-foreground-hint); cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 6px; border-radius: 4px; flex: none; }
+.kp-new-tab:hover { color: var(--neutral-foreground-rest); background: var(--neutral-fill-stealth-hover); }
+
+/* the keyboard cursor (j/k on Clusters, where moving doesn't switch cluster until Enter): an outline, not a fill */
+.kp-cursor-row { outline: 2px solid var(--accent-fill-rest); outline-offset: -2px; }
 .kp-spacer { flex: 1; }
 
 .kp-search {
@@ -234,6 +242,12 @@ body {
     border: 1px solid var(--neutral-stroke-rest); border-radius: 4px; outline: none; cursor: pointer;
 }
 input.kp-select { cursor: text; }
+/* a text box with suggestions (a <datalist>) gets the web view's own arrow; its default margins sit it off-centre in
+   the 28px box, so it's centred here (and kept faint until hovered, like the selects' arrows) */
+input.kp-select::-webkit-calendar-picker-indicator {
+    margin: 0 0 0 4px; padding: 0; height: 14px; align-self: center; opacity: 0.6; cursor: pointer;
+}
+input.kp-select:hover::-webkit-calendar-picker-indicator { opacity: 1; }
 .kp-select:hover { border-color: var(--neutral-stroke-hover, var(--neutral-stroke-rest)); }
 .kp-select:focus-visible { border-color: var(--accent-fill-rest); box-shadow: 0 0 0 1px var(--accent-fill-rest); }
 .cluster-ns { min-width: 180px; }
@@ -260,13 +274,13 @@ table.mini tbody tr:first-child td { border-top: none; }
     :root, .kp-root {
         --kp-bad: light-dark(#c50f1f, #ff6b6b);
         --kp-warn: light-dark(#a16207, #facc15);
-        --kp-ok: light-dark(#0e700e, #6ccb5f);
+        --kp-ok: light-dark(#0e700e, #8ee886);
     }
 }
 /* The dark values by class too (MainLayout sets kp-dark from the app's theme): light-dark() isn't in every web view
    the app runs in (older WebKitGTK and WKWebView), and there the light colours showed dark-on-dark. All three are
    over 5:1 on the dark theme's greys. */
-.kp-root.kp-dark { --kp-bad: #ff6b6b; --kp-warn: #facc15; --kp-ok: #6ccb5f; }
+.kp-root.kp-dark { --kp-bad: #ff6b6b; --kp-warn: #facc15; --kp-ok: #8ee886; }
 
 /* a filled "danger" button (Delete, Uninstall): white text needs a dark red behind it in either theme (the dark
    theme's --kp-bad is a light red, for text) */
@@ -295,3 +309,17 @@ a[data-kp-href] { cursor: pointer; }
 /* FluentDataGrid's table is a CSS grid: when it's taller than its rows (a short list, e.g. Problems only) the rows
    would stretch to fill it, pushing the header down. Keep them at the top. */
 .kp-root .fluent-data-grid { align-content: start; }
+
+/* "Copied": shown briefly by a Copy button after a successful copy (kubekeel.js, KubeKeel.copied); the page's own
+   colours inverted, so it reads in light and dark */
+.kp-copied {
+    position: fixed; z-index: 10000; pointer-events: none;
+    padding: 3px 8px; border-radius: 4px; font-size: 12px; line-height: 16px; white-space: nowrap;
+    background: var(--neutral-foreground-rest); color: var(--neutral-fill-rest);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    opacity: 0; transform: translateY(2px); transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.kp-copied.show { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+    .kp-copied { transition: none; transform: none; }
+}

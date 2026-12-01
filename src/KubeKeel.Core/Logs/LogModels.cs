@@ -3,7 +3,8 @@ using System.Globalization;
 namespace KubeKeel.Logs;
 
 /// <summary>One container's log: the unit a log stream is opened for.</summary>
-public sealed record LogTarget(string Namespace, string Pod, string Container)
+/// <param name="Context">The kubeconfig context it's in; null for the session's own (single-cluster use).</param>
+public sealed record LogTarget(string Namespace, string Pod, string Container, string? Context = null)
 {
     public string Label => $"{Pod}/{Container}";
 }

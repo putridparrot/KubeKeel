@@ -37,6 +37,12 @@ public sealed record InsightInput(IReadOnlyList<KubeObject> Objects, DateTimeOff
     public IReadOnlyDictionary<string, KubeObject> PodMetrics { get; init; } = new Dictionary<string, KubeObject>();
 
     /// <summary>
+    /// The last vulnerability scan of an image (by the reference scanned: a digest or an image as written), when one's
+    /// been run (scans are on request, with Trivy); null for none.
+    /// </summary>
+    public Func<string, KubeKeel.Security.ImageScan?> ImageScans { get; init; } = _ => null;
+
+    /// <summary>
     /// True for a scan (every object of the kinds the rules need, so "there's no PodDisruptionBudget" means none).
     /// False for one object on its own (the details drawer): rules that look across objects are skipped, and an
     /// object run by a controller is judged on its own rather than left to the controller.

@@ -6,6 +6,9 @@
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
 @inject ISettingsService Settings
+@inject FavouritesState Favourites
+@inject ClusterCatalog Catalog
+@inject StatusBarState StatusBar
 
 <div class="nav-panel" @ref="_panel">
     <div class="nav-scroll" @ref="_scroll">
@@ -22,6 +25,36 @@
         <FluentNavMenu Width="380" Collapsible="false" Title="Navigation Menu" Margin="10px">
             <FluentNavLink Href="/" Match="NavLinkMatch.All" Class="normal-nav-link">Clusters</FluentNavLink>
             @* running port forwards are in the status bar *@
+
+            @* pinned objects, lists and pages (☆ in a details panel or a list's toolbar, or Ctrl+K "Pin this page"), from
+               any cluster: one in another cluster switches to it *@
+            @if (Favourites.All.Count > 0)
+            {
+                <div class="nav-pins" role="list" aria-label="Pinned">
+                    <div class="nav-pins-title">Pinned</div>
+                    @foreach (var favourite in Favourites.All)
+                    {
+                        var other = favourite.Context != _context;
+                        var gone = ClusterManager.Contexts.All(c => c.Name != favourite.Context);
+                        <div class="nav-pin @(gone ? "gone" : null)" role="listitem">
+                            <button type="button" class="nav-pin-open" @onclick="@(() => OpenPin(favourite))" disabled="@gone"
+                                    title="@($"{(gone ? $"{favourite.Context} isn't in your kubeconfig any more · " : "")}{favourite.Title} in {Catalog.DisplayName(favourite.Context)}{(other && !gone ? " (switches cluster)" : "")}")">
+                                <span class="nav-pin-name">@favourite.Title</span>
+                                @if (favourite.Kind is { } kind && !favourite.Title.StartsWith(kind, StringComparison.Ordinal))
+                                {
+                                    <span class="nav-pin-hint">@kind</span>
+                                }
+                                @if (other)
+                                {
+                                    <span class="nav-pin-cluster">@Catalog.DisplayName(favourite.Context)</span>
+                                }
+                            </button>
+                            <button type="button" class="nav-pin-x" @onclick="@(() => Favourites.Unpin(favourite.Context, favourite.Path))"
+                                    title="@($"Unpin {favourite.Title}")" aria-label="@($"Unpin {favourite.Title}")">×</button>
+                        </div>
+                    }
+                </div>
+            }
 
             @if (!string.IsNullOrEmpty(_context))
             {
@@ -72,6 +105,20 @@
 <div class="nav-splitter" @ref="_splitter" title="Drag to resize"></div>
 
 <style>
+    /* pinned: compact rows under Clusters; another cluster's show its name, a gone one is greyed */
+    .nav-pins { margin: 6px 0 8px; display: flex; flex-direction: column; }
+    .nav-pins-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--neutral-foreground-hint); padding: 2px 8px; }
+    .nav-pin { display: flex; align-items: center; border-radius: 4px; }
+    .nav-pin:hover { background: var(--neutral-fill-stealth-hover); }
+    .nav-pin.gone { opacity: 0.55; }
+    .nav-pin-open { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; border: 0; background: none; color: inherit; font: inherit; font-size: 13px; padding: 4px 8px; text-align: left; cursor: pointer; }
+    .nav-pin-open:disabled { cursor: default; }
+    .nav-pin-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    .nav-pin-hint { font-size: 11px; color: var(--neutral-foreground-hint); white-space: nowrap; }
+    .nav-pin-cluster { margin-left: auto; font-size: 11px; color: var(--neutral-foreground-hint); border: 1px solid var(--neutral-stroke-rest); border-radius: 8px; padding: 0 6px; white-space: nowrap; }
+    .nav-pin-x { visibility: hidden; border: 0; background: none; color: var(--neutral-foreground-hint); cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 6px; border-radius: 4px; }
+    .nav-pin:hover .nav-pin-x, .nav-pin-x:focus { visibility: visible; }
+    .nav-pin-x:hover { color: var(--neutral-foreground-rest); }
     .nav-panel {
         height: calc(100vh - var(--kp-header) - var(--kp-status));
         width: 400px; /* the splitter changes (and remembers) this */
@@ -226,6 +273,7 @@
     {
         Navigation.LocationChanged += OnLocationChanged;
         ClusterManager.ContextsChanged += OnContextsChanged;
+        Settings.Changed += OnPinsChanged; // pinned or unpinned (here, or from a details panel or the palette)
         KubernetesClientService.ContextChanged += OnContextsChanged;
         Discovery.Refreshed += OnDiscoveryRefreshed;
         await LoadAsync();
@@ -386,10 +434,22 @@
         }
     }
 
+    // a pin added or removed anywhere (settings changed): the Pinned section follows
+    private void OnPinsChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
+
+    private void OpenPin(Favourite favourite)
+    {
+        if (!Favourites.Open(favourite))
+        {
+            StatusBar.Post($"{favourite.Context} isn't in your kubeconfig any more; unpin it with ×", success: false);
+        }
+    }
+
     public void Dispose()
     {
         Navigation.LocationChanged -= OnLocationChanged;
         ClusterManager.ContextsChanged -= OnContextsChanged;
+        Settings.Changed -= OnPinsChanged;
         KubernetesClientService.ContextChanged -= OnContextsChanged;
         Discovery.Refreshed -= OnDiscoveryRefreshed;
         _crdDebounce?.Cancel();

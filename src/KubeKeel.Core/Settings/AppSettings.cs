@@ -1,4 +1,5 @@
 using System.Text.Json;
+using KubeKeel.Clusters;
 using System.Text.Json.Serialization;
 
 namespace KubeKeel.Settings;
@@ -78,11 +79,87 @@ public sealed record AppSettings
     /// <summary>Contexts KubeKeel won't change (production, say) unless changes are allowed for a while from the header.</summary>
     public IReadOnlyList<string> ProtectedContexts { get; init; } = [];
 
+    /// <summary>
+    /// Contexts from the user's own kubeconfig hidden in the app (its "Remove"): KubeKeel never edits that file, so
+    /// kubectl still sees them. Shown again with "Show hidden" on the Clusters page.
+    /// </summary>
+    public IReadOnlyList<string> HiddenContexts { get; init; } = [];
+
+    /// <summary>
+    /// Folders whose kubeconfig files are read too (Lens's "sync folders"): read-only, like the user's own kubeconfig,
+    /// and watched, so a file dropped in or changed there shows up without a refresh.
+    /// </summary>
+    public IReadOnlyList<string> KubeConfigFolders { get; init; } = [];
+
+    /// <summary>
+    /// Names shown in the app for contexts from the user's own kubeconfig (its "Rename"), by context name. The file
+    /// keeps the real name, which kubectl and helm go on using.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> ContextDisplayNames { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>
+    /// Sign-in profiles by context name (see <see cref="KubeKeel.Clusters.SignInProfiles"/>): a context with one signs in
+    /// through its own cloud CLI configuration, so contexts on different cloud accounts stay signed in at once.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> SignInProfiles { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>
+    /// The Prometheus to chart from, by context, as "namespace/service:port", where KubeKeel doesn't find it by itself
+    /// (or finds the wrong one). Without one, it looks for the usual installs.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> PrometheusEndpoints { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>
+    /// Where the Logs page follows pods, when picked there (several namespaces and/or clusters merged into one
+    /// timeline). Empty: the header's context and namespace, following its changes.
+    /// </summary>
+    public IReadOnlyList<ClusterScope> LogScopes { get; init; } = [];
+
+    /// <summary>
+    /// Where the resource lists look, when picked on a list (one list across namespaces and/or clusters, with Cluster
+    /// and Namespace columns). Shared by every list, as the header's namespace is. Empty: the header's context and
+    /// namespace.
+    /// </summary>
+    public IReadOnlyList<ClusterScope> ListScopes { get; init; } = [];
+
+    /// <summary>
+    /// The places the Problems page shows side by side (each cluster's Overview findings). Empty: the header's context
+    /// and namespace.
+    /// </summary>
+    public IReadOnlyList<ClusterScope> ProblemScopes { get; init; } = [];
+
+    /// <summary>The open cluster tabs (each a context and the page it was on), restored at the next start.</summary>
+    public IReadOnlyList<ClusterTab> ClusterTabs { get; init; } = [];
+
+    /// <summary>Which of <see cref="ClusterTabs"/> is showing.</summary>
+    public int ActiveClusterTab { get; init; }
+
+    /// <summary>What's pinned to the nav (objects, lists, pages, in any cluster), oldest first.</summary>
+    public IReadOnlyList<Favourite> Favourites { get; init; } = [];
+
     /// <summary>Insight rules (by id) the user has turned off.</summary>
     public IReadOnlyList<string> DisabledInsights { get; init; } = [];
 
     /// <summary>Insights shows findings in kube-system and other system namespaces (add-ons there often need privileges by design).</summary>
     public bool InsightsIncludeSystem { get; init; }
+
+    /// <summary>The choices offered for <see cref="SecretHideSeconds"/> (0: never).</summary>
+    public static readonly IReadOnlyList<int> SecretHideChoices = [0, 15, 30, 60, 300];
+
+    /// <summary>
+    /// A revealed secret value (the Data view, a Secret's YAML) is hidden again after this many seconds; and a copied
+    /// one cleared from the clipboard (with <see cref="ClearCopiedSecrets"/>). 0: never.
+    /// </summary>
+    public int SecretHideSeconds { get; init; } = 60;
+
+    /// <summary>Revealed secret values are hidden as soon as the KubeKeel window loses focus (screen sharing, switching app).</summary>
+    public bool HideSecretsOnBlur { get; init; } = true;
+
+    /// <summary>A copied secret value is cleared from the clipboard after <see cref="SecretHideSeconds"/>, if it's still there.</summary>
+    public bool ClearCopiedSecrets { get; init; } = true;
+
+    /// <summary><see cref="SecretHideSeconds"/> as a time; null for never (and for nonsense in a hand-edited file).</summary>
+    public TimeSpan? SecretHideAfter => SecretHideSeconds > 0 ? TimeSpan.FromSeconds(Math.Min(SecretHideSeconds, 3600)) : null;
 
     /// <summary><see cref="ConnectTimeoutSeconds"/>, kept within the allowed range (the file may be hand-edited).</summary>
     [JsonIgnore]
@@ -103,8 +180,25 @@ public sealed record AppSettings
         DebugImage == other.DebugImage &&
         DebugImageCustom == other.DebugImageCustom &&
         InsightsIncludeSystem == other.InsightsIncludeSystem &&
+        SecretHideSeconds == other.SecretHideSeconds &&
+        HideSecretsOnBlur == other.HideSecretsOnBlur &&
+        ClearCopiedSecrets == other.ClearCopiedSecrets &&
         DisabledInsights.SequenceEqual(other.DisabledInsights) &&
         ProtectedContexts.SequenceEqual(other.ProtectedContexts) &&
+        HiddenContexts.SequenceEqual(other.HiddenContexts) &&
+        KubeConfigFolders.SequenceEqual(other.KubeConfigFolders) &&
+        LogScopes.SequenceEqual(other.LogScopes) &&
+        ListScopes.SequenceEqual(other.ListScopes) &&
+        ProblemScopes.SequenceEqual(other.ProblemScopes) &&
+        ClusterTabs.SequenceEqual(other.ClusterTabs) &&
+        ActiveClusterTab == other.ActiveClusterTab &&
+        Favourites.SequenceEqual(other.Favourites) &&
+        ContextDisplayNames.Count == other.ContextDisplayNames.Count &&
+        ContextDisplayNames.All(p => other.ContextDisplayNames.TryGetValue(p.Key, out var name) && name == p.Value) &&
+        SignInProfiles.Count == other.SignInProfiles.Count &&
+        SignInProfiles.All(p => other.SignInProfiles.TryGetValue(p.Key, out var profile) && profile == p.Value) &&
+        PrometheusEndpoints.Count == other.PrometheusEndpoints.Count &&
+        PrometheusEndpoints.All(p => other.PrometheusEndpoints.TryGetValue(p.Key, out var endpoint) && endpoint == p.Value) &&
         OpenLastPage == other.OpenLastPage &&
         LastPage == other.LastPage &&
         Namespaces.Count == other.Namespaces.Count &&

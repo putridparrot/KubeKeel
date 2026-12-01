@@ -1,0 +1,178 @@
+@implements IDisposable
+@inject ClusterTabsState Tabs
+@inject ClusterCatalog Catalog
+@inject IClusterManager ClusterManager
+@inject ClusterHealthMonitor Health
+@inject ISettingsService Settings
+
+@*
+    The open cluster tabs, under the header: each a cluster and the page it was on; picking one switches the app to it.
+    Shown with two tabs or more (the header's + opens another). A dot says whether each cluster's API server answers:
+    the showing one's from the status bar's check, the others' checked here every minute.
+*@
+@if (Tabs.Visible)
+{
+    <nav class="kp-tabs" aria-label="Cluster tabs">
+        @for (var i = 0; i < Tabs.Tabs.Count; i++)
+        {
+            var index = i;
+            var tab = Tabs.Tabs[i];
+            var active = i == Tabs.Active;
+            var health = HealthOf(tab.Context, active);
+            var isProtected = Settings.Current.ProtectedContexts.Contains(tab.Context);
+            <div class="kp-tab @(active ? "active" : null)" role="tab" aria-selected="@(active ? "true" : "false")">
+                <button type="button" class="kp-tab-main" @onclick="@(() => Tabs.Select(index))"
+                        title="@($"{Catalog.DisplayName(tab.Context)}{(tab.Path is { Length: > 1 } p ? $" · {p}" : "")}{HealthText(health)}")">
+                    <span class="kp-tab-dot @DotClass(health)" aria-hidden="true"></span>
+                    @if (isProtected)
+                    {
+                        <FluentIcon Value="@(new Icons.Filled.Size12.LockClosed())" Color="Color.Custom" CustomColor="var(--kp-bad)" Title="Protected context" />
+                    }
+                    <span class="kp-tab-name">@Catalog.DisplayName(tab.Context)</span>
+                </button>
+                @if (Tabs.Tabs.Count > 1)
+                {
+                    <button type="button" class="kp-tab-x" @onclick="@(() => Tabs.Close(index))" title="@($"Close this tab ({Catalog.DisplayName(tab.Context)}); the cluster stays")"
+                            aria-label="@($"Close {Catalog.DisplayName(tab.Context)}")">×</button>
+                }
+            </div>
+        }
+
+        @if (Tabs.Picking)
+        {
+            <span class="kp-tab-picker">
+                <select class="kp-select" @bind="_pick" aria-label="Cluster for the new tab">
+                    @foreach (var c in Catalog.Visible.OrderBy(c => Catalog.DisplayName(c.Name), StringComparer.OrdinalIgnoreCase))
+                    {
+                        <option @key="c.Name" value="@c.Name">@Catalog.DisplayName(c.Name)</option>
+                    }
+                </select>
+                <FluentButton Appearance="Appearance.Accent" OnClick="OpenPicked" Disabled="@string.IsNullOrEmpty(_pick)" Title="Open this cluster in a new tab, on its Overview">Open</FluentButton>
+                <FluentButton OnClick="@(() => Tabs.StopPicking())" Title="Close without opening a tab">Cancel</FluentButton>
+            </span>
+        }
+        else
+        {
+            <button type="button" class="kp-tab-new" @onclick="StartPicking" title="Open another cluster in a new tab" aria-label="New cluster tab">+</button>
+        }
+    </nav>
+}
+
+<style>
+    .kp-tabs { height: 32px; box-sizing: border-box; display: flex; align-items: stretch; gap: 2px; padding: 0 8px 0 12px; overflow-x: auto; overflow-y: hidden;
+               border-bottom: 1px solid var(--neutral-stroke-divider-rest); }
+    .kp-tab { display: flex; align-items: center; border-radius: 6px 6px 0 0; max-width: 240px; min-width: 0; flex: none; }
+    .kp-tab:hover { background: var(--neutral-fill-stealth-hover); }
+    .kp-tab.active { background: var(--neutral-fill-secondary-rest); box-shadow: inset 0 -2px var(--accent-fill-rest); }
+    .kp-tab-main { display: flex; align-items: center; gap: 6px; border: 0; background: none; color: inherit; font: inherit; font-size: 13px; padding: 0 6px 0 10px; height: 100%; cursor: pointer; min-width: 0; }
+    .kp-tab.active .kp-tab-main { font-weight: 600; }
+    .kp-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .kp-tab-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--neutral-stroke-rest); }
+    .kp-tab-dot.ok { background: var(--kp-ok); }
+    .kp-tab-dot.bad { background: var(--kp-bad); }
+    .kp-tab-x { border: 0; background: none; color: var(--neutral-foreground-hint); cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 6px; margin-right: 4px; border-radius: 4px; }
+    .kp-tab-x:hover { color: var(--neutral-foreground-rest); background: var(--neutral-fill-stealth-hover); }
+    .kp-tab-new { border: 0; background: none; color: var(--neutral-foreground-hint); cursor: pointer; font-size: 18px; line-height: 1; padding: 0 10px; border-radius: 4px; }
+    .kp-tab-new:hover { color: var(--neutral-foreground-rest); background: var(--neutral-fill-stealth-hover); }
+    .kp-tab-picker { display: inline-flex; align-items: center; gap: 6px; padding-left: 6px; }
+    .kp-tab-picker .kp-select { width: 220px; height: 26px; }
+</style>
+
+@code {
+    private string? _pick;
+    private readonly Dictionary<string, ClusterHealth> _health = new(StringComparer.Ordinal);
+    private readonly CancellationTokenSource _disposed = new();
+
+    protected override void OnInitialized()
+    {
+        Tabs.Changed += OnChanged;
+        Health.Changed += OnChanged;
+        Settings.Changed += OnChanged;
+        _ = HealthLoopAsync(_disposed.Token);
+    }
+
+    private void StartPicking()
+    {
+        // start on a cluster that isn't open yet
+        var open = Tabs.Tabs.Select(t => t.Context).ToHashSet(StringComparer.Ordinal);
+        _pick = Catalog.Visible.FirstOrDefault(c => !open.Contains(c.Name))?.Name ?? Catalog.Visible.FirstOrDefault()?.Name;
+        Tabs.StartPicking();
+    }
+
+    private void OpenPicked()
+    {
+        if (!string.IsNullOrEmpty(_pick))
+        {
+            Tabs.Open(_pick);
+        }
+    }
+
+    private ClusterHealth? HealthOf(string context, bool active) =>
+        active && Health.Current.Context == context ? Health.Current : _health.GetValueOrDefault(context);
+
+    private static string? DotClass(ClusterHealth? health) => health?.State switch
+    {
+        ClusterHealthState.Connected => "ok",
+        ClusterHealthState.Unreachable => "bad",
+        _ => null
+    };
+
+    private static string HealthText(ClusterHealth? health) => health?.State switch
+    {
+        ClusterHealthState.Connected => $" · answering{(health.Version is { } v ? $" ({v})" : "")}",
+        ClusterHealthState.Unreachable => $" · not answering{(health.Error is { } e ? $": {e}" : "")}",
+        _ => ""
+    };
+
+    // the other tabs' clusters: one /version each, every minute, while there are tabs to show
+    private async Task HealthLoopAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                if (Tabs.Visible)
+                {
+                    // a new tab gets its dot within seconds; the rest are rechecked once a minute
+                    var due = DateTimeOffset.UtcNow - TimeSpan.FromMinutes(1);
+                    var others = Tabs.Tabs.Where((_, i) => i != Tabs.Active).Select(t => t.Context).Distinct()
+                        .Where(c => _health.GetValueOrDefault(c)?.CheckedAt is not { } at || at < due)
+                        .ToList();
+                    foreach (var context in others)
+                    {
+                        try
+                        {
+                            _health[context] = await ClusterHealthMonitor.CheckAsync(ClusterManager.GetConnection(context).Api, context,
+                                _health.GetValueOrDefault(context)?.Version, cancellationToken);
+                        }
+                        catch (Exception e) when (e is not OperationCanceledException)
+                        {
+                            _health[context] = new ClusterHealth(context, ClusterHealthState.Unreachable, CheckedAt: DateTimeOffset.UtcNow, Error: e.Message);
+                        }
+                    }
+
+                    if (others.Count > 0)
+                    {
+                        await InvokeAsync(StateHasChanged);
+                    }
+                }
+
+                await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void OnChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        _disposed.Cancel();
+        Tabs.Changed -= OnChanged;
+        Health.Changed -= OnChanged;
+        Settings.Changed -= OnChanged;
+        _disposed.Dispose();
+    }
+}

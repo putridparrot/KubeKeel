@@ -1,0 +1,102 @@
+@page "/problems"
+@implements IDisposable
+@inject IKubernetesClientService KubernetesClientService
+@inject IClusterManager ClusterManager
+@inject ISettingsService Settings
+@inject ClusterCatalog Catalog
+@inject StatusBarState StatusBar
+
+@*
+    Problems across clusters: each place's Overview findings side by side (DEV, TST, STG, PROD...), live, worst
+    first; each links into its cluster. The places are picked here and remembered.
+*@
+<div class="pp-page">
+    <div class="pp-head">
+        <PageHeading>Problems</PageHeading>
+        <span class="pp-hint">Each cluster's Overview at a glance, side by side; a finding opens it in its cluster.</span>
+    </div>
+
+    <div class="pp-scopes">
+        <ScopePicker Scopes="@_scopes" ScopesChanged="SaveScopes" HeaderContext="@_context" HeaderNamespace="@_namespace"
+                     AriaLabel="Which clusters to show" AddTitle="Show another cluster (or namespace) here too" />
+        <FluentButton Appearance="Appearance.Lightweight" OnClick="AllClusters" Disabled="@(Catalog.Visible.Count == 0)"
+                      Title="@($"Show every cluster in your kubeconfig, all namespaces ({Catalog.Visible.Count}; hidden ones left out). Each connects, which may ask cloud sign-ins to run")">All clusters</FluentButton>
+    </div>
+
+    @if (Active.Count == 0)
+    {
+        <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">No cluster context is selected. Pick one on the Clusters page, or add one above.</FluentMessageBar>
+    }
+    else
+    {
+        <div class="pp-grid">
+            @foreach (var scope in Active)
+            {
+                <ScopeProblemsCard @key="scope" Scope="scope" />
+            }
+        </div>
+    }
+</div>
+
+<style>
+    .pp-page { display: flex; flex-direction: column; gap: 10px; height: calc(100vh - var(--kp-header) - var(--kp-status)); min-height: 0; padding-right: 16px; box-sizing: border-box; }
+    .pp-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 1.17em; }
+    .pp-head .kp-page-heading { margin: 0 8px 0 0; }
+    .pp-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .pp-scopes { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .pp-grid { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 12px; align-content: start; padding-bottom: 12px; }
+</style>
+
+@code {
+    private IReadOnlyList<ClusterScope> _scopes = [];
+    private string? _context;
+    private string? _namespace;
+
+    private IReadOnlyList<ClusterScope> Active =>
+        ClusterScope.Resolve(_scopes, _context, _namespace, ClusterManager.Contexts.Select(c => c.Name));
+
+    protected override void OnInitialized()
+    {
+        _scopes = Settings.Current.ProblemScopes;
+        ReadHeader();
+        KubernetesClientService.ContextChanged += OnHeaderChanged;
+        KubernetesClientService.NamespaceChanged += OnHeaderChanged;
+    }
+
+    private void ReadHeader()
+    {
+        _context = NullIfEmpty(KubernetesClientService.GetCurrentContext());
+        _namespace = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
+    }
+
+    private void OnHeaderChanged(object? sender, EventArgs e) => InvokeAsync(() =>
+    {
+        ReadHeader();
+        StateHasChanged(); // following the header (nothing picked): the card follows it
+    });
+
+    private void SaveScopes(IReadOnlyList<ClusterScope> scopes)
+    {
+        _scopes = scopes;
+        Settings.Update(s => s with { ProblemScopes = scopes });
+    }
+
+    private void AllClusters()
+    {
+        SaveScopes(Catalog.Visible.Select(c => new ClusterScope(c.Name, null)).ToList());
+        StatusBar.Post($"Showing {_scopes.Count} clusters");
+    }
+
+    protected override void OnAfterRender(bool firstRender) =>
+        StatusBar.SetPage(this, new PageStatus($"Problems · {Active.Count} {(Active.Count == 1 ? "place" : "places")}", PageStatusKind.Live,
+            "Each card is live (the same watches as the Overview); Helm releases are read every two minutes."));
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+
+    public void Dispose()
+    {
+        StatusBar.SetPage(this, null);
+        KubernetesClientService.ContextChanged -= OnHeaderChanged;
+        KubernetesClientService.NamespaceChanged -= OnHeaderChanged;
+    }
+}

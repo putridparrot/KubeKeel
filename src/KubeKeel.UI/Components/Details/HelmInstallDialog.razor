@@ -1,0 +1,349 @@
+@using KubeKeel.Helm
+@using KubeKeel.Components.Editor
+@inject HelmCharts Charts
+@inject StatusBarState StatusBar
+@inject KubeKeel.Clusters.ChangeGuard Guard
+@inject KubeKeel.Changes.ChangeLog ChangeLog
+@inject IKubernetesClientService KubernetesClientService
+
+@*
+    Installs a chart as a new release, or upgrades a release (to another chart version, or with other values), through
+    the helm CLI. The values in the editor are exactly what's applied (on top of the chart's defaults): an install
+    starts from the chart's defaults, an upgrade from the release's own values. A dry run shows what helm would do.
+*@
+<div class="action-backdrop" @onclick="CloseAsync">
+    <div class="action-dialog helm-install" role="dialog" aria-modal="true" aria-label="@Title" @onclick:stopPropagation="true"
+         @onkeydown="OnKeyDown" @onkeydown:stopPropagation="true" tabindex="-1">
+        <h3>@Title</h3>
+
+        <div class="hi-grid">
+            @if (IsUpgrade)
+            {
+                <label for="hi-chart">Chart</label>
+                @if (_matches is null)
+                {
+                    <span class="hi-hint">Looking for @Release!.Chart in your chart repositories…</span>
+                }
+                else if (_matches.Count == 0)
+                {
+                    <span class="hi-warn">
+                        None of your chart repositories has a chart called <code>@Release!.Chart</code>. Add the one it came
+                        from on the Helm charts page (<b>Charts…</b>), then try again.
+                    </span>
+                }
+                else
+                {
+                    <select id="hi-chart" class="kp-select" value="@_chart" @onchange="OnChartChanged" title="The repository chart to upgrade to (the release only records the chart's name)">
+                        @foreach (var match in _matches)
+                        {
+                            <option @key="match.Name" value="@match.Name">@match.Name</option>
+                        }
+                    </select>
+                }
+            }
+            else
+            {
+                <label for="hi-name">Release name</label>
+                <input id="hi-name" class="kp-select" @bind="_name" @bind:event="oninput" spellcheck="false" title="The release's name (lowercase letters, digits and -)" />
+                <label for="hi-ns">Namespace</label>
+                <input id="hi-ns" class="kp-select" @bind="_namespace" @bind:event="oninput" spellcheck="false" title="Where it goes; made if it doesn't exist (--create-namespace)" />
+                <label>Chart</label>
+                <code>@_chart</code>
+            }
+
+            @if (_chart is not null)
+            {
+                <label for="hi-version">Version</label>
+                <span class="hi-row">
+                    <select id="hi-version" class="kp-select" value="@_version" @onchange="OnVersionChanged" title="The chart version to install">
+                        @foreach (var version in _versions)
+                        {
+                            <option @key="version.Version" value="@version.Version">@version.Version@(version.AppVersion is { } app ? $" (app {app})" : "")@(IsUpgrade && version.Version == Release!.ChartVersion ? " · current" : "")</option>
+                        }
+                    </select>
+                    @if (IsUpgrade && Release!.ChartVersion is { } current)
+                    {
+                        <span class="hi-hint">now @current</span>
+                    }
+                </span>
+            }
+        </div>
+
+        @if (Problem is { } problem)
+        {
+            <div class="hi-warn">@problem</div>
+        }
+
+        <div class="hi-values-head">
+            <b>Values</b>
+            <span class="hi-hint">
+                @(IsUpgrade ? "The release's values now; what's here is applied, on top of the chart's defaults." : "The chart's defaults; change what you need (leave the rest as it is).")
+            </span>
+            @if (!IsUpgrade || _defaults is not null)
+            {
+                <button type="button" class="hi-link" @onclick="ShowDefaultsAsync" title="Put the chart version's default values in the editor">Chart defaults</button>
+            }
+            @if (IsUpgrade)
+            {
+                <button type="button" class="hi-link" @onclick="@(() => SetValues(Release!.Values))" title="Put the release's current values back in the editor">Current values</button>
+            }
+        </div>
+        <div class="hi-values">
+            @if (_valuesShown is not null)
+            {
+                <YamlEditor @ref="_editor" @key="_valuesKey" Value="@_valuesShown" />
+            }
+        </div>
+
+        <div class="dialog-command"><CommandButton Command="@CommandText" /></div>
+
+        @if (_result is { NotInstalled: true })
+        {
+            <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@_result.Error</FluentMessageBar>
+        }
+        else if (_result is not null)
+        {
+            <FluentMessageBar Intent="@(_result.Success ? MessageIntent.Success : MessageIntent.Error)" AllowDismiss="false">
+                @(_result.Success ? (_dryRun ? "Dry run passed: helm would do this (what it would apply is below)." : "Done.") : _result.Error)
+            </FluentMessageBar>
+            @if (!string.IsNullOrWhiteSpace(_result.Output))
+            {
+                <pre class="helm-output">@_result.Output</pre>
+            }
+        }
+        else if (_error is not null)
+        {
+            <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@_error</FluentMessageBar>
+        }
+
+        <div class="buttons">
+            <FluentButton OnClick="@(() => RunAsync(dryRun: true))" Disabled="@(!CanRun)" Title="Ask helm to render and check it without changing anything">Dry run</FluentButton>
+            <FluentButton Appearance="Appearance.Accent" OnClick="@(() => RunAsync(dryRun: false))" Disabled="@(!CanRun)"
+                          Title="@(IsUpgrade ? "Upgrade the release (a new revision; roll back from History if need be)" : "Install the chart as a new release")">
+                @(_busy ? "Working…" : IsUpgrade ? "Upgrade" : "Install")
+            </FluentButton>
+            <FluentButton OnClick="CloseAsync" Disabled="@_busy" Title="Close without changing anything (Esc)">Cancel</FluentButton>
+        </div>
+    </div>
+</div>
+
+<style>
+    .helm-install { width: min(860px, 94vw); max-height: 92vh; display: flex; flex-direction: column; }
+    .hi-grid { display: grid; grid-template-columns: 110px 1fr; gap: 8px 12px; align-items: center; font-size: 13px; }
+    .hi-grid .kp-select { width: 320px; max-width: 100%; }
+    .hi-row { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .hi-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .hi-warn { font-size: 12px; color: var(--kp-warn); }
+    .hi-values-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+    .hi-values { height: 300px; min-height: 160px; }
+    .hi-link { border: 0; background: none; padding: 0; font: inherit; font-size: 12px; color: var(--accent-foreground-rest); cursor: pointer; text-decoration: underline; }
+    .helm-install .helm-output {
+        margin: 0; max-height: 200px; overflow: auto; white-space: pre-wrap; font-size: 12px;
+        font-family: Consolas, "Cascadia Mono", Menlo, monospace; background: var(--neutral-layer-2); padding: 8px; border-radius: 4px;
+    }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public string ContextName { get; set; } = default!;
+
+    /// <summary>The release to upgrade; null to install <see cref="Chart"/>.</summary>
+    [Parameter] public HelmRelease? Release { get; set; }
+
+    /// <summary>To install: the chart ("repo/chart") and the version to start from.</summary>
+    [Parameter] public HelmChart? Chart { get; set; }
+
+    /// <summary>Raised when the dialog closes; true if something was installed or upgraded (so lists reload).</summary>
+    [Parameter] public EventCallback<bool> OnClose { get; set; }
+
+    private bool IsUpgrade => Release is not null;
+    private string Title => IsUpgrade ? $"Upgrade {Release!.Name}" : $"Install {Chart?.Name}";
+
+    private List<HelmChart>? _matches;
+    private string? _chart;
+    private List<HelmChart> _versions = [];
+    private string? _version;
+    private string _name = "";
+    private string _namespace = "";
+
+    private YamlEditor? _editor;
+    private string? _valuesShown;
+    private int _valuesKey;
+    private string? _defaults;
+
+    private bool _busy;
+    private bool _dryRun;
+    private bool _changed;
+    private HelmResult? _result;
+    private string? _error;
+
+    private string? Problem =>
+        IsUpgrade ? null : HelmCharts.ReleaseProblem(_name.Trim()) is { } p && _name.Length > 0 ? p
+        : HelmCharts.NamespaceProblem(_namespace.Trim()) is { } n && _namespace.Length > 0 ? n
+        : null;
+
+    private bool CanRun => !_busy && _chart is not null && _version is not null && _valuesShown is not null
+                           && (IsUpgrade || (HelmCharts.ReleaseProblem(_name.Trim()) is null && HelmCharts.NamespaceProblem(_namespace.Trim()) is null));
+
+    private string CommandText
+    {
+        get
+        {
+            try
+            {
+                return _chart is null || _version is null ? "" : HelmCharts.Display(Args("values.yaml", dryRun: false), null);
+            }
+            catch (HelmArgumentException)
+            {
+                return "";
+            }
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (IsUpgrade)
+        {
+            SetValues(Release!.Values);
+            await RunQuietlyAsync(async () =>
+            {
+                _matches = Release!.Chart is { } name ? (await Charts.FindAsync(name)).ToList() : [];
+                if (_matches.Count > 0)
+                {
+                    await PickChartAsync(_matches[0].Name);
+                }
+            });
+            _matches ??= [];
+        }
+        else if (Chart is not null)
+        {
+            _name = Chart.ShortName;
+            _namespace = KubernetesClientService.GetCurrentNamespace() is { Length: > 0 } ns ? ns : "default";
+            await PickChartAsync(Chart.Name, Chart.Version);
+            await ShowDefaultsAsync();
+        }
+    }
+
+    private async Task OnChartChanged(ChangeEventArgs e) => await PickChartAsync(e.Value as string ?? "");
+
+    private async Task PickChartAsync(string chart, string? version = null)
+    {
+        _chart = chart;
+        _defaults = null;
+        await RunQuietlyAsync(async () =>
+        {
+            _versions = (await Charts.VersionsAsync(chart)).ToList();
+
+            // the version asked for, else (upgrading) the newest, else the first
+            _version = _versions.FirstOrDefault(v => v.Version == version)?.Version ?? _versions.FirstOrDefault()?.Version;
+        });
+    }
+
+    private async Task OnVersionChanged(ChangeEventArgs e)
+    {
+        _version = e.Value as string;
+        _defaults = null;
+        if (!IsUpgrade)
+        {
+            await ShowDefaultsAsync(); // nothing edited yet that matters more than the new version's defaults
+        }
+    }
+
+    private async Task ShowDefaultsAsync()
+    {
+        if (_chart is null || _version is null)
+        {
+            return;
+        }
+
+        await RunQuietlyAsync(async () =>
+        {
+            _defaults = await Charts.ShowAsync(_chart, _version, "values");
+            SetValues(_defaults);
+        });
+    }
+
+    private void SetValues(string values)
+    {
+        _valuesShown = values;
+        _valuesKey++; // a fresh editor with this text
+    }
+
+    private IReadOnlyList<string> Args(string? valuesFile, bool dryRun) => IsUpgrade
+        ? HelmCharts.UpgradeArgs(ContextName, Release!.Name, Release.Namespace, _chart!, _version!, valuesFile, dryRun)
+        : HelmCharts.InstallArgs(ContextName, _name.Trim(), _namespace.Trim(), _chart!, _version!, valuesFile, dryRun);
+
+    private async Task RunAsync(bool dryRun)
+    {
+        _dryRun = dryRun;
+        _result = null;
+        _error = null;
+
+        // helm runs outside KubeKeel's API client, so the protected-context guard is checked here
+        if (!dryRun && !Guard.IsAllowed(ContextName))
+        {
+            _result = new HelmResult(false, "", new KubeKeel.Clusters.ProtectedContextException(ContextName, IsUpgrade ? "upgrade releases" : "install charts").Message);
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var values = _editor is not null ? await _editor.GetValueAsync() : _valuesShown;
+            _result = await Charts.RunWithValuesAsync(file => Args(file, dryRun), values);
+        }
+        catch (HelmArgumentException e)
+        {
+            _error = e.Message;
+            return;
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        if (!dryRun && _result.Success)
+        {
+            _changed = true;
+            var what = IsUpgrade ? $"{Release!.Namespace}/{Release.Name} to {_chart} {_version}" : $"{_namespace.Trim()}/{_name.Trim()} from {_chart} {_version}";
+            ChangeLog.Record(ContextName, IsUpgrade ? "helm upgrade" : "helm install", what, null, CommandText, null, null);
+            StatusBar.Post(IsUpgrade ? $"Upgraded {Release!.Name} to {_chart} {_version}" : $"Installed {_name.Trim()} ({_chart} {_version})");
+            await CloseAsync();
+        }
+        else if (!dryRun)
+        {
+            StatusBar.Post(_result.NotInstalled ? "Helm isn't installed" : $"Helm: {_result.Error}", success: false);
+        }
+    }
+
+    private async Task RunQuietlyAsync(Func<Task> work)
+    {
+        try
+        {
+            await work();
+        }
+        catch (HelmCommandException e)
+        {
+            _error = e.Result.NotInstalled ? HelmCli.NotInstalledMessage : $"Helm: {e.Message}";
+        }
+        catch (HelmArgumentException e)
+        {
+            _error = e.Message;
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        if (!_busy)
+        {
+            await OnClose.InvokeAsync(_changed);
+        }
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            await CloseAsync();
+        }
+    }
+}

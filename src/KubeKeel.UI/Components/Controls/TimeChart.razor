@@ -1,0 +1,262 @@
+@using System.Globalization
+@using KubeKeel.Metrics
+
+@*
+    A line chart of values over time (one metric, one axis): a line per series in the categorical colours, in fixed
+    order (a 9th and later fold into "Other"), levels (request, limit, allocatable) as dashed lines in neutral ink with
+    their names, a crosshair whose tooltip lists every series at that time, a legend, and a table of the values.
+    The SVG stretches to the width; text is HTML laid over it, so it never stretches with it.
+*@
+
+<figure class="tc" aria-label="@Chart.Title">
+    <figcaption class="tc-head">
+        <span class="tc-title">@Chart.Title</span>
+        @* identity is never colour alone: each line's name, with its latest value *@
+        <span class="tc-legend">
+            @for (var i = 0; i < _series.Count; i++)
+            {
+                var series = _series[i];
+                <span class="tc-key"><span class="tc-swatch s@(i + 1)"></span>@series.Name <span class="tc-dim">@Format(series.Points[^1].Value)</span></span>
+            }
+            @foreach (var (name, value) in Chart.Levels)
+            {
+                <span class="tc-key"><span class="tc-swatch level"></span>@name <span class="tc-dim">@Format(value)</span></span>
+            }
+        </span>
+    </figcaption>
+
+    <div class="tc-plot" style="height: @(Height)px" @onmouseleave="@(() => _hover = null)">
+        @* gridlines and their values: 0, half, top *@
+        @foreach (var tick in Ticks)
+        {
+            <div class="tc-grid" style="bottom: @Pct(tick / _top)"><span>@Format(tick)</span></div>
+        }
+
+        <svg viewBox="0 0 @W @Height" preserveAspectRatio="none" class="tc-svg" role="img" aria-label="@Summary">
+            @foreach (var (name, value) in Chart.Levels)
+            {
+                <line x1="0" x2="@W" y1="@Y(value)" y2="@Y(value)" class="tc-level" vector-effect="non-scaling-stroke" />
+            }
+            @for (var i = 0; i < _series.Count; i++)
+            {
+                <path d="@Path(_series[i])" class="tc-line s@(i + 1)" vector-effect="non-scaling-stroke" />
+            }
+            @if (_hover is { } h)
+            {
+                <line x1="@X(_times[h])" x2="@X(_times[h])" y1="0" y2="@Height" class="tc-cross" vector-effect="non-scaling-stroke" />
+            }
+            @* the pointer finds the time: a band per point, wider than any line *@
+            @for (var i = 0; i < _times.Count; i++)
+            {
+                var index = i;
+                <rect x="@Band(index).Left" width="@Band(index).Width" y="0" height="@Height" class="tc-hit" @onmouseenter="@(() => _hover = index)" />
+            }
+        </svg>
+
+        @foreach (var (name, value) in Chart.Levels)
+        {
+            <div class="tc-level-label" style="bottom: @Pct(value / _top)">@name</div>
+        }
+
+        @if (_hover is { } hovered)
+        {
+            var left = _times.Count < 2 ? 0 : (double)hovered / (_times.Count - 1);
+            <div class="tc-tip" style="left: @Pct(left); transform: translateX(@(left > 0.6 ? "calc(-100% - 10px)" : "10px"))">
+                <div class="tc-tip-time">@Time(_times[hovered], withDay: true)</div>
+                @for (var i = 0; i < _series.Count; i++)
+                {
+                    var value = ValueAt(_series[i], _times[hovered]);
+                    <div><span class="tc-swatch s@(i + 1)"></span>@_series[i].Name <b>@(value is { } v ? Format(v) : "–")</b></div>
+                }
+                @foreach (var (name, value) in Chart.Levels)
+                {
+                    <div><span class="tc-swatch level"></span>@name <b>@Format(value)</b></div>
+                }
+            </div>
+        }
+    </div>
+
+    <div class="tc-axis">
+        @if (_times.Count > 0)
+        {
+            <span>@Time(_times[0])</span>
+            <span>@Time(_times[_times.Count / 2])</span>
+            <span>@Time(_times[^1])</span>
+        }
+    </div>
+
+    @* the values without hovering (and for readers who can't tell the colours apart) *@
+    <details class="tc-table">
+        <summary>Table</summary>
+        <div class="tc-table-scroll">
+            <table>
+                <thead>
+                    <tr><th>Time</th>@foreach (var series in _series) { <th>@series.Name</th> }</tr>
+                </thead>
+                <tbody>
+                    @foreach (var time in _times.AsEnumerable().Reverse())
+                    {
+                        <tr>
+                            <td>@Time(time, withDay: true)</td>
+                            @foreach (var series in _series)
+                            {
+                                <td>@(ValueAt(series, time) is { } v ? Format(v) : "–")</td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </details>
+</figure>
+
+<style>
+    /* the reference categorical palette, in fixed order; dark mode has its own steps (validated against each surface) */
+    .tc {
+        --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
+        margin: 0 0 14px; display: flex; flex-direction: column; gap: 4px; min-width: 0;
+    }
+    .kp-dark .tc { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; }
+    .tc-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+    .tc-title { font-weight: 600; font-size: 13px; }
+    .tc-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--neutral-foreground-rest); }
+    .tc-key { display: inline-flex; align-items: center; gap: 5px; }
+    .tc-dim { color: var(--neutral-foreground-hint); }
+    .tc-swatch { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+    .tc-swatch.level { background: none; border-top: 2px dashed var(--neutral-foreground-hint); height: 0; }
+    .s1 { --c: var(--s1); } .s2 { --c: var(--s2); } .s3 { --c: var(--s3); } .s4 { --c: var(--s4); }
+    .s5 { --c: var(--s5); } .s6 { --c: var(--s6); } .s7 { --c: var(--s7); } .s8 { --c: var(--s8); }
+    .tc-swatch[class*=" s"] { background: var(--c); }
+    .tc-plot { position: relative; margin-left: 52px; border-bottom: 1px solid var(--neutral-stroke-rest); }
+    .tc-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+    .tc-line { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+    .tc-level { stroke: var(--neutral-foreground-hint); stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .tc-cross { stroke: var(--neutral-foreground-hint); stroke-width: 1; }
+    .tc-hit { fill: transparent; cursor: crosshair; }
+    /* recessive grid: hairlines, values in the hint ink, outside the plot on the left */
+    .tc-grid { position: absolute; left: 0; right: 0; border-top: 1px solid var(--neutral-stroke-divider-rest); pointer-events: none; }
+    .tc-grid span { position: absolute; right: calc(100% + 6px); transform: translateY(-50%); font-size: 11px; color: var(--neutral-foreground-hint); white-space: nowrap; }
+    .tc-level-label { position: absolute; right: 2px; transform: translateY(-100%); font-size: 11px; color: var(--neutral-foreground-hint); pointer-events: none; }
+    .tc-tip {
+        position: absolute; top: 4px; z-index: 2; pointer-events: none; min-width: 140px;
+        background: var(--neutral-layer-floating, var(--neutral-layer-1)); color: var(--neutral-foreground-rest);
+        border: 1px solid var(--neutral-stroke-rest); border-radius: 6px; padding: 6px 8px; font-size: 12px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15); display: flex; flex-direction: column; gap: 2px;
+    }
+    .tc-tip-time { color: var(--neutral-foreground-hint); }
+    .tc-tip b { font-weight: 600; margin-left: 4px; }
+    .tc-axis { display: flex; justify-content: space-between; margin-left: 52px; font-size: 11px; color: var(--neutral-foreground-hint); }
+    .tc-table summary { font-size: 12px; color: var(--neutral-foreground-hint); cursor: pointer; width: fit-content; }
+    .tc-table-scroll { max-height: 200px; overflow: auto; }
+    .tc-table table { border-collapse: collapse; font-size: 12px; }
+    .tc-table th, .tc-table td { padding: 2px 10px 2px 0; text-align: right; white-space: nowrap; }
+    .tc-table th:first-child, .tc-table td:first-child { text-align: left; }
+</style>
+
+@code {
+    private const double W = 1000; // the SVG's own width; it stretches to the panel
+
+    [Parameter, EditorRequired] public MetricChart Chart { get; set; } = default!;
+    [Parameter] public int Height { get; set; } = 150;
+
+    private IReadOnlyList<MetricSeries> _series = [];
+    private List<DateTimeOffset> _times = [];
+    private Dictionary<MetricSeries, Dictionary<DateTimeOffset, double>> _values = new();
+    private DateTimeOffset _start;
+    private double _span = 1;
+    private double _top = 1;
+    private TimeSpan _step;
+    private int? _hover;
+
+    protected override void OnParametersSet()
+    {
+        _series = Fold(Chart.Series);
+        _times = _series.SelectMany(s => s.Points.Select(p => p.Time)).Distinct().Order().ToList();
+        _values = _series.ToDictionary(s => s, s => s.Points.GroupBy(p => p.Time).ToDictionary(g => g.Key, g => g.Last().Value));
+        _start = _times.FirstOrDefault();
+        _span = _times.Count > 1 ? (_times[^1] - _start).TotalSeconds : 1;
+        _step = _times.Count > 1 ? _times.Zip(_times.Skip(1), (a, b) => b - a).Min() : TimeSpan.FromMinutes(1);
+        var max = _series.SelectMany(s => s.Points).Select(p => p.Value).Concat(Chart.Levels.Select(l => l.Value)).DefaultIfEmpty(0).Max();
+        _top = Nice(max * 1.1);
+        if (_hover >= _times.Count)
+        {
+            _hover = null;
+        }
+    }
+
+    // eight colours, in order; anything past them is summed as "Other" (never a generated ninth hue)
+    private static IReadOnlyList<MetricSeries> Fold(IReadOnlyList<MetricSeries> series)
+    {
+        if (series.Count <= 8)
+        {
+            return series;
+        }
+
+        var rest = series.Skip(7).SelectMany(s => s.Points).GroupBy(p => p.Time).Select(g => (g.Key, g.Sum(p => p.Value))).OrderBy(p => p.Key).ToList();
+        return [.. series.Take(7), new MetricSeries("Other", rest)];
+    }
+
+    private IEnumerable<double> Ticks => [0, _top / 2, _top];
+
+    private string Summary =>
+        $"{Chart.Title}: " + string.Join("; ", _series.Select(s => $"{s.Name} now {Format(s.Points[^1].Value)}, peak {Format(s.Points.Max(p => p.Value))}"));
+
+    private double X(DateTimeOffset time) => _span <= 0 ? 0 : (time - _start).TotalSeconds / _span * W;
+
+    private double Y(double value) => Height - value / _top * Height;
+
+    private (double Left, double Width) Band(int index)
+    {
+        var left = index == 0 ? 0 : (X(_times[index - 1]) + X(_times[index])) / 2;
+        var right = index == _times.Count - 1 ? W : (X(_times[index]) + X(_times[index + 1])) / 2;
+        return (left, Math.Max(0.5, right - left));
+    }
+
+    // a gap in the data (Prometheus has no sample there) breaks the line rather than bridging it
+    private string Path(MetricSeries series)
+    {
+        var parts = new List<string>();
+        DateTimeOffset? previous = null;
+        foreach (var (time, value) in series.Points)
+        {
+            var move = previous is null || time - previous.Value > _step * 1.5;
+            parts.Add(string.Create(CultureInfo.InvariantCulture, $"{(move ? 'M' : 'L')}{X(time):0.##},{Y(value):0.##}"));
+            previous = time;
+        }
+
+        return string.Join(' ', parts);
+    }
+
+    private double? ValueAt(MetricSeries series, DateTimeOffset time) =>
+        _values.TryGetValue(series, out var values) && values.TryGetValue(time, out var value) ? value : null;
+
+    private string Format(double value) => PrometheusMetrics.Format(value, Chart.Unit);
+
+    private string Time(DateTimeOffset time, bool withDay = false)
+    {
+        var local = time.ToLocalTime();
+        return withDay || _span > 86400 ? local.ToString("ddd HH:mm", CultureInfo.CurrentCulture) : local.ToString("HH:mm", CultureInfo.CurrentCulture);
+    }
+
+    private static string Pct(double fraction) => (Math.Clamp(fraction, 0, 1) * 100).ToString("0.###", CultureInfo.InvariantCulture) + "%";
+
+    // a round top for the axis: 1, 2, 2.5 or 5 times a power of ten (in the unit's own steps for bytes)
+    private double Nice(double value)
+    {
+        if (value <= 0)
+        {
+            return Chart.Unit == MetricUnit.Bytes ? 1024 * 1024 : 0.01;
+        }
+
+        var power = Math.Pow(Chart.Unit == MetricUnit.Bytes ? 2 : 10, Math.Floor(Math.Log(value, Chart.Unit == MetricUnit.Bytes ? 2 : 10)));
+        foreach (var factor in Chart.Unit == MetricUnit.Bytes ? new[] { 1.0, 1.5, 2 } : [1.0, 2, 2.5, 5, 10])
+        {
+            if (power * factor >= value)
+            {
+                return power * factor;
+            }
+        }
+
+        return power * (Chart.Unit == MetricUnit.Bytes ? 2 : 10);
+    }
+}

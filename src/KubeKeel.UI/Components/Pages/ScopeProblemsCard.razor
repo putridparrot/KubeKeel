@@ -1,0 +1,287 @@
+@using KubeKeel.Helm
+@implements IDisposable
+@inject IApiDiscovery Discovery
+@inject IResourceWatcherPool WatcherPool
+@inject IClusterManager ClusterManager
+@inject IKubernetesClientService KubernetesClientService
+@inject ClusterCatalog Catalog
+@inject NavigationManager Navigation
+@inject KubeKeel.Security.ImageScanner Scanner
+
+@*
+    One place (a context, and a namespace or all) on the Problems page: its Overview at a glance and what's wrong,
+    worst first, live. A finding links into its cluster (switching the app to it).
+*@
+<section class="sp-card @(Summary is { Severe: > 0 } ? "bad" : Summary is { Warnings: > 0 } ? "warn" : null)" aria-label="@Title">
+    <header class="sp-head">
+        <span class="sp-title" title="@Scope.Label">@Title</span>
+        @if (Summary is { } summary)
+        {
+            <span class="sp-verdict @(summary.Severe > 0 ? "bad" : summary.Warnings > 0 ? "warn" : "ok")">
+                @(summary.Severe > 0 ? $"✗ {summary.Severe} failing" : summary.Warnings > 0 ? "⚠" : "✓ no problems")@(summary.Warnings > 0 ? $"{(summary.Severe > 0 ? " · " : " ")}{summary.Warnings} to look at" : "")
+            </span>
+        }
+        <button type="button" class="sp-open" @onclick="OpenOverview" title="@($"Open {Title} in the app (its Overview)")">Open</button>
+    </header>
+
+    @if (_error is not null)
+    {
+        <div class="sp-error">@_error</div>
+    }
+    else if (Summary is null)
+    {
+        <FluentProgress />
+        <div class="sp-hint">Connecting…</div>
+    }
+    else
+    {
+        var s = Summary;
+        <div class="sp-counts">
+            @if (s.NodesTotal > 0)
+            {
+                <span title="Nodes ready">@s.NodesReady/@s.NodesTotal nodes</span>
+            }
+            <span title="Pods (in this namespace, or all)">@s.PodsTotal pods</span>
+            @if (s.PodsFailing > 0)
+            {
+                <span class="bad">@s.PodsFailing failing</span>
+            }
+            @if (s.PodsPending > 0)
+            {
+                <span class="warn">@s.PodsPending pending</span>
+            }
+        </div>
+
+        @if (s.Findings.Count > 0)
+        {
+            <ul class="sp-list">
+                @foreach (var finding in s.Findings.Take(_showAll ? int.MaxValue : Shown))
+                {
+                    <li>
+                        <span class="@(finding.Severe ? "bad" : "warn")" aria-label="@(finding.Severe ? "failing" : "warning")">@(finding.Severe ? "✗" : "⚠")</span>
+                        <button type="button" class="sp-link" @onclick="@(() => Open(finding))" title="@($"Open {finding.Label} in {Title}")">@finding.Label</button>
+                        @if (finding.Namespace is { } ns && Scope.Namespace is null)
+                        {
+                            <span class="sp-ns">@ns</span>
+                        }
+                        <span class="sp-why">@finding.Why</span>
+                    </li>
+                }
+            </ul>
+            @if (s.Findings.Count > Shown && !_showAll)
+            {
+                <button type="button" class="sp-more" @onclick="@(() => _showAll = true)">@($"{s.Findings.Count - Shown} more…")</button>
+            }
+        }
+
+        @foreach (var problem in WatchProblems)
+        {
+            <div class="sp-hint">@problem</div>
+        }
+    }
+</section>
+
+<style>
+    .sp-card { border: 1px solid var(--neutral-stroke-rest); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    .sp-card.bad { box-shadow: inset 3px 0 var(--kp-bad); }
+    .sp-card.warn { box-shadow: inset 3px 0 var(--kp-warn); }
+    .sp-head { display: flex; align-items: baseline; gap: 10px; }
+    .sp-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    .sp-verdict { font-size: 12px; white-space: nowrap; }
+    .sp-open { margin-left: auto; border: 0; background: none; padding: 0; font: inherit; font-size: 12px; color: var(--accent-foreground-rest); cursor: pointer; text-decoration: underline; }
+    .sp-counts { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--neutral-foreground-hint); }
+    .sp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+    .sp-list li { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+    .sp-link { border: 0; background: none; padding: 0; font: inherit; color: var(--accent-foreground-rest); cursor: pointer; text-decoration: underline; white-space: nowrap; }
+    .sp-ns { font-size: 12px; color: var(--neutral-foreground-hint); white-space: nowrap; }
+    .sp-why { color: var(--neutral-foreground-rest); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    .sp-more { align-self: flex-start; border: 0; background: none; padding: 0; font: inherit; font-size: 12px; color: var(--accent-foreground-rest); cursor: pointer; }
+    .sp-hint { font-size: 12px; color: var(--neutral-foreground-hint); display: flex; gap: 6px; align-items: center; }
+    .sp-error { font-size: 12px; color: var(--kp-warn); overflow-wrap: anywhere; }
+    .sp-card .bad, .sp-verdict.bad { color: var(--kp-bad); }
+    .sp-card .warn, .sp-verdict.warn { color: var(--kp-warn); }
+    .sp-verdict.ok { color: var(--kp-ok); }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public ClusterScope Scope { get; set; } = default!;
+
+    private const int Shown = 8;
+
+    private OverviewTypes? _types;
+    private readonly List<WatcherLease> _leases = [];
+    private WatcherLease? _nodes, _pods, _services, _claims;
+    private readonly List<WatcherLease> _workloads = [];
+    private IReadOnlyList<HelmReleaseHistory> _helm = [];
+    private ClusterFindingsSummary? Summary;
+    private string? _error;
+    private bool _showAll;
+    private long _renderedVersion = -1;
+    private ClusterScope? _started;
+    private readonly CancellationTokenSource _disposed = new();
+
+    private string Title => $"{Catalog.DisplayName(Scope.Context)} / {Scope.Namespace ?? "all namespaces"}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Scope == _started)
+        {
+            return;
+        }
+
+        _started = Scope;
+        Release();
+        Summary = null;
+        _error = null;
+        try
+        {
+            var discovery = await Discovery.GetAsync(Scope.Context, cancellationToken: _disposed.Token);
+            _types = OverviewTypes.From(discovery);
+        }
+        catch (Exception e) when (!_disposed.IsCancellationRequested)
+        {
+            _error = $"Couldn't reach it: {Innermost(e).Message}";
+            return;
+        }
+
+        // the Overview's lists (from the shared pool: an open Overview of the same place uses the same watchers), less
+        // events and metrics, which the findings don't need
+        foreach (var (type, ns) in _types.Watches(Scope.Namespace))
+        {
+            if (type == _types.Events || type == _types.NodeMetrics || type == _types.PodMetrics)
+            {
+                continue;
+            }
+
+            var lease = WatcherPool.Acquire(Scope.Context, type, ns);
+            _leases.Add(lease);
+            if (type == _types.Nodes) _nodes = lease;
+            else if (type == _types.Pods) _pods = lease;
+            else if (type == _types.Services) _services = lease;
+            else if (type == _types.Claims) _claims = lease;
+            else _workloads.Add(lease);
+        }
+
+        Recompute();
+        _ = HelmLoopAsync(Scope, _disposed.Token);
+        _ = RenderLoopAsync(_disposed.Token);
+    }
+
+    private long Version => _leases.Sum(l => l.Watcher.Version + (long)l.Watcher.Status) + _helm.Count + Scanner.Version;
+
+    private void Recompute()
+    {
+        if (_types is null)
+        {
+            return;
+        }
+
+        _renderedVersion = Version;
+        if (_pods?.Watcher.Status == WatcherStatus.Starting)
+        {
+            return; // "Connecting…" until the pods are in: they're most of the picture
+        }
+
+        Summary = ClusterFindings.From(_types,
+            _nodes?.Watcher.Snapshot() ?? [], _pods?.Watcher.Snapshot() ?? [],
+            _workloads.SelectMany(l => l.Watcher.Snapshot()).ToList(),
+            _services?.Watcher.Snapshot() ?? [], _claims?.Watcher.Snapshot() ?? [],
+            _helm, _pods?.Watcher.Status == WatcherStatus.Synced, DateTimeOffset.UtcNow, Scanner.Last);
+    }
+
+    // lists that can't be read say so (no permission for nodes, say), so a short list isn't mistaken for a healthy one
+    private IEnumerable<string> WatchProblems =>
+        _leases.Where(l => l.Watcher.Status is WatcherStatus.Denied or WatcherStatus.Reconnecting)
+            .Select(l => $"{l.Watcher.Type.Title}: {(l.Watcher.Status == WatcherStatus.Denied ? "no permission to list" : "reconnecting")}");
+
+    private async Task RenderLoopAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                await InvokeAsync(() =>
+                {
+                    if (Version != _renderedVersion)
+                    {
+                        Recompute();
+                        StateHasChanged();
+                    }
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    // Helm releases embed whole charts: read every two minutes rather than watched
+    private async Task HelmLoopAsync(ClusterScope scope, CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested && scope == _started)
+            {
+                try
+                {
+                    _helm = await HelmReleases.ListAsync(ClusterManager.GetConnection(scope.Context).Api, scope.Namespace, cancellationToken);
+                }
+                catch (Exception e) when (!cancellationToken.IsCancellationRequested && e is not OperationCanceledException)
+                {
+                    _helm = []; // no permission to read Helm's Secrets, say: the other findings still show
+                }
+
+                await InvokeAsync(() =>
+                {
+                    Recompute();
+                    StateHasChanged();
+                });
+                await Task.Delay(TimeSpan.FromMinutes(2), cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    // into the cluster: switch the app to it, then open the object (its list selects it, switching namespace if need be)
+    private void Open(ClusterFinding finding)
+    {
+        UseScope();
+        Navigation.NavigateTo(finding.Type is { } type
+            ? $"{type.RoutePath}?select={Uri.EscapeDataString(finding.Key)}"
+            : "/helm");
+    }
+
+    private void OpenOverview()
+    {
+        UseScope();
+        Navigation.NavigateTo("/overview");
+    }
+
+    private void UseScope() =>
+        KubernetesClientService.UseContext(Scope.Context, Scope.Namespace ?? "");
+
+    private static Exception Innermost(Exception e) => e.InnerException is { } inner ? Innermost(inner) : e;
+
+    private void Release()
+    {
+        foreach (var lease in _leases)
+        {
+            lease.Dispose();
+        }
+
+        _leases.Clear();
+        _workloads.Clear();
+        _nodes = _pods = _services = _claims = null;
+        _helm = [];
+    }
+
+    public void Dispose()
+    {
+        _disposed.Cancel();
+        Release();
+        _disposed.Dispose();
+    }
+}

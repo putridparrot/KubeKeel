@@ -8,6 +8,8 @@
 @inject PortForwardManager PortForwards
 @inject ISettingsService Settings
 @inject AppCommands Commands
+@inject ClusterCatalog Catalog
+@inject FavouritesState Favourites
 
 <PageHeading>Search</PageHeading>
 
@@ -259,6 +261,24 @@ else
     // the user's own templates (~/.kubekeel/templates) too: read once per visit, not per keystroke
     private readonly Lazy<IReadOnlyList<YamlTemplate>> _templates = new(() => YamlTemplates.Load(AppIdentity.DataFile("templates")).Templates);
 
+    // what a pinned page is called: a known page's title, a resource list's type ("deployments" → "Deployments")
+    private static string PageTitle(string path)
+    {
+        var bare = path.Split('?')[0].TrimEnd('/');
+        if (Pages.FirstOrDefault(p => p.Path == bare) is { Title: { } title })
+        {
+            return title;
+        }
+
+        var segments = bare.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments is ["r", _, _, var plural])
+        {
+            return char.ToUpperInvariant(plural[0]) + plural[1..];
+        }
+
+        return segments.Length == 0 ? "Clusters" : bare;
+    }
+
     private sealed record PaletteCommand(string Group, string Title, IReadOnlyList<string> Keywords, Func<Task> Run, string? Detail = null);
 
     // with objects listed too, only the best few commands (VS Code's Ctrl+P / Ctrl+Shift+P split, in one box)
@@ -276,6 +296,10 @@ else
     private static readonly (string Title, string Path, string[] Keywords)[] Pages =
     [
         ("Overview", "/overview", ["dashboard", "health", "home"]),
+        ("Problems across clusters", "/problems", ["problems", "health", "all clusters", "failing", "dashboard"]),
+        ("Map", "/map", ["graph", "xray", "topology", "ingress", "service", "relationships", "resource map"]),
+        ("Access (RBAC)", "/access", ["rbac", "permissions", "who can", "can i", "roles", "rolebindings", "service account", "auth can-i"]),
+        ("Helm Charts", "/helm/charts", ["charts", "install", "repo", "repositories"]),
         ("Port Forwards", "/port-forwards", ["port-forward", "tunnel", "forwarding"]),
         ("Events", "/events", ["warnings"]),
         ("Logs", "/logs", ["log", "tail", "follow"]),
@@ -292,6 +316,34 @@ else
         foreach (var (title, path, keywords) in Pages)
         {
             yield return new("Go to", title, keywords, () => Go(path));
+        }
+
+        // what's pinned, from any cluster (opening one there switches to it)
+        foreach (var favourite in Favourites.All)
+        {
+            var other = favourite.Context != _context;
+            yield return new("Pinned", favourite.Title, ["pinned", "favourite", "pin", favourite.Kind ?? "", favourite.Context], () =>
+            {
+                if (!Favourites.Open(favourite))
+                {
+                    StatusBar.Post($"{favourite.Context} isn't in your kubeconfig any more", success: false);
+                }
+
+                return Task.CompletedTask;
+            }, $"{favourite.Kind}{(other ? $" · {Catalog.DisplayName(favourite.Context)}" : "")}");
+        }
+
+        // the page Ctrl+K was pressed on: pin (or unpin) it
+        if (_context is not null && Commands.PageBeforeSearch is { Length: > 1 } page && !page.StartsWith("/search", StringComparison.Ordinal))
+        {
+            var pinned = Favourites.IsPinned(_context, page);
+            var pageTitle = PageTitle(page);
+            yield return new("Pinned", $"{(pinned ? "Unpin" : "Pin")} this page ({pageTitle})", ["pin", "favourite", "bookmark", "hotbar"], () =>
+            {
+                var now = Favourites.Toggle(new KubeKeel.Clusters.Favourite(_context, page, pageTitle));
+                StatusBar.Post(now ? $"Pinned {pageTitle} (in the nav)" : $"Unpinned {pageTitle}");
+                return Task.CompletedTask;
+            });
         }
 
         foreach (var template in _templates.Value)
@@ -331,9 +383,11 @@ else
             }, _namespace is null ? _context : $"{_context} / {_namespace}");
         }
 
-        foreach (var context in ClusterManager.Contexts.Where(c => c.Name != _context))
+        // hidden contexts stay out of the way (Clusters → Show hidden still reaches them)
+        foreach (var context in Catalog.Visible.Where(c => c.Name != _context))
         {
-            yield return new("Cluster", $"Switch to {context.Name}", ["context", "cluster", "switch", context.ClusterName ?? ""],
+            var shown = Catalog.DisplayName(context.Name);
+            yield return new("Cluster", $"Switch to {shown}", ["context", "cluster", "switch", context.Name, context.ClusterName ?? ""],
                 () => SwitchCluster(context.Name), context.Server);
         }
 

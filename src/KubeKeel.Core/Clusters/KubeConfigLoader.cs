@@ -39,6 +39,73 @@ public static class KubeConfigLoader
         return [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".kube", "config")];
     }
 
+    /// <summary>
+    /// The kubeconfig files in KubeKeel's own folder (clusters added in the app), sorted by name. They're merged after
+    /// the user's files, so on a name clash the user's own definition wins, as with kubectl.
+    /// </summary>
+    public static IReadOnlyList<string> FolderPaths(string? folder)
+    {
+        if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
+        {
+            return [];
+        }
+
+        try
+        {
+            return Directory.EnumerateFiles(folder, "*.yaml").Order(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    // names a kubeconfig is usually saved under: config, foo.yaml, foo.kubeconfig...
+    private static readonly HashSet<string> KubeConfigExtensions = new(StringComparer.OrdinalIgnoreCase)
+        { "", ".yaml", ".yml", ".conf", ".config", ".kubeconfig", ".kubeconf" };
+
+    private const long MaxKubeConfigSize = 1024 * 1024;
+
+    /// <summary>
+    /// The kubeconfig files in a folder the user picked to watch (Lens's "sync folders"), sorted by name: files with a
+    /// kubeconfig-like name (config, *.yaml, *.kubeconfig...) that have contexts. Other files (notes, scripts, a
+    /// hidden .DS_Store) are skipped rather than reported as broken kubeconfigs. Not recursive.
+    /// </summary>
+    public static IReadOnlyList<string> WatchedFolderPaths(string folder)
+    {
+        if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
+        {
+            return [];
+        }
+
+        try
+        {
+            return new DirectoryInfo(folder).EnumerateFiles()
+                .Where(f => !f.Name.StartsWith('.') && KubeConfigExtensions.Contains(f.Extension) && f.Length is > 0 and <= MaxKubeConfigSize)
+                .Where(f => LooksLikeKubeConfig(f.FullName))
+                .Select(f => f.FullName)
+                .Order(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    private static bool LooksLikeKubeConfig(string path)
+    {
+        try
+        {
+            var text = File.ReadAllText(path);
+            return text.Contains("contexts:", StringComparison.Ordinal) && text.Contains("clusters:", StringComparison.Ordinal);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     public static KubeConfigLoadResult Load(IEnumerable<string> paths)
     {
         var contexts = new List<Context>();

@@ -1,0 +1,207 @@
+@using KubeKeel.Security
+@implements IDisposable
+@inject ImageScanner Scanner
+@inject IExternalBrowser Browser
+
+@*
+    A pod's or workload's images, scanned for known vulnerabilities with Trivy on request (scans are slow; the first
+    downloads Trivy's database), remembered for a day per image. A pod is scanned by the digest it runs.
+*@
+<div class="is">
+    @if (_images.Count == 0)
+    {
+        <div class="is-hint">No container images here.</div>
+    }
+    else
+    {
+        @if (_images.Any(i => Scanner.IsScanning(i.Reference)))
+        {
+            <FluentProgress />
+        }
+        <div class="is-bar">
+            <FluentButton Appearance="Appearance.Accent" OnClick="ScanAllAsync" Disabled="@(_images.All(i => Scanner.IsScanning(i.Reference)))"
+                          Title="Scan every image here with Trivy (one at a time; the first scan downloads Trivy's database, which takes a while)">Scan all</FluentButton>
+            <span class="is-hint">With Trivy, on this computer. Results are kept for a day.</span>
+        </div>
+
+        @foreach (var image in _images)
+        {
+            var scan = _results.GetValueOrDefault(image.Reference) ?? Scanner.Last(image.Reference);
+            var scanning = Scanner.IsScanning(image.Reference);
+            var open = _open.Contains(image.Reference);
+            <section class="is-image">
+                <div class="is-image-head">
+                    <div class="is-image-name">
+                        <b>@image.Container</b>
+                        <code title="@(image.Reference == image.Image ? image.Image : $"{image.Image}, running {image.Reference}")">@image.Image</code>
+                        @if (image.Reference != image.Image)
+                        {
+                            <span class="is-hint" title="@image.Reference">by the digest it runs</span>
+                        }
+                    </div>
+                    @if (scanning)
+                    {
+                        <span class="is-hint">Scanning…</span>
+                    }
+                    else
+                    {
+                        <FluentButton OnClick="@(() => ScanAsync(image))" Title="@($"trivy image {image.Reference}")">@(scan is null ? "Scan" : "Scan again")</FluentButton>
+                    }
+                </div>
+
+                @if (scan?.Problem is { } problem)
+                {
+                    <div class="is-problem">@problem</div>
+                }
+                else if (scan is not null)
+                {
+                    <div class="is-counts">
+                        @if (scan.Vulnerabilities.Count == 0)
+                        {
+                            <span class="is-ok">✓ No known vulnerabilities</span>
+                        }
+                        else
+                        {
+                            @foreach (var severity in new[] { VulnerabilitySeverity.Critical, VulnerabilitySeverity.High, VulnerabilitySeverity.Medium, VulnerabilitySeverity.Low })
+                            {
+                                var n = scan.Count(severity);
+                                if (n > 0)
+                                {
+                                    <span class="is-badge @Class(severity)">@n @severity.ToString().ToLowerInvariant()</span>
+                                }
+                            }
+                            <span class="is-hint">@scan.Vulnerabilities.Count(v => v.FixedVersion is not null) fixable · scanned @scan.ScannedAt.ToLocalTime().ToString("t")</span>
+                            <button type="button" class="is-link" @onclick="@(() => Toggle(image.Reference))">@(open ? "Hide" : "Show") them</button>
+                        }
+                    </div>
+
+                    @if (open && scan.Vulnerabilities.Count > 0)
+                    {
+                        <div class="is-table-scroll">
+                            <table class="is-table">
+                                <thead><tr><th>Severity</th><th>Vulnerability</th><th>Package</th><th>Installed</th><th>Fixed in</th></tr></thead>
+                                <tbody>
+                                    @foreach (var v in scan.Vulnerabilities.Take(_shown))
+                                    {
+                                        <tr>
+                                            <td><span class="is-badge @Class(v.Severity)">@v.Severity.ToString().ToLowerInvariant()</span></td>
+                                            <td>
+                                                @if (v.Url is { } url && url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                                                {
+                                                    <button type="button" class="is-link" @onclick="@(() => Browser.Open(url))" title="@($"{v.Title} · open {url}")">@v.Id</button>
+                                                }
+                                                else
+                                                {
+                                                    <span title="@v.Title">@v.Id</span>
+                                                }
+                                            </td>
+                                            <td>@v.Package</td>
+                                            <td><code>@v.InstalledVersion</code></td>
+                                            <td>@(v.FixedVersion is { } f ? f : "no fix yet")</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                            @if (scan.Vulnerabilities.Count > _shown)
+                            {
+                                <button type="button" class="is-link" @onclick="@(() => _shown += 200)">@($"{scan.Vulnerabilities.Count - _shown} more…")</button>
+                            }
+                        </div>
+                    }
+                }
+            </section>
+        }
+    }
+</div>
+
+<style>
+    .is { display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 0; overflow: auto; padding-right: 12px; }
+    .is-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .is-hint { font-size: 12px; color: var(--neutral-foreground-hint); display: inline-flex; align-items: center; gap: 6px; }
+    .is-image { border: 1px solid var(--neutral-stroke-rest); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+    .is-image-head { display: flex; align-items: center; gap: 10px; }
+    .is-image-name { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+    .is-image-name code { overflow-wrap: anywhere; }
+    .is-problem { font-size: 12px; color: var(--kp-warn); overflow-wrap: anywhere; }
+    .is-counts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+    .is-ok { color: var(--kp-ok); }
+    /* severity is never colour alone: the word is in every badge */
+    .is-badge { font-size: 12px; padding: 0 7px; border-radius: 10px; border: 1px solid currentColor; white-space: nowrap; }
+    .is-badge.critical { color: var(--kp-bad); font-weight: 600; }
+    .is-badge.high { color: var(--kp-bad); }
+    .is-badge.medium { color: var(--kp-warn); }
+    .is-badge.low, .is-badge.unknown { color: var(--neutral-foreground-hint); }
+    .is-link { border: 0; background: none; padding: 0; font: inherit; font-size: 12px; color: var(--accent-foreground-rest); cursor: pointer; text-decoration: underline; }
+    .is-table-scroll { max-height: 360px; overflow: auto; }
+    .is-table { border-collapse: collapse; font-size: 12px; width: 100%; }
+    .is-table th { text-align: left; font-weight: 600; padding: 3px 8px 3px 0; position: sticky; top: 0; background: var(--neutral-layer-1); }
+    .is-table td { padding: 3px 8px 3px 0; border-top: 1px solid var(--neutral-stroke-divider-rest); vertical-align: top; }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+
+    private IReadOnlyList<ContainerImage> _images = [];
+    private readonly Dictionary<string, ImageScan> _results = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _open = new(StringComparer.Ordinal);
+    private int _shown = 200;
+    private readonly CancellationTokenSource _disposed = new();
+
+    protected override void OnParametersSet()
+    {
+        var images = ImageScanner.ImagesOf(Item);
+        if (!images.SequenceEqual(_images))
+        {
+            _images = images;
+        }
+    }
+
+    private async Task ScanAsync(ContainerImage image)
+    {
+        var scanning = Scanner.ScanAsync(image.Reference, _disposed.Token);
+        StateHasChanged(); // "Scanning…"
+        try
+        {
+            var scan = await scanning;
+            _results[image.Reference] = scan;
+            if (scan.Vulnerabilities.Count > 0 && scan.Count(VulnerabilitySeverity.Critical) + scan.Count(VulnerabilitySeverity.High) > 0)
+            {
+                _open.Add(image.Reference); // the bad ones open straight away
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    // one at a time: Trivy's database is shared, and the first run downloads it
+    private async Task ScanAllAsync()
+    {
+        foreach (var image in _images.DistinctBy(i => i.Reference))
+        {
+            if (_disposed.IsCancellationRequested)
+            {
+                return;
+            }
+
+            await ScanAsync(image);
+            StateHasChanged();
+        }
+    }
+
+    private void Toggle(string reference)
+    {
+        if (!_open.Remove(reference))
+        {
+            _open.Add(reference);
+        }
+    }
+
+    private static string Class(VulnerabilitySeverity severity) => severity.ToString().ToLowerInvariant();
+
+    public void Dispose()
+    {
+        _disposed.Cancel(); // the scan itself goes on (and is remembered); only this tab stops waiting
+        _disposed.Dispose();
+    }
+}

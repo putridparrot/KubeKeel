@@ -65,6 +65,13 @@ public sealed class FakeClusterManager(IKubeApi api, string context = "test") : 
     private readonly Connection _connection = new(new KubeContext(context, "c", "https://k", "u", null, null), api);
 
     public IReadOnlyList<string> KubeConfigPaths => [];
+    public IReadOnlyList<string> UserKubeConfigPaths => [];
+    public string? KubeConfigFolder => null;
+    public bool IsInKubeConfigFolder(KubeContext context) => false;
+    public IReadOnlyList<string> WatchedFolders => [];
+    public string? WatchedFolderOf(KubeContext context) => null;
+    public CloudSignIn SignInKind(string contextName) => CloudSignIn.None;
+    public IReadOnlyDictionary<string, string> SignInEnvironment(string contextName) => new Dictionary<string, string>();
     public KubeConfigLoadResult LastLoad => throw new NotSupportedException();
     public IReadOnlyList<KubeContext> Contexts => [_connection.Context];
     public string? CurrentContextName => context;
