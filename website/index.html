@@ -143,7 +143,7 @@
                 <article>
                     <span class="num">02</span>
                     <h3>Insights: what's wrong, and risky</h3>
-                    <p>29 rules for health, resources, reliability and security: crash loops, OOM kills, missing limits, root containers, unpinned images, wide-open RBAC. Each with why, and the values behind it.</p>
+                    <p>30 rules for health, resources, reliability and security: crash loops, OOM kills, missing limits, quotas running out, root containers, unpinned images, wide-open RBAC. Each with why, and the values behind it.</p>
                 </article>
                 <article>
                     <span class="num">03</span>
@@ -194,6 +194,46 @@
                     <span class="num">12</span>
                     <h3>Helm, without guesswork</h3>
                     <p>Releases and their history, values and manifests, a diff between revisions, the objects each created and their health. Roll back or uninstall.</p>
+                </article>
+                <article>
+                    <span class="num">13</span>
+                    <h3>See how it connects</h3>
+                    <p>A namespace as a map: Ingress to Service to workload to pods, with what's failing marked on each. Hover for why, click to open it.</p>
+                </article>
+                <article>
+                    <span class="num">14</span>
+                    <h3>Vulnerable images</h3>
+                    <p>Scan the images your pods run with Trivy: critical and high CVEs by image, which pods run it, and the version that fixes each.</p>
+                </article>
+                <article>
+                    <span class="num">15</span>
+                    <h3>Who can do what</h3>
+                    <p>Ask "can this service account delete pods here?" and see the binding and role that say so. Who has access to a namespace, at a glance.</p>
+                </article>
+                <article>
+                    <span class="num">16</span>
+                    <h3>Secrets stay secret</h3>
+                    <p>Values masked until you reveal them, in the details and in the YAML. They hide again by themselves, and when you switch away; copied ones leave the clipboard.</p>
+                </article>
+                <article>
+                    <span class="num">17</span>
+                    <h3>Many clusters at once</h3>
+                    <p>Cluster tabs to switch in a click. One list, one log timeline or one problems board across namespaces and clusters, side by side.</p>
+                </article>
+                <article>
+                    <span class="num">18</span>
+                    <h3>Capacity you can read</h3>
+                    <p>CPU and memory over time from your Prometheus, requests and limits against what nodes offer, and your namespace's quota: how much is left.</p>
+                </article>
+                <article>
+                    <span class="num">19</span>
+                    <h3>Pin what you use</h3>
+                    <p>Star an object, a list or a page and it's one click away in the navigation, in any cluster. Gone ones are greyed, not lost.</p>
+                </article>
+                <article>
+                    <span class="num">20</span>
+                    <h3>Autoscaling, templated</h3>
+                    <p>KEDA ScaledObjects for Prometheus, Service Bus and cron, a VerticalPodAutoscaler, an HPA: fill in the blanks, review, apply.</p>
                 </article>
             </div>
         </section>
@@ -260,6 +300,22 @@
                             data-alt="A Secret's data with each value hidden behind Reveal and Copy buttons, and the pod that uses it">
                         <b>Secrets &amp; ConfigMaps</b><span>Values decoded but hidden until you ask, and which pods use them.</span>
                     </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="secret-yaml" data-title="Secrets"
+                            data-alt="A Secret's YAML with every value, and kubectl's last-applied copy of them, masked; a Reveal values button above it">
+                        <b>Masked YAML</b><span>A Secret's YAML with its values masked, until you reveal them; they hide again by themselves.</span>
+                    </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="map" data-title="Map"
+                            data-alt="The Map of the demo namespace: Services, Deployments, ReplicaSets and Pods connected, with failing ones marked in red and warnings in amber">
+                        <b>Map</b><span>What sends traffic where, and what runs it, with the failing parts marked.</span>
+                    </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="access" data-title="Access"
+                            data-alt="The Access page: a can-I question at the top, and who has which roles in the namespace below">
+                        <b>Access</b><span>Who can do what in a namespace, and the binding and role behind each answer.</span>
+                    </button>
+                    <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="settings" data-title="Settings"
+                            data-alt="The Settings page on its Privacy section: how long revealed secrets stay shown, hiding them when the window loses focus, and clearing copied ones">
+                        <b>Settings</b><span>Everything in one place: theme, connections, Insights rules, Prometheus, privacy.</span>
+                    </button>
                     <button type="button" role="tab" aria-selected="false" aria-controls="tour-view" data-shot="search" data-title="Search"
                             data-alt="Search results for 'store' across ConfigMaps, Deployments, Endpoints, Pods, ReplicaSets and Services">
                         <b>Search</b><span><kbd>Ctrl K</kbd> finds any object by name, across every type.</span>
@@ -294,7 +350,7 @@
                 <li><b>Your permissions, nothing more.</b> It works within your RBAC, and says so when something isn't allowed.</li>
                 <li><b>Careful with production.</b> Protected contexts can't be changed until you say so, and every change is logged with how to undo it.</li>
                 <li><b>Yours to extend.</b> Insights rules, templates and diagnostics recipes are YAML files: add your team's own.</li>
-                <li><b>Many clusters, one window.</b> Switch context in a click; each remembers its namespace.</li>
+                <li><b>Many clusters, one window.</b> Open each in a tab; each remembers its namespace. Lists, logs and problems can span several at once.</li>
                 <li><b>Light and dark.</b> Follows your system, or pick one.</li>
                 <li><b>Open source.</b> MIT licensed, built with .NET and Blazor in a native desktop window.</li>
             </ul>
