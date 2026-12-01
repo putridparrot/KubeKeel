@@ -12,6 +12,10 @@
         <PageHeading>Logs</PageHeading>
         <FilterBox @ref="_box" OnChanged="OnTypedChanged" Delay="TypingPause" Placeholder="Pod name contains… (e.g. myapi)" Style="width: 280px" />
         <FluentSwitch Value="@_regex" ValueChanged="@(v => { _regex = v; Apply(); })" Label="Regex" />
+        <FluentButton Id="LogsRefresh" Appearance="Appearance.Stealth" OnClick="RefreshAll" Disabled="@(ActiveScopes.Count == 0)" aria-label="Refresh">
+            <FluentIcon Value="@(new Icons.Regular.Size16.ArrowClockwise())" Color="Color.Custom" CustomColor="currentColor" />
+        </FluentButton>
+        <FluentTooltip Anchor="LogsRefresh">Sign in again and start following afresh: for after your permissions change, or you've signed in as someone else (the clusters are reconnected, so the new sign-in is used).</FluentTooltip>
         <span class="logs-scope">pods that start later join in automatically</span>
     </div>
 
@@ -40,7 +44,7 @@
     else
     {
         <div class="logs-viewer">
-            <LogViewer ContextName="@ActiveScopes[0].Context" PodMatch="_match" MatchKey="@($"{_applied}|{_regex}")"
+            <LogViewer @key="_restarts" ContextName="@ActiveScopes[0].Context" PodMatch="_match" MatchKey="@($"{_applied}|{_regex}")"
                        MatchScopes="@ActiveScopes" InitialTail="0" />
         </div>
     }
@@ -82,6 +86,21 @@
     // ---------- where to look: the header's, or several picked here (remembered) ----------
 
     private IReadOnlyList<ClusterScope> _scopes = [];
+
+    // Refresh: who you are may have changed outside the app (another kubeconfig user, az login as someone else), so
+    // each cluster followed is signed in to afresh, then the viewer starts again (a new key: new watches and streams)
+    private int _restarts;
+
+    private void RefreshAll()
+    {
+        foreach (var context in ActiveScopes.Select(s => s.Context).Distinct(StringComparer.Ordinal))
+        {
+            ClusterManager.Reconnect(context);
+        }
+
+        _restarts++;
+        StatusBar.Post("Signed in again; following afresh");
+    }
 
     private IReadOnlyList<ClusterScope> ActiveScopes =>
         ClusterScope.Resolve(_scopes, _context, _namespace, ClusterManager.Contexts.Select(c => c.Name));

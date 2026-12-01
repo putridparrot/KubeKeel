@@ -274,13 +274,13 @@ table.mini tbody tr:first-child td { border-top: none; }
     :root, .kp-root {
         --kp-bad: light-dark(#c50f1f, #ff6b6b);
         --kp-warn: light-dark(#a16207, #facc15);
-        --kp-ok: light-dark(#0e700e, #6ccb5f);
+        --kp-ok: light-dark(#0e700e, #8ee886);
     }
 }
 /* The dark values by class too (MainLayout sets kp-dark from the app's theme): light-dark() isn't in every web view
    the app runs in (older WebKitGTK and WKWebView), and there the light colours showed dark-on-dark. All three are
    over 5:1 on the dark theme's greys. */
-.kp-root.kp-dark { --kp-bad: #ff6b6b; --kp-warn: #facc15; --kp-ok: #6ccb5f; }
+.kp-root.kp-dark { --kp-bad: #ff6b6b; --kp-warn: #facc15; --kp-ok: #8ee886; }
 
 /* a filled "danger" button (Delete, Uninstall): white text needs a dark red behind it in either theme (the dark
    theme's --kp-bad is a light red, for text) */
@@ -309,3 +309,17 @@ a[data-kp-href] { cursor: pointer; }
 /* FluentDataGrid's table is a CSS grid: when it's taller than its rows (a short list, e.g. Problems only) the rows
    would stretch to fill it, pushing the header down. Keep them at the top. */
 .kp-root .fluent-data-grid { align-content: start; }
+
+/* "Copied": shown briefly by a Copy button after a successful copy (kubekeel.js, KubeKeel.copied); the page's own
+   colours inverted, so it reads in light and dark */
+.kp-copied {
+    position: fixed; z-index: 10000; pointer-events: none;
+    padding: 3px 8px; border-radius: 4px; font-size: 12px; line-height: 16px; white-space: nowrap;
+    background: var(--neutral-foreground-rest); color: var(--neutral-fill-rest);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    opacity: 0; transform: translateY(2px); transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.kp-copied.show { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+    .kp-copied { transition: none; transform: none; }
+}

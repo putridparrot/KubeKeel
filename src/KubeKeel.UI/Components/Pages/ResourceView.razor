@@ -1201,6 +1201,16 @@ else
 
     private void Refresh()
     {
+        // refused (no permission, or not signed in): who you are may have changed outside the app (another user in
+        // the kubeconfig, az login as someone else), so sign in to those clusters afresh rather than asking again
+        // with the token the connection already has
+        var refused = AllLeases.Where(l => l.Lease.Watcher.Status == WatcherStatus.Denied).Select(l => l.Scope.Context)
+            .Where(c => c.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        foreach (var context in refused)
+        {
+            ClusterManager.Reconnect(context);
+        }
+
         foreach (var (_, lease) in AllLeases)
         {
             lease.Watcher.Resync();

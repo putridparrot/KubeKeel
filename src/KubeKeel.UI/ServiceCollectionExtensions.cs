@@ -24,6 +24,7 @@ public static class ServiceCollectionExtensions
         services.AddLogging(logging => logging.AddProvider(new AppLogProvider()));
 
         services.AddScoped<IClipboardService, ClipboardService>();
+        services.AddScoped<SecretVisibility>(); // revealed secrets hide again; copied ones leave the clipboard (Settings → Privacy)
         services.AddScoped<ITooltipService, TooltipService>();
         // one kubeconfig + connection pool for the whole app; the typed service tracks the "active" context
         // every change to a cluster goes through GuardedKubeApi: refused for protected contexts (until unlocked) and

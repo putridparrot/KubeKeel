@@ -18,6 +18,25 @@ window.KubeKeel.theme = {
         } catch (e) {
             // storage refused: the splash follows the OS instead
         }
+
+        // a theme change after startup: the splash's class mustn't keep painting the page (see splashDone). Not while
+        // the splash still shows (this also runs as the app starts): it would flip to the OS's colours mid-fade; its
+        // removal clears the class then.
+        if (!document.getElementById("kp-splash")) {
+            window.KubeKeel.theme.splashDone();
+        }
+    },
+
+    // whether the OS is in dark mode (the theme setting back on "Follow the system")
+    osPrefersDark: function () {
+        return window.matchMedia("(prefers-color-scheme: dark)").matches;
+    },
+
+    // index.html puts kp-theme-dark/-light on <html> so the splash (and the body behind it) match the saved theme
+    // before the app loads; its body rule outranks the app's own, so once the app has drawn it has to go, or
+    // switching theme later leaves the old background behind the new colours
+    splashDone: function () {
+        document.documentElement.classList.remove("kp-theme-dark", "kp-theme-light");
     }
 };
 
@@ -28,7 +47,10 @@ window.KubeKeel.splash = {
             return;
         }
         splash.classList.add("kp-splash-out");
-        setTimeout(function () { splash.remove(); }, 300);
+        setTimeout(function () {
+            splash.remove();
+            window.KubeKeel.theme.splashDone();
+        }, 300);
     }
 };
 
@@ -118,29 +140,133 @@ window.KubeKeel.logs = {
 
 // Copy text to the clipboard. The async Clipboard API needs a secure context, which a
 // custom web view scheme may not provide, so fall back to a hidden textarea + execCommand.
+// Every Copy button ends up here (through IClipboardService, or a secret's copy), so a successful copy from a click
+// shows a brief "Copied" by the button that was clicked: no button needs to do anything for it. Keyboard copies and
+// clearing the clipboard (an empty text) don't show it.
 window.KubeKeel.copyText = async function (text) {
+    const clicked = window.KubeKeel.copied.clickedRecently(); // before the fallback below moves the focus
+    window.KubeKeel.secretClipboard.copied(); // whatever's copied now is no longer a secret to clear
+    let ok = false;
     if (navigator.clipboard && window.isSecureContext) {
         try {
             await navigator.clipboard.writeText(text);
-            return;
+            ok = true;
         } catch {
             // fall through to the legacy path
         }
     }
 
-    const textArea = document.createElement("textarea");
-    textArea.value = text;
-    textArea.setAttribute("readonly", "");
-    textArea.style.position = "fixed";
-    textArea.style.opacity = "0";
-    document.body.appendChild(textArea);
-    textArea.select();
-    try {
-        document.execCommand("copy");
-    } finally {
-        document.body.removeChild(textArea);
+    if (!ok) {
+        const textArea = document.createElement("textarea");
+        textArea.value = text;
+        textArea.setAttribute("readonly", "");
+        textArea.style.position = "fixed";
+        textArea.style.opacity = "0";
+        document.body.appendChild(textArea);
+        textArea.select();
+        try {
+            ok = document.execCommand("copy");
+        } finally {
+            document.body.removeChild(textArea);
+        }
+    }
+
+    if (ok && text && clicked) {
+        window.KubeKeel.copied.show(clicked);
+    }
+
+    return ok;
+};
+
+// The "Copied" bubble, and which button was just clicked (a copy within a moment of a click is that click's: the
+// copy itself arrives after a round trip through .NET)
+window.KubeKeel.copied = {
+    _clicked: null,
+    _at: 0,
+    _tip: null,
+
+    clickedRecently: function () {
+        return this._clicked && this._clicked.isConnected && Date.now() - this._at < 2000 ? this._clicked : null;
+    },
+
+    show: function (anchor) {
+        const rect = anchor.getBoundingClientRect();
+        if (!rect.width && !rect.height) {
+            return; // gone or hidden meanwhile
+        }
+
+        this._tip?.remove();
+        const tip = this._tip = document.createElement("div");
+        tip.className = "kp-copied";
+        tip.setAttribute("role", "status"); // read out by screen readers too
+        tip.textContent = "Copied";
+        document.body.appendChild(tip);
+
+        // above the button, centred on it; below when there's no room above; kept inside the window
+        let top = rect.top - tip.offsetHeight - 6;
+        if (top < 4) {
+            top = rect.bottom + 6;
+        }
+        const left = Math.min(Math.max(4, rect.left + rect.width / 2 - tip.offsetWidth / 2), window.innerWidth - tip.offsetWidth - 4);
+        tip.style.top = top + "px";
+        tip.style.left = left + "px";
+
+        requestAnimationFrame(() => tip.classList.add("show"));
+        setTimeout(() => {
+            tip.classList.remove("show");
+            setTimeout(() => tip.remove(), 200);
+        }, 1100);
     }
 };
+
+document.addEventListener("pointerdown", function (e) {
+    const target = e.target instanceof Element ? e.target.closest("button, fluent-button, [role=button], a") : null;
+    window.KubeKeel.copied._clicked = target;
+    window.KubeKeel.copied._at = Date.now();
+}, true);
+
+// A copied secret value, cleared from the clipboard after a while (Settings → Privacy), as password managers do, but
+// only while it's still what's there. Reading the clipboard back can need a permission prompt in a web view, so it's
+// only checked when that's already been granted (asking whether it has never prompts); otherwise any other copy made
+// in the app since (Copy buttons, Ctrl+C) means it isn't ours to clear. A copy made in another app meanwhile can't be
+// seen without that permission.
+window.KubeKeel.secretClipboard = {
+    _copies: 0,
+    _timer: null,
+
+    copied: function () {
+        this._copies++;
+    },
+
+    copy: async function (text, clearAfterMs) {
+        await window.KubeKeel.copyText(text);
+        const mine = this._copies; // copyText counted this copy
+        clearTimeout(this._timer);
+        if (clearAfterMs > 0) {
+            this._timer = setTimeout(() => this._clear(mine, text), clearAfterMs);
+        }
+    },
+
+    _clear: async function (mine, text) {
+        if (mine !== this._copies) {
+            return; // something else was copied in the app since
+        }
+
+        try {
+            const permission = await navigator.permissions.query({ name: "clipboard-read" });
+            if (permission.state === "granted" && (await navigator.clipboard.readText()) !== text) {
+                return; // copied over elsewhere
+            }
+        } catch {
+            // can't tell: clear it (it's the secret, as far as the app knows)
+        }
+
+        await window.KubeKeel.copyText("");
+    }
+};
+
+// any copy in the page (Ctrl+C in a list, a log, an editor) replaces the secret, so it isn't ours to clear any more
+document.addEventListener("copy", function () { window.KubeKeel.secretClipboard.copied(); }, true);
 
 // Interactive terminal (xterm.js, vendored in lib/xterm) for pod shells. Keystrokes go to .NET's OnInput and size
 // changes to OnResize; the terminal re-fits whenever its element is resized. Ctrl+Shift+C copies the selection.
@@ -232,6 +358,15 @@ window.KubeKeel.shortcuts = {
             return;
         }
         window.KubeKeel.shortcuts._attached = true;
+
+        // the window lost focus (another app, minimised, screen sharing switching away): revealed secrets hide
+        // (Settings → Privacy). Both, as a minimised window may not get a blur first.
+        window.addEventListener("blur", function () { dotNet.invokeMethodAsync("WindowBlurred"); });
+        document.addEventListener("visibilitychange", function () {
+            if (document.visibilityState === "hidden") {
+                dotNet.invokeMethodAsync("WindowBlurred");
+            }
+        });
 
         document.addEventListener("keydown", function (e) {
             if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || (e.key !== "k" && e.key !== "K")) {

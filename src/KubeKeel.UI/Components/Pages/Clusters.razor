@@ -44,7 +44,9 @@
             </FluentMessageBar>
         }
 
-        <FluentDataGrid TGridItem="Selectable<ClusterViewModel>" Items="@_list" RowClass="@RowClass">
+        @* clicking a row makes it the current cluster (highlighted); the namespace picker doesn't *@
+        <FluentDataGrid TGridItem="Selectable<ClusterViewModel>" Items="@_list" RowClass="@RowClass"
+                        OnRowClick="@(row => { if (row.Item is { } r) Select(r, true); })">
             <EmptyContent>
                 <div class="clusters-empty">
                     <b>No clusters yet.</b>
@@ -60,12 +62,6 @@
                 </div>
             </EmptyContent>
             <ChildContent>
-                <SelectColumn TGridItem="Selectable<ClusterViewModel>"
-                              SelectMode="DataGridSelectMode.SingleSticky"
-                              SelectFromEntireRow="true"
-                              Property="@(p => p.Selected)"
-                              OnSelect="@(p => Select(p.Item, p.Selected))" />
-
                 <TemplateColumn Title="Context" Sortable="true" IsDefaultSortColumn="true"
                                 SortBy="@(GridSort<Selectable<ClusterViewModel>>.ByAscending(p => Catalog.DisplayName(p.Item.Context.Name)))">
                     @{ var ctx = context.Item.Context; var shown = Catalog.DisplayName(ctx.Name); }
@@ -257,7 +253,15 @@
     .cluster-protect { border: 0; background: none; cursor: pointer; padding: 2px 4px; color: var(--neutral-foreground-hint); display: inline-flex; }
     .cluster-protect:hover { color: var(--neutral-foreground-rest); }
 
-    .highlight-row { background: var(--neutral-fill-secondary-rest); }
+    .cluster-row { cursor: pointer; }
+    /* the current cluster (with the radio column gone, this is what marks it) */
+    .highlight-row { background: var(--neutral-fill-secondary-rest); font-weight: 600; }
+    /* dark: the nav tiles' layer, so it stands out from the page rather than being a shade off it */
+    .kp-dark .highlight-row { background: var(--neutral-layer-1); }
+    /* the current cluster's marker, in the accent (it replaced the radio column) */
+    .highlight-row > td:first-child { box-shadow: inset 3px 0 var(--accent-fill-rest); }
+    /* a clicked cell's focus ring in grey too (still there for the keyboard) */
+    .cluster-row > td:focus, .cluster-row > td:focus-visible { outline-color: var(--neutral-stroke-strong-rest); }
 </style>
 
 @code {
@@ -507,7 +511,7 @@
     }
 
     private string? RowClass(Selectable<ClusterViewModel> item) =>
-        string.Join(" ", new[] { item.Item.Context.Name == _activeContext ? "highlight-row" : null, item.Item.Context.Name == _cursor ? "kp-cursor-row" : null }.OfType<string>()) is { Length: > 0 } classes ? classes : null;
+        string.Join(" ", new[] { "cluster-row", item.Item.Context.Name == _activeContext ? "highlight-row" : null, item.Item.Context.Name == _cursor ? "kp-cursor-row" : null }.OfType<string>());
 
     private async Task ReloadAsync()
     {
@@ -555,11 +559,20 @@
     // own choice: the kubeconfig's current-context, and so the user's kubectl, is never changed.
     private void Select(Selectable<ClusterViewModel> row, bool selected)
     {
+        // one current cluster: picking a row clears the others (the radio column used to)
+        foreach (var other in _list ?? Enumerable.Empty<Selectable<ClusterViewModel>>())
+        {
+            other.Selected = false;
+        }
+
         row.Selected = selected;
         _selected = selected ? row.Item : null;
 
         if (selected && row.Item.Context.Name != _activeContext)
         {
+            // the active row first: switching raises NamespaceChanged (handled inline), which would otherwise give the
+            // row being left the new cluster's namespace
+            _activeContext = row.Item.Context.Name;
             KubernetesClientService.UseContext(row.Item.Context.Name, row.Item.Namespace);
             _activeContext = KubernetesClientService.GetCurrentContext();
             _activeNamespace = KubernetesClientService.GetCurrentNamespace();

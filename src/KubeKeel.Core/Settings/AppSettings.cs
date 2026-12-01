@@ -143,6 +143,24 @@ public sealed record AppSettings
     /// <summary>Insights shows findings in kube-system and other system namespaces (add-ons there often need privileges by design).</summary>
     public bool InsightsIncludeSystem { get; init; }
 
+    /// <summary>The choices offered for <see cref="SecretHideSeconds"/> (0: never).</summary>
+    public static readonly IReadOnlyList<int> SecretHideChoices = [0, 15, 30, 60, 300];
+
+    /// <summary>
+    /// A revealed secret value (the Data view, a Secret's YAML) is hidden again after this many seconds; and a copied
+    /// one cleared from the clipboard (with <see cref="ClearCopiedSecrets"/>). 0: never.
+    /// </summary>
+    public int SecretHideSeconds { get; init; } = 60;
+
+    /// <summary>Revealed secret values are hidden as soon as the KubeKeel window loses focus (screen sharing, switching app).</summary>
+    public bool HideSecretsOnBlur { get; init; } = true;
+
+    /// <summary>A copied secret value is cleared from the clipboard after <see cref="SecretHideSeconds"/>, if it's still there.</summary>
+    public bool ClearCopiedSecrets { get; init; } = true;
+
+    /// <summary><see cref="SecretHideSeconds"/> as a time; null for never (and for nonsense in a hand-edited file).</summary>
+    public TimeSpan? SecretHideAfter => SecretHideSeconds > 0 ? TimeSpan.FromSeconds(Math.Min(SecretHideSeconds, 3600)) : null;
+
     /// <summary><see cref="ConnectTimeoutSeconds"/>, kept within the allowed range (the file may be hand-edited).</summary>
     [JsonIgnore]
     public TimeSpan ConnectTimeout => TimeSpan.FromSeconds(Math.Clamp(ConnectTimeoutSeconds, MinConnectTimeoutSeconds, MaxConnectTimeoutSeconds));
@@ -162,6 +180,9 @@ public sealed record AppSettings
         DebugImage == other.DebugImage &&
         DebugImageCustom == other.DebugImageCustom &&
         InsightsIncludeSystem == other.InsightsIncludeSystem &&
+        SecretHideSeconds == other.SecretHideSeconds &&
+        HideSecretsOnBlur == other.HideSecretsOnBlur &&
+        ClearCopiedSecrets == other.ClearCopiedSecrets &&
         DisabledInsights.SequenceEqual(other.DisabledInsights) &&
         ProtectedContexts.SequenceEqual(other.ProtectedContexts) &&
         HiddenContexts.SequenceEqual(other.HiddenContexts) &&

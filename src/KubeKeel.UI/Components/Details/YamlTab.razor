@@ -1,5 +1,8 @@
 @inject IClusterManager ClusterManager
 @inject IClipboardService ClipboardService
+@inject SecretVisibility Secrets
+@inject StatusBarState StatusBar
+@implements IDisposable
 
 <div class="yaml-tab">
     <div class="yaml-toolbar">
@@ -8,13 +11,26 @@
             case Mode.View:
                 <FluentButton Appearance="Appearance.Accent" OnClick="StartEdit" Disabled="@(!CanEdit)"
                               Title="@(CanEdit ? "Edit this object's YAML" : "This type can't be patched")">Edit</FluentButton>
-                <FluentButton OnClick="@(() => ClipboardService.ToClipboardAsync(_viewYaml))">Copy</FluentButton>
+                <FluentButton OnClick="CopyAsync" Title="@(IsSecret ? "Copy the YAML, values included (without showing them)" : null)">Copy</FluentButton>
+                @if (IsSecret)
+                {
+                    @* a Secret's values are masked here until revealed, and hide again by themselves (Settings → Privacy) *@
+                    var left = _revealed.SecondsLeft(true);
+                    <FluentButton OnClick="@(() => _revealed.Toggle(true))"
+                                  Title="@(ValuesShown ? "Mask the values again" : Secrets.HideAfter is { } t ? $"Show the values (masked again after {SecretVisibility.Describe(t)})" : "Show the values")">
+                        @(ValuesShown ? left is { } s ? $"Hide values ({s} s)" : "Hide values" : "Reveal values")
+                    </FluentButton>
+                    @if (!ValuesShown)
+                    {
+                        <span class="hint">Values are masked.</span>
+                    }
+                }
                 break;
 
             case Mode.Edit:
                 <FluentButton Appearance="Appearance.Accent" OnClick="ReviewAsync">Review changes</FluentButton>
                 <FluentButton OnClick="Cancel">Cancel</FluentButton>
-                <span class="hint">Edits are lost if you leave this tab or select another object.</span>
+                <span class="hint">Edits are lost if you leave this tab or select another object.@(IsSecret ? " Editing shows the secret's values." : "")</span>
                 break;
 
             case Mode.Review:
@@ -80,7 +96,7 @@
                 <YamlEditor @ref="_editor" Value="@_draft" />
                 break;
             default:
-                <YamlEditor Value="@_viewYaml" ReadOnly="true" />
+                <YamlEditor Value="@(IsSecret && !ValuesShown ? _maskedYaml : _viewYaml)" ReadOnly="true" />
                 break;
         }
     </div>
@@ -120,14 +136,68 @@
 
     private bool CanEdit => Type.Verbs.Contains("patch");
 
+    // ---------- a Secret's values: masked in the view until revealed ----------
+
+    private bool IsSecret => SecretMasking.IsSecret(Item);
+    private string _maskedYaml = string.Empty;
+    private RevealSet<bool> _revealed = default!;
+    private string? _objectKey;
+
+    private bool ValuesShown => _revealed.IsRevealed(true);
+
+    protected override void OnInitialized()
+    {
+        _revealed = new RevealSet<bool>(() => Secrets.HideAfter, () => InvokeAsync(StateHasChanged));
+        Secrets.HideAll += OnHideAll;
+    }
+
+    // the window lost focus: masked again (an edit in progress isn't touched: it shows the values by design)
+    private void OnHideAll(object? sender, EventArgs e) => InvokeAsync(() =>
+    {
+        _revealed.HideAll();
+        StateHasChanged();
+    });
+
+    private async Task CopyAsync()
+    {
+        if (IsSecret)
+        {
+            var clearedAfter = await Secrets.CopyAsync(_viewYaml);
+            StatusBar.Post($"Copied {Item.Name}'s YAML{SecretVisibility.ClearedNote(clearedAfter)}");
+            return;
+        }
+
+        await ClipboardService.ToClipboardAsync(_viewYaml);
+    }
+
     protected override void OnParametersSet()
     {
+        // another object: its values start masked
+        var key = $"{Item.Kind}|{Item.Key}";
+        if (key != _objectKey)
+        {
+            _objectKey = key;
+            _revealed.HideAll();
+        }
+
         // the read-only view follows the live object; an edit in progress keeps its own base
         if (Item.ResourceVersion != _viewVersion || _viewYaml.Length == 0)
         {
-            _viewVersion = Item.ResourceVersion;
-            _viewYaml = ObjectEditor.EditableYaml(Item);
+            SetView(Item);
         }
+    }
+
+    private void SetView(KubeObject item)
+    {
+        _viewVersion = item.ResourceVersion;
+        _viewYaml = ObjectEditor.EditableYaml(item);
+        _maskedYaml = SecretMasking.IsSecret(item) ? ObjectEditor.EditableYaml(SecretMasking.Masked(item)) : _viewYaml;
+    }
+
+    public void Dispose()
+    {
+        Secrets.HideAll -= OnHideAll;
+        _revealed.Dispose();
     }
 
     private void StartEdit()
@@ -204,8 +274,7 @@
             _plan = null;
             if (result.Updated is { } updated)
             {
-                _viewVersion = updated.ResourceVersion;
-                _viewYaml = ObjectEditor.EditableYaml(updated);
+                SetView(updated);
             }
 
             Show(MessageIntent.Success, $"Saved {Type.Kind} {Item.Name}.");

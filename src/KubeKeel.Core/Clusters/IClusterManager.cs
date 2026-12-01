@@ -78,3 +78,19 @@ public interface IClusterManager
     /// <summary>Closes the connection for a context, if one is open.</summary>
     bool Disconnect(string contextName);
 }
+
+public static class ClusterManagerExtensions
+{
+    /// <summary>
+    /// Signs in to a context afresh: reads the kubeconfig again (a user changed with kubectl config) and closes its
+    /// connection, so the next request builds a new client and its credential plugin runs again. A connection keeps
+    /// the token it was given until that expires, so after signing in as someone else outside the app (az login, an
+    /// AWS or gcloud profile) it would otherwise go on as the previous user. Everything using the context reconnects
+    /// on its own: watchers ask for the connection on each attempt.
+    /// </summary>
+    public static void Reconnect(this IClusterManager clusters, string contextName)
+    {
+        clusters.Reload();
+        clusters.Disconnect(contextName);
+    }
+}

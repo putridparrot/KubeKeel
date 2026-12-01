@@ -145,4 +145,58 @@ public class ClusterOverviewTests
         Assert.Equal(0.5m, capacity.Requests.Cpu);   // only the namespace's pods
         Assert.Equal((0.15m, 128m * 1024 * 1024), (capacity.Used!.Value.Cpu, capacity.Used.Value.Memory));
     }
+
+    // ---------- ResourceQuotas ----------
+
+    private static KubeObject Quota(string name, string hard, string used, string? specHard = null) =>
+        new(Json($$$"""{"metadata":{"name":"{{{name}}}","namespace":"shop"},"spec":{"hard":{{{specHard ?? hard}}}},"status":{"hard":{{{hard}}},"used":{{{used}}}}}"""),
+            "ResourceQuota", "v1");
+
+    private const decimal Mi = 1024m * 1024;
+    private const decimal Gi = Mi * 1024;
+
+    [Fact]
+    public void Quotas_ReadUsedAgainstHard_ForRequestsAndLimits()
+    {
+        // as kubectl describe resourcequota shows it: limits.memory 23144Mi/52Gi
+        var quotas = ClusterOverview.Quotas([Quota("compute",
+            """{"requests.cpu":"8","limits.cpu":"16","requests.memory":"32Gi","limits.memory":"52Gi"}""",
+            """{"requests.cpu":"6500m","limits.cpu":"12","requests.memory":"20Gi","limits.memory":"23144Mi"}""")]);
+
+        Assert.True(quotas.Any);
+        Assert.Equal(new QuotaLine(23144 * Mi, 52 * Gi, "compute"), quotas.LimitsMemory);
+        Assert.Equal(new QuotaLine(6.5m, 8, "compute"), quotas.RequestsCpu);
+        Assert.Equal(new QuotaLine(12, 16, "compute"), quotas.LimitsCpu);
+        Assert.Equal(20 * Gi, quotas.RequestsMemory!.Used);
+    }
+
+    [Fact]
+    public void Quotas_PlainCpuAndMemory_AreRequests()
+    {
+        var quotas = ClusterOverview.Quotas([Quota("q", """{"cpu":"4","memory":"8Gi"}""", """{"cpu":"1","memory":"2Gi"}""")]);
+
+        Assert.Equal(new QuotaLine(1, 4, "q"), quotas.RequestsCpu);
+        Assert.Equal(new QuotaLine(2 * Gi, 8 * Gi, "q"), quotas.RequestsMemory);
+        Assert.Null(quotas.LimitsCpu);
+    }
+
+    [Fact]
+    public void Quotas_ShowTheTightest_WhenSeveralSetTheSameCeiling()
+    {
+        var quotas = ClusterOverview.Quotas([
+            Quota("roomy", """{"limits.memory":"100Gi"}""", """{"limits.memory":"10Gi"}"""),   // 90Gi left
+            Quota("tight", """{"limits.memory":"52Gi"}""", """{"limits.memory":"50Gi"}""")]);  // 2Gi left
+
+        Assert.Equal("tight", quotas.LimitsMemory!.Quota);
+    }
+
+    [Fact]
+    public void Quotas_UseTheSpec_UntilTheStatusHasCaughtUp_AndNoneIsNothing()
+    {
+        // just raised: the spec says 64Gi, the controller hasn't written status.hard yet
+        var raised = new KubeObject(Json("""{"metadata":{"name":"q","namespace":"shop"},"spec":{"hard":{"limits.memory":"64Gi"}}}"""), "ResourceQuota", "v1");
+        Assert.Equal(new QuotaLine(0, 64 * Gi, "q"), ClusterOverview.Quotas([raised]).LimitsMemory);
+
+        Assert.False(ClusterOverview.Quotas([]).Any);
+    }
 }

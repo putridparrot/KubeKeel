@@ -12,6 +12,7 @@
 @inject AppCommands Commands
 @* also here at startup, so the first page shown is the first tab's *@
 @inject ClusterTabsState Tabs
+@inject SecretVisibility Secrets
 
 <FluentDesignTheme Mode="@ThemeMode" OnLuminanceChanged="OnLuminanceChangedAsync" />
 
@@ -19,7 +20,7 @@
 @* kp-dark: the status colours' dark values by class as well, for web views without CSS light-dark() *@
 @* kp-has-tabs: the cluster tabs' strip shows, and pages make room for it (--kp-header) *@
 <div class="kp-root @(Theme.IsDark ? "kp-dark" : "") @(Tabs.Visible ? "kp-has-tabs" : "")" style="color-scheme: @(Theme.IsDark ? "dark" : "light")">
-    <AppHeader OnOpenSettings="@(() => _settingsOpen = true)" />
+    <AppHeader OnOpenSettings="OpenSettings" />
     <ClusterTabsBar />
 
     <FluentLayout>
@@ -55,11 +56,6 @@
 
     <StatusBar />
 
-    @if (_settingsOpen)
-    {
-        <SettingsDialog OnClose="@(() => _settingsOpen = false)" />
-    }
-
     @if (_keysOpen)
     {
         <KeyboardHelp OnClose="@(() => _keysOpen = false)" />
@@ -68,7 +64,6 @@
 
 @code {
     private ErrorBoundary? errorBoundary;
-    private bool _settingsOpen;
 
     private DesignThemeModes ThemeMode => Settings.Current.Theme switch
     {
@@ -80,6 +75,7 @@
     protected override void OnInitialized()
     {
         Settings.Changed += OnSettingsChanged;
+        _themeApplied = Settings.Current.Theme; // applied at start by FluentDesignTheme; later changes by OnSettingsChanged
         Commands.SettingsRequested += OnSettingsRequested;
 
         // the app opens on the active cluster's overview (behind the splash); Clusters only when there's no usable
@@ -118,7 +114,8 @@
         }
 
         var page = "/" + Navigation.ToBaseRelativePath(e.Location);
-        if (page != "/" && page != Settings.Current.LastPage)
+        // not Settings: starting the app there isn't "where I was working"
+        if (page != "/" && !page.StartsWith("/settings", StringComparison.Ordinal) && page != Settings.Current.LastPage)
         {
             Settings.Update(s => s with { LastPage = page });
         }
@@ -130,14 +127,44 @@
         errorBoundary?.Recover();
     }
 
-    private void OnSettingsChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
+    // FluentDesignTheme's OnLuminanceChanged comes at start and when the OS switches, but not when the theme is
+    // changed in Settings: then the app's own dark styling (kp-dark, color-scheme, the editors' Monaco theme) would
+    // stay on the old one. So a change of the setting applies it here too.
+    private KubeKeel.Settings.ThemeMode? _themeApplied;
 
-    // "Open settings" from the command palette
-    private void OnSettingsRequested(object? sender, EventArgs e) => InvokeAsync(() =>
+    private void OnSettingsChanged(object? sender, EventArgs e) => InvokeAsync(async () =>
     {
-        _settingsOpen = true;
+        var mode = Settings.Current.Theme;
+        if (_themeApplied is { } applied && applied != mode)
+        {
+            await ApplyThemeAsync(mode switch
+            {
+                KubeKeel.Settings.ThemeMode.Dark => true,
+                KubeKeel.Settings.ThemeMode.Light => false,
+                _ => await OsPrefersDarkAsync() // back to the system's
+            });
+        }
+
+        _themeApplied = mode;
         StateHasChanged();
     });
+
+    private async Task<bool> OsPrefersDarkAsync()
+    {
+        try
+        {
+            return await JS.InvokeAsync<bool>("KubeKeel.theme.osPrefersDark");
+        }
+        catch (JSException)
+        {
+            return Theme.IsDark;
+        }
+    }
+
+    // "Open settings" from the command palette, or the header's gear: the Settings page
+    private void OnSettingsRequested(object? sender, EventArgs e) => InvokeAsync(OpenSettings);
+
+    private void OpenSettings() => Navigation.NavigateTo("/settings");
 
     private DotNetObjectReference<MainLayout>? _self;
 
@@ -147,6 +174,17 @@
         {
             _self = DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("KubeKeel.shortcuts.attach", _self);
+
+            // the app's own dark styling from the setting now, not only when FluentDesignTheme reports luminance
+            // (it can miss the first one, leaving light reds and greens and a white editor on a dark theme)
+            await ApplyThemeAsync(Settings.Current.Theme switch
+            {
+                KubeKeel.Settings.ThemeMode.Dark => true,
+                KubeKeel.Settings.ThemeMode.Light => false,
+                _ => await OsPrefersDarkAsync()
+            });
+            StateHasChanged();
+
             _ = HideSplashAsync();
         }
     }
@@ -170,6 +208,10 @@
     /// <summary>Alt+← or the mouse's back button.</summary>
     [JSInvokable]
     public void GoBack() => History.Back();
+
+    /// <summary>The window lost focus: revealed secret values hide (when that's on).</summary>
+    [JSInvokable]
+    public void WindowBlurred() => Secrets.WindowLostFocus();
 
     /// <summary>Alt+→ or the mouse's forward button.</summary>
     [JSInvokable]
@@ -207,9 +249,11 @@
     }
 
     // the effective theme (System resolves to the OS setting): Monaco's theme is global, so set it here once
-    private async Task OnLuminanceChangedAsync(LuminanceChangedEventArgs args)
+    private Task OnLuminanceChangedAsync(LuminanceChangedEventArgs args) => ApplyThemeAsync(args.IsDark);
+
+    private async Task ApplyThemeAsync(bool isDark)
     {
-        Theme.Set(args.IsDark);
+        Theme.Set(isDark);
         try
         {
             await BlazorMonaco.Editor.Global.SetTheme(JS, Theme.MonacoTheme);

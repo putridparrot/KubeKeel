@@ -63,6 +63,12 @@
     <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false">@_error</FluentMessageBar>
 }
 
+@if (_trivyProblem is not null)
+{
+    @* image scans need Trivy: not an error in the scan itself, so it can be closed (it's back on the next Scan images) *@
+    <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="true" OnDismissed="@(() => _trivyProblem = null)">@_trivyProblem</FluentMessageBar>
+}
+
 @if (_lastFix is { Count: > 0 } lastFix)
 {
     @* the last fix can be undone until the next one (or leaving the page) *@
@@ -371,6 +377,9 @@
 
     // ---------- image scans (Trivy) ----------
 
+    // why the image scans couldn't run (Trivy not installed): shown until closed, or the next Scan images
+    private string? _trivyProblem;
+
     private int _imagesDone;
     private int _imagesTotal;
     private CancellationTokenSource? _imageScan;
@@ -382,6 +391,8 @@
             _imageScan.Cancel(); // the button stops it, after the image being scanned
             return;
         }
+
+        _trivyProblem = null; // trying again (Trivy may have been installed since)
 
         if (_scan is null)
         {
@@ -418,7 +429,7 @@
                 _imagesDone++;
                 if (scan.Problem is { } problem && problem.StartsWith("Trivy isn't installed", StringComparison.Ordinal))
                 {
-                    _error = problem; // no point trying the rest
+                    _trivyProblem = problem; // no point trying the rest
                     break;
                 }
 

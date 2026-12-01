@@ -12,6 +12,10 @@
         @* the note inside the title: they share a baseline, which reads as level (centring the two sizes looks high) *@
         <PageHeading>Overview<span class="ov-scope">@(_namespace is null ? "All namespaces" : $"Namespace {_namespace}") · nodes are cluster-wide</span></PageHeading>
         <span class="ov-across">
+            <FluentButton Id="OverviewRefresh" Appearance="Appearance.Stealth" OnClick="RefreshAll" aria-label="Refresh">
+                <FluentIcon Value="@(new Icons.Regular.Size16.ArrowClockwise())" Color="Color.Custom" CustomColor="currentColor" />
+            </FluentButton>
+            <FluentTooltip Anchor="OverviewRefresh">Read everything again. It updates live already: this is for after your permissions change, or you've signed in as someone else (parts you had no access to are signed in to again).</FluentTooltip>
             <a href="/map" title="The namespace's Ingress → Service → workload → Pods as a graph, with health on each">Map</a>
             · <a href="/problems" title="Every cluster's problems side by side (pick the clusters there)">Across clusters…</a>
         </span>
@@ -115,8 +119,10 @@
                 ? "what pods reserve (requests) and use, against what the nodes offer"
                 : $"what pods in {_namespace} reserve (requests) and use, against what the whole cluster's nodes offer")</span></h4>
             <div class="ov-meters">
-                @Meter("CPU", _capacity.Requests.Cpu, _capacity.Used?.Cpu, _capacity.Limits.Cpu, _capacity.Allocatable.Cpu, ResourceMetrics.FormatCpu)
-                @Meter("Memory", _capacity.Requests.Memory, _capacity.Used?.Memory, _capacity.Limits.Memory, _capacity.Allocatable.Memory, ResourceMetrics.FormatMemory)
+                @Meter("CPU", _capacity.Requests.Cpu, _capacity.Used?.Cpu, _capacity.Limits.Cpu, _capacity.Allocatable.Cpu, ResourceMetrics.FormatCpu,
+                    _quotas.RequestsCpu, _quotas.LimitsCpu)
+                @Meter("Memory", _capacity.Requests.Memory, _capacity.Used?.Memory, _capacity.Limits.Memory, _capacity.Allocatable.Memory, ResourceMetrics.FormatMemory,
+                    _quotas.RequestsMemory, _quotas.LimitsMemory)
             </div>
             @if ((_namespace is null ? _nodeMetricsType : _podMetricsType) is null)
             {
@@ -129,6 +135,10 @@
             else if (_metricsLease?.Watcher is { Status: WatcherStatus.Denied } deniedMetrics)
             {
                 <div class="ov-scope" title="@deniedMetrics.LastError">Actual usage: no permission to read metrics.</div>
+            }
+            @if (_quotas.Any)
+            {
+                <div class="ov-scope">Quota rows are the namespace's ResourceQuota (@string.Join(", ", QuotaNames)): what Kubernetes counts against it, of what it allows.</div>
             }
         </section>
 
@@ -324,6 +334,8 @@
     .ov-fill.used { background: var(--accent-foreground-rest); }
     /* limits: a ceiling rather than an amount, so a hatched fill; the warning colour when overcommitted */
     .ov-fill.limits { background: repeating-linear-gradient(135deg, var(--accent-fill-rest) 0 4px, transparent 4px 7px); }
+    .ov-fill.quota { background: var(--kp-ok); }
+    .ov-fill.quota.over { background: var(--kp-warn); }
     .ov-fill.limits.over { background: repeating-linear-gradient(135deg, var(--kp-warn) 0 4px, transparent 4px 7px); }
     .ov-why { font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer; text-align: left; text-decoration: underline; text-underline-offset: 2px; }
     .ov-why:hover { text-decoration-thickness: 2px; }
@@ -372,6 +384,14 @@
     private IReadOnlyList<ProblemWorkload> _workloads = [];
     private int _workloadCount;
     private CapacitySummary _capacity = new(new(), new(), new(), null);
+
+    // with a namespace: its ResourceQuotas' CPU and memory ceilings, shown on the capacity meters
+    private ResourceType? _quotasType;
+    private WatcherLease? _quotasLease;
+    private QuotaSummary _quotas = new(null, null, null, null);
+
+    private IEnumerable<string> QuotaNames =>
+        new[] { _quotas.RequestsCpu, _quotas.LimitsCpu, _quotas.RequestsMemory, _quotas.LimitsMemory }.OfType<QuotaLine>().Select(q => q.Quota).Distinct();
     private IReadOnlyList<ClusterEvent> _warnings = [];
 
     private readonly CancellationTokenSource _disposed = new();
@@ -433,6 +453,10 @@
         _metricsLease = Acquire(types.Metrics(_namespace));
         _servicesLease = Acquire(_servicesType);
         _claimsLease = Acquire(_claimsType);
+
+        // quotas are per namespace: only with one (all namespaces has no single ceiling to show)
+        _quotasType = _discovery.FindKind("v1", "ResourceQuota");
+        _quotasLease = _namespace is not null && _quotasType is not null ? WatcherPool.Acquire(_context, _quotasType, _namespace) : null;
         Refresh();
 
         // Helm releases embed whole charts, so they're read now and every minute rather than watched
@@ -440,6 +464,36 @@
         var loop = _helmLoop = CancellationTokenSource.CreateLinkedTokenSource(_disposed.Token);
         _ = HelmLoopAsync(_context, _namespace, loop.Token);
     }
+
+    // The Refresh button. Refused parts (no permission, not signed in) may be down to who you were when the
+    // connection was made: sign in to the cluster afresh (kubeconfig re-read, new client, credential plugin run
+    // again) before asking again. Otherwise just list everything again.
+    private void RefreshAll()
+    {
+        if (_context is null)
+        {
+            return;
+        }
+
+        if (Leases.Any(l => l.Watcher.Status == WatcherStatus.Denied) || _helmRefused)
+        {
+            ClusterManager.Reconnect(_context);
+        }
+
+        foreach (var lease in Leases)
+        {
+            lease.Watcher.Resync();
+        }
+
+        // Helm releases are read every minute: read them now
+        _helmLoop?.Cancel();
+        var loop = _helmLoop = CancellationTokenSource.CreateLinkedTokenSource(_disposed.Token);
+        _ = HelmLoopAsync(_context, _namespace, loop.Token);
+        StatusBar.Post("Reading the overview again");
+    }
+
+    // the last Helm read was refused (no permission to read release Secrets, or not signed in)
+    private bool _helmRefused;
 
     private async Task HelmLoopAsync(string context, string? ns, CancellationToken cancellationToken)
     {
@@ -452,11 +506,13 @@
                     var releases = await KubeKeel.Helm.HelmReleases.ListAsync(ClusterManager.GetConnection(context).Api, ns, cancellationToken);
                     _helmProblems = releases.Where(r => r.Latest.IsFailed || r.Latest.IsPending).ToList();
                     _helmError = null;
+                    _helmRefused = false;
                 }
                 catch (Exception e) when (!cancellationToken.IsCancellationRequested)
                 {
                     _helmProblems = [];
                     _helmError = e.Message;
+                    _helmRefused = e is KubeKeel.Api.KubeApiException { IsDenied: true };
                 }
 
                 await InvokeAsync(() =>
@@ -474,7 +530,7 @@
     }
 
     private IEnumerable<WatcherLease> Leases =>
-        new[] { _nodesLease, _podsLease, _deploymentsLease, _statefulSetsLease, _daemonSetsLease, _eventsLease, _metricsLease, _servicesLease, _claimsLease }.OfType<WatcherLease>();
+        new[] { _nodesLease, _podsLease, _deploymentsLease, _statefulSetsLease, _daemonSetsLease, _eventsLease, _metricsLease, _servicesLease, _claimsLease, _quotasLease }.OfType<WatcherLease>();
 
     // a scan finishing (vulnerable images show under Other problems) counts as a change too
     private long Version => Leases.Sum(l => l.Watcher.Version + (long)l.Watcher.Status) + Scanner.Version;
@@ -522,6 +578,7 @@
         _workloads = ClusterOverview.Workloads(workloads);
 
         _capacity = ClusterOverview.Capacity(nodes, scopedPods, _metricsLease?.Watcher.Snapshot());
+        _quotas = ClusterOverview.Quotas(_quotasLease?.Watcher.Snapshot() ?? []);
         if (_namespace is not null && _capacity.Used is null && _metricsLease?.Watcher.Status == WatcherStatus.Synced)
         {
             _capacity = _capacity with { Used = new Usage(0, 0) }; // metrics work; the namespace just has no running pods
@@ -566,7 +623,7 @@
         var unavailable = watchers.Where(w => w.Status == WatcherStatus.Unavailable).ToList(); // metrics-server down: checked now and then
         string Describe(ResourceWatcher w) => $"{w.Type.KubectlName}{(w.Namespace is null ? "" : $" in {w.Namespace}")}: {w.LastError}";
         var deniedNote = (denied.Count == 0 ? ""
-                : "\nNo permission to list (left out; refresh a list to try again):\n" + string.Join("\n", denied.Select(Describe)))
+                : "\nNo permission to list (left out; Refresh to try again, signed in afresh):\n" + string.Join("\n", denied.Select(Describe)))
             + (unavailable.Count == 0 ? ""
                 : "\nNot answering (checked again every few minutes):\n" + string.Join("\n", unavailable.Select(Describe)));
 
@@ -579,7 +636,8 @@
                     PageStatusKind.Live, "Updates as the cluster changes (Kubernetes watches)." + deniedNote));
     }
 
-    private RenderFragment Meter(string title, decimal? requested, decimal? used, decimal? limits, decimal? allocatable, Func<decimal, string> format) => __builder =>
+    private RenderFragment Meter(string title, decimal? requested, decimal? used, decimal? limits, decimal? allocatable, Func<decimal, string> format,
+        QuotaLine? requestsQuota = null, QuotaLine? limitsQuota = null) => __builder =>
     {
         var of = allocatable is > 0 ? allocatable.Value : (decimal?)null;
         string Percent(decimal? v) => v is { } x && of is { } a
@@ -628,7 +686,28 @@
                 <div class="ov-track"><div class="ov-fill limits @(overcommitted ? "over" : "")" style="width: @Width(limits)"></div></div>
                 <span class="ov-meter-text @(overcommitted ? "warn" : "")">@(overcommitted ? "⚠ " : "")@Percent(limits) · @(limits is { } l ? format(l) : "—")</span>
             </div>
+            @QuotaRow("Quota req.", "requests", requestsQuota)
+            @QuotaRow("Quota limits", "limits", limitsQuota)
         </div>
+
+        // the namespace's ceiling (ResourceQuota): scaled to the quota itself, as Kubernetes counts it
+        RenderFragment QuotaRow(string name, string which, QuotaLine? quota) => __quota =>
+        {
+            if (quota is null)
+            {
+                return;
+            }
+
+            var share = quota.Share;
+            var full = share >= 0.9m;
+            var percent = Math.Round(share * 100, MidpointRounding.AwayFromZero);
+            var width = Math.Min(100, Math.Round(share * 100, 1)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            <div class="ov-meter-row" title="@($"ResourceQuota {quota.Quota}: {which}.{title.ToLowerInvariant()} {format(quota.Used)} used of {format(quota.Hard)} allowed ({format(Math.Max(0, quota.Hard - quota.Used))} left). New pods that would go past it are refused.")">
+                <span class="ov-meter-name">@name</span>
+                <div class="ov-track"><div class="ov-fill quota @(full ? "over" : "")" style="width: @(quota.Used > 0 ? $"max(2px, {width}%)" : "0%")"></div></div>
+                <span class="ov-meter-text @(full ? "warn" : "")">@(full ? "⚠ " : "")@percent% · @format(quota.Used) / @format(quota.Hard)</span>
+            </div>
+        };
     };
 
     private ResourceType? TypeOf(KubeObject item) => _discovery?.FindKind(item.ApiVersion, item.Kind);
@@ -645,7 +724,8 @@
             lease.Dispose();
         }
 
-        _nodesLease = _podsLease = _deploymentsLease = _statefulSetsLease = _daemonSetsLease = _eventsLease = _metricsLease = _servicesLease = _claimsLease = null;
+        _nodesLease = _podsLease = _deploymentsLease = _statefulSetsLease = _daemonSetsLease = _eventsLease = _metricsLease = _servicesLease = _claimsLease = _quotasLease = null;
+        _quotas = new(null, null, null, null);
         _helmLoop?.Cancel();
         _renderedVersion = -1;
     }
