@@ -222,9 +222,21 @@ public sealed class KubeConfigEditor
     private string Backup(string file)
     {
         Directory.CreateDirectory(BackupFolder);
-        var backup = Path.Combine(BackupFolder,
-            $"{Path.GetFileNameWithoutExtension(file)}-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}.yaml");
-        File.Copy(file, backup, overwrite: true);
+
+        // Two changes in the same millisecond (quick edits, a fast machine) mustn't share a name: the second would
+        // overwrite the first's backup, and its undo with it. So a sequence number, the first free one, keeps them
+        // apart; zero-padded so the names still sort in the order they were made.
+        var now = DateTime.UtcNow;
+        var stem = $"{Path.GetFileNameWithoutExtension(file)}-{now:yyyyMMdd-HHmmssfff}";
+        string backup;
+        var sequence = 0;
+        do
+        {
+            backup = Path.Combine(BackupFolder, $"{stem}-{sequence++:D3}.yaml");
+        } while (File.Exists(backup));
+
+        File.Copy(file, backup, overwrite: false);
+        File.SetLastWriteTimeUtc(backup, now); // a copy keeps the source's time; the backup's age is what's kept or pruned by
         RestrictToUser(backup);
 
         foreach (var old in new DirectoryInfo(BackupFolder).GetFiles("*.yaml")
