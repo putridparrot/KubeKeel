@@ -31,7 +31,7 @@ public static class SignInProfiles
 {
     /// <summary>Which cloud CLI a credential plugin signs in through, from its command.</summary>
     public static CloudSignIn Kind(ExternalExecution? exec) =>
-        Path.GetFileNameWithoutExtension(exec?.Command ?? "").ToLowerInvariant() switch
+        CredentialPlugins.ToolName(exec?.Command) switch
         {
             "kubelogin" or "az" => CloudSignIn.Azure,
             "aws" or "aws-iam-authenticator" => CloudSignIn.Aws,
@@ -45,7 +45,7 @@ public static class SignInProfiles
     /// </summary>
     public static string? KubeloginMode(ExternalExecution? exec)
     {
-        if (!Path.GetFileNameWithoutExtension(exec?.Command ?? "").Equals("kubelogin", StringComparison.OrdinalIgnoreCase))
+        if (CredentialPlugins.ToolName(exec?.Command) != "kubelogin")
         {
             return null;
         }

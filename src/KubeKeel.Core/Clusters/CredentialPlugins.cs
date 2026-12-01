@@ -148,8 +148,20 @@ public static class CredentialPlugins
         return tail.Length == 0 ? "(nothing)" : tail.Length > 600 ? "…" + tail[^600..] : tail;
     }
 
+    /// <summary>
+    /// The plugin's program name, lower case, from its command as the kubeconfig gives it: "kubelogin" from
+    /// <c>C:\tools\kubelogin.exe</c> or <c>/usr/local/bin/kubelogin</c>. Both kinds of separator count whatever the OS
+    /// (a kubeconfig written on Windows is read on Linux and macOS too, where Path doesn't treat \ as one).
+    /// </summary>
+    public static string ToolName(string? command)
+    {
+        var text = (command ?? "").Trim().Trim('"');
+        var name = text[(text.LastIndexOfAny(['/', '\\']) + 1)..];
+        return Path.GetFileNameWithoutExtension(name).ToLowerInvariant();
+    }
+
     /// <summary>What to install for the usual plugins.</summary>
-    public static string InstallHint(string command) => Path.GetFileNameWithoutExtension(command).ToLowerInvariant() switch
+    public static string InstallHint(string command) => ToolName(command) switch
     {
         "kubelogin" => "For AKS: install kubelogin (az aks install-cli, or winget install Microsoft.Azure.Kubelogin).",
         "aws" => "For EKS: install the AWS CLI (version 2).",
@@ -180,7 +192,7 @@ public static class CredentialPlugins
             return "Sign in to Google Cloud again (gcloud auth login), then retry.";
         }
 
-        return Path.GetFileNameWithoutExtension(command).Equals("kubelogin", StringComparison.OrdinalIgnoreCase)
+        return ToolName(command) == "kubelogin"
             ? "If it needs an interactive login, run kubectl once in a terminal to sign in, then retry."
             : "";
     }

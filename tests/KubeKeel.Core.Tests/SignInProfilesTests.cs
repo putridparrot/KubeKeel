@@ -178,4 +178,15 @@ public class SignInProfilesTests
         Assert.False(ClusterCatalog.Forgotten(settings, "dev").SignInProfiles.ContainsKey("dev"));
         Assert.Equal("b", ClusterCatalog.Forgotten(settings, "dev").SignInProfiles["prod"]);
     }
+
+    // a kubeconfig written on Windows is read on Linux and macOS too: \ counts as a separator on every OS
+    [Theory]
+    [InlineData("kubelogin", "kubelogin")]
+    [InlineData(@"C:\tools\kubelogin.exe", "kubelogin")]
+    [InlineData("/usr/local/bin/kubelogin", "kubelogin")]
+    [InlineData(@"""C:\Program Files\Amazon\AWSCLIV2\aws.exe""", "aws")]
+    [InlineData("gke-gcloud-auth-plugin", "gke-gcloud-auth-plugin")]
+    [InlineData(null, "")]
+    public void ToolName_IsTheProgramName_WhicheverSeparators(string? command, string expected) =>
+        Assert.Equal(expected, CredentialPlugins.ToolName(command));
 }
