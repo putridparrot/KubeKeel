@@ -174,6 +174,7 @@
                         <div class="setting-name">Your rules</div>
                         <div class="setting-hint">
                             Add rules as .yaml files in <PathLink Name="insights" /> (the format is in the user guide); a file with a built-in's id replaces it.
+                            Or start from a built-in: <em>View</em> it below, then make a copy to change.
                         </div>
                         @if (Rules.Errors.Count > 0)
                         {
@@ -189,7 +190,7 @@
                             <tbody>
                                 @foreach (var group in Rules.All.GroupBy(r => r.Category).OrderBy(g => g.Key))
                                 {
-                                    <tr><th colspan="3">@group.Key</th></tr>
+                                    <tr><th colspan="4">@group.Key</th></tr>
                                     @foreach (var rule in group.OrderByDescending(r => r.Severity).ThenBy(r => r.Title, StringComparer.OrdinalIgnoreCase))
                                     {
                                         var on = Rules.IsEnabled(rule.Id);
@@ -200,6 +201,10 @@
                                             </td>
                                             <td title="@rule.Why">@rule.Title @if (rule.Source != "built-in") { <span class="setting-hint"> · yours</span> }</td>
                                             <td class="st-severity @rule.Severity.ToString().ToLowerInvariant()">@rule.Severity</td>
+                                            <td class="st-rule-view">
+                                                <button type="button" class="st-link" @onclick="@(() => _viewRule = rule)"
+                                                        title="@(rule.IsBuiltIn ? "See its YAML, and copy it to make your own" : "Edit your rule's file")">@(rule.IsBuiltIn ? "View" : "Edit")</button>
+                                            </td>
                                         </tr>
                                     }
                                 }
@@ -318,6 +323,11 @@
     <KubeConfigFoldersDialog OnClose="@(() => _folders = false)" />
 }
 
+@if (_viewRule is { } viewRule)
+{
+    <InsightRuleDialog Rule="viewRule" OnClose="@(() => _viewRule = null)" />
+}
+
 <style>
     .st-page { padding: 0 16px 24px 0; }
     .st-body { display: grid; grid-template-columns: 200px minmax(0, 720px); gap: 24px; align-items: start; }
@@ -341,6 +351,9 @@
     .st-rules td, .st-prom td { padding: 3px 8px 3px 0; vertical-align: top; }
     .st-rules td:first-child { width: 24px; }
     .st-rules tr.off td:not(:first-child) { color: var(--neutral-foreground-hint); }
+    .st-rules td.st-rule-view { width: 1%; text-align: right; padding-right: 0; }
+    .st-link { border: 0; background: none; padding: 0; font: inherit; color: var(--accent-foreground-rest); cursor: pointer; }
+    .st-link:hover { text-decoration: underline; }
     .st-severity { font-size: 12px; text-align: right; white-space: nowrap; }
     .st-severity.critical { color: var(--kp-bad); }
     .st-severity.warning { color: var(--kp-warn); }
@@ -366,6 +379,7 @@
     private string _section = "general";
     private bool _diagnostics;
     private bool _folders;
+    private InsightRule? _viewRule;
     private readonly Dictionary<string, string> _promError = new(StringComparer.Ordinal);
 
     private AppSettings Current => Settings.Current;

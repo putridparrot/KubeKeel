@@ -214,3 +214,101 @@ public class ChangesPageTests : UiTest
         Assert.NotNull(Log.Entries.Single(e => e.Id == entry.Id).UndoneAt);
     }
 }
+
+public class InsightRuleDialogTests : UiTest
+{
+    // Save writes to the real ~/.kubekeel/insights, so these stop short of it: drafts aren't written until then
+
+    private static readonly ResourceType Deployments = new() { Group = "apps", Version = "v1", Kind = "Deployment", Plural = "deployments", Namespaced = true, Verbs = ["get", "list"] };
+
+    public InsightRuleDialogTests()
+    {
+        Services.AddSingleton<ThemeState>(); // the YAML editor's
+        Services.AddSingleton<IApiDiscovery>(new FixedDiscovery(new DiscoveryResult([Deployments], [])));
+        UseCluster();
+
+        // one Deployment whose container has no memory limit; every other kind lists empty
+        Api.OnGet = path => RecordingApi.Json(path.StartsWith("/apis/apps/v1/deployments", StringComparison.Ordinal)
+            ? """
+              {"items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"shop"},
+                "spec":{"template":{"spec":{"containers":[{"name":"api","image":"a:1"}]}}}}]}
+              """
+            : """{"items":[]}""");
+    }
+
+    private sealed class FixedDiscovery(DiscoveryResult result) : IApiDiscovery
+    {
+        public Task<DiscoveryResult> GetAsync(string contextName, bool refresh = false, CancellationToken cancellationToken = default) => Task.FromResult(result);
+        public event EventHandler<string>? Refreshed { add { } remove { } }
+    }
+
+    private IRenderedComponent<InsightRuleDialog> Dialog(string ruleId) =>
+        Render<InsightRuleDialog>(p => p.Add(d => d.Rule, InsightRules.Load(null).Rules.Single(r => r.Id == ruleId)));
+
+    private static void Click(IRenderedComponent<InsightRuleDialog> cut, string text) =>
+        cut.FindAll("fluent-button").First(b => b.TextContent.Trim() == text).Click();
+
+    [Fact]
+    public void ABuiltIn_IsShownReadOnly_ThenCopiedUnderANewId_AsADraft()
+    {
+        var cut = Dialog("no-memory-limit");
+        Assert.Contains("built-in (read-only)", cut.Markup);
+        Assert.Empty(cut.FindAll("fluent-checkbox"));
+
+        Click(cut, "Make a copy");
+
+        Assert.Contains("not saved yet", cut.Markup);
+        Assert.Contains("✓ 1 rule", cut.Find(".rule-check").TextContent);
+        Assert.Contains("Turn off the built-in", cut.Find("fluent-checkbox").OuterHtml);
+        Assert.Contains("Save", cut.FindAll("fluent-button").Select(b => b.TextContent.Trim()));
+    }
+
+    [Fact]
+    public void AnOverride_KeepsTheId_AndSaysItReplacesTheBuiltIn()
+    {
+        var cut = Dialog("no-memory-limit");
+
+        Click(cut, "Override…");
+
+        Assert.Contains("replaces", cut.Find(".rule-hint").TextContent);
+        Assert.Contains("replacing the built-in no-memory-limit", cut.Find(".rule-check").TextContent);
+    }
+
+    [Fact]
+    public void ARuleCheckedInCode_SaysTheCopyCantChangeWhatItLooksFor()
+    {
+        var analyzed = InsightRules.Load(null).Rules.First(r => r.Analyzer is not null);
+        var cut = Render<InsightRuleDialog>(p => p.Add(d => d.Rule, analyzed));
+
+        Assert.Contains($"analyzer: {analyzed.Analyzer}", cut.Markup);
+    }
+
+    [Fact]
+    public void Test_RunsTheRuleOverTheClusterNow_ListingOnly()
+    {
+        var cut = Dialog("no-memory-limit");
+
+        Click(cut, "Test");
+
+        cut.WaitForAssertion(() => Assert.Contains("1 finding", cut.Find(".rule-test-head").TextContent));
+        Assert.Contains("test, all namespaces", cut.Find(".rule-test-head").TextContent);
+        var finding = cut.Find(".rule-test-list li").TextContent;
+        Assert.Contains("shop/web", finding);
+        Assert.Contains("(api)", finding);
+        Assert.Contains("Pod: not served by this cluster", cut.Find(".rule-test-hint").TextContent); // the kinds it couldn't check, said
+        Assert.Empty(Api.Patches);
+    }
+
+    [Fact]
+    public void Test_UsesTheDraftAsEdited_NotTheSavedRule()
+    {
+        var cut = Dialog("no-memory-limit");
+        Click(cut, "Make a copy");
+        JSInterop.Setup<string>(call => call.Identifier.EndsWith("getValue", StringComparison.OrdinalIgnoreCase)).SetResult("id: broken\n"); // as if typed into Monaco
+
+        Click(cut, "Test");
+
+        cut.WaitForAssertion(() => Assert.Contains("Fix the rule first", cut.Markup));
+        Assert.Empty(Api.Gets); // nothing listed for a rule that doesn't read
+    }
+}

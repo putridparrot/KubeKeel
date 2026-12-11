@@ -30,6 +30,20 @@ Put `.yaml` files in **`~/.kubekeel/insights`** and press *Reload rules*. A file
 `rules:`. A rule with a built-in's `id` replaces it, and `- id: <built-in> / disabled: true` turns one off for
 everyone who uses your files.
 
+The quickest start is a built-in rule. In **Settings → Insights**, press *View* next to one to see its YAML, then:
+
+- **Make a copy**: the rule under a new id (`<id>-copy`) in a file of its own, to change as you like. The built-in
+  is turned off when you save (untick that to keep both).
+- **Override**: the rule with the same id, which replaces the built-in. Later versions of KubeKeel won't update
+  yours; delete the file to go back to the built-in.
+
+Either way it opens in an editor that checks the rule as you type; *Save* writes the file and reloads the rules.
+*Test* runs the rule as it is in the editor, saved or not, over the current context and namespace: it lists just
+the kinds the rule looks at, now, and shows what it would find and the values each finding is based on. It only
+reads; nothing in the cluster is changed.
+Your own rules show *Edit* there instead, which opens their file. A few built-ins check something in code
+(`analyzer:`): a copy of one of those can change its wording, severity and fix, but not what it looks for.
+
 ```yaml
 rules:
   - id: team-label

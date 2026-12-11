@@ -67,6 +67,11 @@ public sealed record InsightRule
     /// <summary>Where it came from: "built-in", or the file's path.</summary>
     public string Source { get; init; } = "built-in";
 
+    public bool IsBuiltIn => Source == "built-in";
+
+    /// <summary>The rule's own YAML, as written in its file (see <see cref="InsightRuleText"/>); null if it couldn't be cut out.</summary>
+    public string? Yaml { get; init; }
+
     public static readonly IReadOnlyList<string> PodSpecKinds = ["Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob"];
 
     /// <summary>The kinds it looks at.</summary>
@@ -213,7 +218,15 @@ public static class InsightRules
         }).ToList();
 
         var duplicate = rules.GroupBy(r => r.Id).FirstOrDefault(g => g.Count() > 1);
-        return duplicate is null ? rules : throw new FormatException($"two rules have the id '{duplicate.Key}'");
+        if (duplicate is not null)
+        {
+            throw new FormatException($"two rules have the id '{duplicate.Key}'");
+        }
+
+        // each rule's own text, to show it and copy it
+        return InsightRuleText.Split(yaml) is { } texts && texts.Count == rules.Count
+            ? rules.Select((rule, i) => rule with { Yaml = texts[i] }).ToList()
+            : rules;
     }
 
     private static InsightRule ParseRule(JsonObject node, string source)

@@ -22,6 +22,11 @@ public sealed class InsightRulesService(ISettingsService settings)
     /// <summary>Every rule, turned off or not.</summary>
     public IReadOnlyList<InsightRule> All => Loaded.Rules;
 
+    private IReadOnlyList<InsightRule>? _builtIn;
+
+    /// <summary>The built-in rules as shipped, including any the user's files replace.</summary>
+    public IReadOnlyList<InsightRule> BuiltIn => _builtIn ??= InsightRules.Load(null).Rules;
+
     /// <summary>The rules that are on.</summary>
     public IReadOnlyList<InsightRule> Enabled => Loaded.Rules.Where(r => !settings.Current.DisabledInsights.Contains(r.Id)).ToList();
 
