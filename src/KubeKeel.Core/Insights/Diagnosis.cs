@@ -22,7 +22,10 @@ public enum DiagnosisAction
     Rollback = 8,
 
     /// <summary>The memory diagnosis (it was killed for memory, which that one goes into).</summary>
-    OomDiagnosis = 16
+    OomDiagnosis = 16,
+
+    /// <summary>The crash diagnosis, for <see cref="DiagnosisCause.Container"/> (an init container that keeps failing).</summary>
+    CrashDiagnosis = 32
 }
 
 /// <summary>
@@ -32,4 +35,7 @@ public enum DiagnosisAction
 public sealed record DiagnosisCause(string Id, string Title, DiagnosisLikelihood Likelihood, IReadOnlyList<string> Evidence, string Fix)
 {
     public DiagnosisAction Actions { get; init; }
+
+    /// <summary>The container it's about, when that isn't the one being diagnosed (a pod's init container, say).</summary>
+    public string? Container { get; init; }
 }

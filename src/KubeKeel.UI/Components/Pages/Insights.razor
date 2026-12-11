@@ -168,6 +168,11 @@
                                                 <button class="in-link in-fix-button" @onclick="@(() => _diagnosingCrash = finding)"
                                                         title="Why it keeps exiting: how it ended, its probes, its last log lines and its latest rollout">Diagnose…</button>
                                             }
+                                            @if (finding.Rule.Id == "pod-pending" && finding.Object.Kind == "Pod")
+                                            {
+                                                <button class="in-link in-fix-button" @onclick="@(() => _diagnosingPending = finding)"
+                                                        title="Why it isn't running: what the scheduler can't satisfy (checked against the nodes), or what it's waiting for on its node">Diagnose…</button>
+                                            }
                                             @if (expanded)
                                             {
                                                 <dl class="in-evidence">
@@ -216,6 +221,11 @@
 @if (_diagnosingCrash is { Part: { } crashed } crashing && _context is not null)
 {
     <CrashDiagnosisDialog Pod="crashing.Object" Container="@crashed" ContextName="@_context" OnClose="@(() => _diagnosingCrash = null)" />
+}
+
+@if (_diagnosingPending is { } pending && _context is not null)
+{
+    <PendingDiagnosisDialog Pod="pending.Object" ContextName="@_context" OnClose="@(() => _diagnosingPending = null)" />
 }
 
 @if (_viewRule is { } viewRule)
@@ -307,6 +317,7 @@
     private InsightRule? _viewRule;
     private InsightFinding? _diagnosing;
     private InsightFinding? _diagnosingCrash;
+    private InsightFinding? _diagnosingPending;
     private IReadOnlyList<InsightFinding> _findings = [];
     private bool _scanning;
     private string? _progress;

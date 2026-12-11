@@ -36,6 +36,10 @@
                         {
                             <button class="is-fix" @onclick="@(() => _diagnosingCrash = f)" title="Why it keeps exiting: how it ended, its probes, its last log lines and its latest rollout">Diagnose…</button>
                         }
+                        @if (f.Rule.Id == "pod-pending" && f.Object.Kind == "Pod")
+                        {
+                            <button class="is-fix" @onclick="@(() => _diagnosingPending = f)" title="Why it isn't running: what the scheduler can't satisfy, or what it's waiting for on its node">Diagnose…</button>
+                        }
                     </li>
                 }
             </ul>
@@ -56,6 +60,11 @@
 @if (_diagnosingCrash is { Part: { } crashed } crashing)
 {
     <CrashDiagnosisDialog Pod="crashing.Object" Container="@crashed" ContextName="@ContextName" OnClose="@(() => _diagnosingCrash = null)" />
+}
+
+@if (_diagnosingPending is { } pending)
+{
+    <PendingDiagnosisDialog Pod="pending.Object" ContextName="@ContextName" OnClose="@(() => _diagnosingPending = null)" />
 }
 
 @if (_fixing is not null && Discovery is not null)
@@ -93,6 +102,7 @@
     private IReadOnlyList<InsightFinding>? _fixing;
     private InsightFinding? _diagnosing;
     private InsightFinding? _diagnosingCrash;
+    private InsightFinding? _diagnosingPending;
 
     private bool CanFixHere(InsightFinding f) =>
         Discovery is not null && InsightFixes.CanFix(f) && InsightFixes.IsPatch(f) && InsightFixes.PatchedObject(f).Kind is { } kind && Types.ContainsKey(kind);

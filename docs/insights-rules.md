@@ -88,6 +88,25 @@ likely causes in the same way:
 Killed for memory, it hands over to the memory diagnosis (*Diagnose memory…*). It only reads; what it couldn't read
 (events, logs, ReplicaSets) is listed as not checked.
 
+### Why is it stuck Pending?
+
+*Pod stuck pending* findings have **Diagnose…** as well. Not yet on a node, it reads the scheduler's reason for each
+node ("0/3 nodes are available: 1 node(s) had untolerated taint …, 2 Insufficient memory") and checks each against
+the cluster, the reason on most nodes first:
+
+- **not enough CPU or memory**: what it asks for (its requests, or its largest init container's) against the most
+  free on any node (what the node offers pods, less what its pods ask for), and whether any node is that big at all;
+- **taints** it doesn't tolerate (noting the control plane's own), and **cordoned** nodes;
+- a **node selector** no node matches, with the values the nodes do have;
+- **anti-affinity** with more replicas than nodes, and **pod affinity** with nothing to be next to;
+- a **volume** that can't be bound (the claim, its StorageClass and provisioner), or one in another zone;
+- a **host port** taken everywhere, nodes at their **pod limit**, nodes **not ready**.
+
+On a node but not starting, it says what it's waiting for: a volume it mounts that's missing (the ConfigMap or Secret
+named), configuration it can't find, an image it can't pull, an init container still running (with its logs) or
+crashing (*Diagnose …* opens the crash diagnosis for it), or a pod network that can't be set up. It only reads; nodes
+or pods it may not list are noted, and the scheduler's message is then taken as it is.
+
 ## Your own rules
 
 Put `.yaml` files in **`~/.kubekeel/insights`** and press *Reload rules*. A file holds one rule, or several under

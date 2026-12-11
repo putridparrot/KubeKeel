@@ -480,3 +480,44 @@ public class CrashDiagnosisDialogTests : UiTest
         Assert.Empty(Api.Patches);
     }
 }
+
+public class PendingDiagnosisDialogTests : UiTest
+{
+    private const string PodJson = """
+        {"apiVersion":"v1","kind":"Pod","metadata":{"name":"web-1","namespace":"shop"},
+         "spec":{"containers":[{"name":"app","image":"a:1","resources":{"requests":{"memory":"2Gi"}}}]},
+         "status":{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"False","reason":"Unschedulable",
+           "message":"0/1 nodes are available: 1 Insufficient memory. preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod."}]}}
+        """;
+
+    private sealed class FixedDiscovery(DiscoveryResult result) : IApiDiscovery
+    {
+        public Task<DiscoveryResult> GetAsync(string contextName, bool refresh = false, CancellationToken cancellationToken = default) => Task.FromResult(result);
+        public event EventHandler<string>? Refreshed { add { } remove { } }
+    }
+
+    [Fact]
+    public void NotEnoughMemory_IsCheckedAgainstTheNodes()
+    {
+        Services.AddSingleton<IApiDiscovery>(new FixedDiscovery(new DiscoveryResult([], [])));
+        UseCluster();
+        Api.OnGet = path => path switch
+        {
+            _ when path.StartsWith("/api/v1/namespaces/shop/pods/web-1", StringComparison.Ordinal) => RecordingApi.Json(PodJson),
+            _ when path.Contains("/events", StringComparison.Ordinal) => RecordingApi.Json("""{"items":[]}"""),
+            _ when path.StartsWith("/api/v1/nodes", StringComparison.Ordinal) => RecordingApi.Json(
+                """{"items":[{"metadata":{"name":"docker-desktop"},"spec":{},"status":{"allocatable":{"cpu":"4","memory":"4Gi"}}}]}"""),
+            _ when path.StartsWith("/api/v1/pods?", StringComparison.Ordinal) => RecordingApi.Json(
+                """{"items":[{"metadata":{"name":"big"},"spec":{"nodeName":"docker-desktop","containers":[{"name":"c","resources":{"requests":{"memory":"3Gi"}}}]},"status":{"phase":"Running"}}]}"""),
+            _ => throw new KubeApiException(System.Net.HttpStatusCode.Forbidden, $"no {path}")
+        };
+
+        var pod = new KubeObject(JsonDocument.Parse(PodJson).RootElement.Clone());
+        var cut = Render<PendingDiagnosisDialog>(p => p.Add(d => d.Pod, pod).Add(d => d.ContextName, "test"));
+
+        cut.WaitForAssertion(() => Assert.Contains("Not enough memory free on any node", cut.Markup));
+        Assert.Contains("not scheduled to a node", cut.Find(".dx-meta").TextContent);
+        Assert.Contains("the most free on any node: 1Gi on docker-desktop", cut.Markup);
+        Assert.Empty(Api.Patches);
+    }
+}

@@ -1,0 +1,117 @@
+@inject IClusterManager ClusterManager
+@inject IApiDiscovery Discovery
+@using KubeKeel.Insights
+@implements IDisposable
+
+@*
+    "Why is this pod stuck Pending?": not scheduled, the scheduler's reason for each node, checked against the cluster
+    (requests against what's free, taints, node labels, volumes); scheduled but not starting, a volume, configuration,
+    image or init container in the way (PendingDiagnoser). It only reads; an init container that keeps crashing is
+    handed to the crash diagnosis.
+*@
+
+<div class="action-backdrop" @onclick="CloseAsync">
+    <div class="action-dialog dx-dialog" role="dialog" aria-modal="true" aria-label="Why it's pending" @onclick:stopPropagation="true"
+         @onkeydown="OnKeyDown" @onkeydown:stopPropagation="true" tabindex="-1">
+        @if (_diagnosis is null && _error is null)
+        {
+            <FluentProgress Class="dx-busy" />
+        }
+        <h3>Why is @Pod.Name stuck Pending?</h3>
+        <div class="dx-meta">
+            Pod <strong>@Pod.Namespace/@Pod.Name</strong>@(_diagnosis is { } d0 ? d0.Scheduled ? " · scheduled, but not starting" : " · not scheduled to a node" : "")
+        </div>
+
+        @if (_error is not null)
+        {
+            <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@_error</FluentMessageBar>
+        }
+        else if (_diagnosis is null)
+        {
+            <p class="dx-hint">Reading the pod, its events, the nodes and what's on them…</p>
+        }
+        else
+        {
+            var d = _diagnosis;
+            <DiagnosisReport Facts="d.Facts" Causes="d.Causes" Events="d.Events" Gaps="d.Gaps">
+                <NothingFound>
+                    <div class="dx-cause-title">Nothing here says why</div>
+                    <p class="dx-fix">
+                        @(d.Scheduled
+                            ? "It's on a node, and nothing in its containers' states or its events says what it's waiting for. Its events (above) and the node's are where to look next."
+                            : "The scheduler's message (above) names what it can't satisfy; the pod template's requests, affinity, tolerations and volumes are where to change it.")
+                    </p>
+                </NothingFound>
+                <Actions Context="cause">
+                    @if (cause.Actions.HasFlag(DiagnosisAction.CrashDiagnosis) && cause.Container is { } crashing)
+                    {
+                        <FluentButton OnClick="@(() => _crashing = crashing)" Title="@($"Why {crashing} keeps failing: how it ended, its last log lines, its probes")">Diagnose @crashing…</FluentButton>
+                    }
+                    @if (cause.Actions.HasFlag(DiagnosisAction.Logs))
+                    {
+                        <a href="@TabLink("logs")" title="The pod's Logs tab">Its logs</a>
+                    }
+                </Actions>
+            </DiagnosisReport>
+        }
+
+        <div class="buttons">
+            <FluentButton Appearance="Appearance.Accent" OnClick="CloseAsync">Close</FluentButton>
+        </div>
+    </div>
+</div>
+
+@if (_crashing is { } container)
+{
+    <CrashDiagnosisDialog Pod="Pod" Container="@container" ContextName="@ContextName" OnClose="@(() => _crashing = null)" />
+}
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Pod { get; set; } = null!;
+    [Parameter, EditorRequired] public string ContextName { get; set; } = null!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private readonly CancellationTokenSource _cts = new();
+    private PendingDiagnosis? _diagnosis;
+    private string? _error;
+    private DiscoveryResult? _discovery;
+    private string? _crashing;
+
+    private string TabLink(string tab) =>
+        _discovery?.Find("core", "v1", "pods") is { } pods
+            ? $"{pods.RoutePath}?select={Uri.EscapeDataString(Pod.Key)}&tab={tab}"
+            : "/";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _discovery = await Discovery.GetAsync(ContextName, cancellationToken: _cts.Token);
+            var api = ClusterManager.GetConnection(ContextName).Api;
+            _diagnosis = await Task.Run(() => PendingDiagnoser.DiagnoseAsync(api, _discovery, Pod, DateTimeOffset.UtcNow, _cts.Token), _cts.Token);
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+        {
+        }
+        catch (Exception e)
+        {
+            _error = $"Couldn't read what's needed: {e.Message}";
+        }
+    }
+
+    private Task CloseAsync() => OnClose.InvokeAsync();
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape" && _crashing is null)
+        {
+            await CloseAsync();
+        }
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}
