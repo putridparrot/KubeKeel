@@ -45,7 +45,7 @@
         }
 
         @* clicking a row makes it the current cluster (highlighted); the namespace picker doesn't *@
-        <FluentDataGrid TGridItem="Selectable<ClusterViewModel>" Items="@_list" RowClass="@RowClass"
+        <FluentDataGrid TGridItem="Selectable<ClusterViewModel>" Items="@_list" RowClass="@RowClass" ResizableColumns="true" GridTemplateColumns="@_gridTemplate"
                         OnRowClick="@(row => { if (row.Item is { } r) Select(r, true); })">
             <EmptyContent>
                 <div class="clusters-empty">
@@ -114,9 +114,8 @@
                     </button>
                 </TemplateColumn>
                 <TemplateColumn Title="From">
-                    @{ var added = Catalog.IsAddedInApp(context.Item.Context); var watched = added ? null : ClusterManager.WatchedFolderOf(context.Item.Context); }
                     <span class="clusters-hint" title="@context.Item.Context.SourceFile">
-                        @(added ? "Added in KubeKeel" : watched is not null ? $"Folder {Path.GetFileName(watched.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))}" : "Your kubeconfig")
+                        @FromText(context.Item.Context)
                     </span>
                 </TemplateColumn>
                 @* cloud contexts: which sign-in (profile) they use; several accounts can stay signed in at once *@
@@ -154,7 +153,8 @@
                         }
                     </span>
                 </TemplateColumn>
-            </ChildContent>        </FluentDataGrid>
+            </ChildContent>
+        </FluentDataGrid>
     </ChildContent>
 </ListComponent>
 
@@ -513,6 +513,47 @@
     private string? RowClass(Selectable<ClusterViewModel> item) =>
         string.Join(" ", new[] { "cluster-row", item.Item.Context.Name == _activeContext ? "highlight-row" : null, item.Item.Context.Name == _cursor ? "kp-cursor-row" : null }.OfType<string>());
 
+    // the grid's column sizes (see GridWidths), from the clusters shown
+    private string? _gridTemplate;
+
+    private string BuildGridTemplate(IReadOnlyList<ClusterViewModel> items) => GridWidths.Template(
+        GridWidths.Track("Context", items.Select(i => ContextText(i.Context)), wide: true),
+        GridWidths.Track("Cluster", items.Select(i => i.Context.ClusterName)),
+        GridWidths.Track("Server", items.Select(i => i.Context.Server)),
+        GridWidths.Track("User", items.Select(i => i.Context.UserName)),
+        // the picker's drop-down arrow needs a few characters more than its text
+        GridWidths.Track("Namespace", items.Select(i => (i.Namespace ?? AllNamespaces) + "    ")),
+        GridWidths.Track("Protected", []),
+        GridWidths.Track("From", items.Select(i => FromText(i.Context))),
+        // the key icon beside the profile name
+        GridWidths.Track("Sign-in", items.Select(i => ClusterManager.SignInKind(i.Context.Name) == CloudSignIn.None
+            ? null
+            : "   " + (Settings.Current.SignInProfiles.GetValueOrDefault(i.Context.Name) ?? "default"))),
+        "96px");   // the rename and hide/remove buttons
+
+    // the Context column's text, as the cell shows it
+    private string ContextText(KubeContext context)
+    {
+        var shown = Catalog.DisplayName(context.Name);
+        return shown
+            + (shown == context.Name ? "" : $" ({context.Name})")
+            + (Catalog.IsHidden(context.Name) ? " · hidden" : "");
+    }
+
+    // where a cluster comes from: added here, a watched folder, or the user's own kubeconfig
+    private string FromText(KubeContext context)
+    {
+        if (Catalog.IsAddedInApp(context))
+        {
+            return "Added in KubeKeel";
+        }
+
+        var watched = ClusterManager.WatchedFolderOf(context);
+        return watched is not null
+            ? $"Folder {Path.GetFileName(watched.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))}"
+            : "Your kubeconfig";
+    }
+
     private async Task ReloadAsync()
     {
         ClusterManager.Reload();
@@ -537,6 +578,7 @@
                 .ToList();
 
             _list = items.ToSelectableQueryable();
+            _gridTemplate = BuildGridTemplate(items);
             _selected = null;
 
             var active = _list.FirstOrDefault(c => c.Item.Context.Name == _activeContext);
