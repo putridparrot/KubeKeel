@@ -7,27 +7,6 @@ using KubeKeel.Resources;
 
 namespace KubeKeel.Insights;
 
-public enum OomLikelihood { Likely, Possible }
-
-/// <summary>What the app can do about a cause, besides explaining it.</summary>
-[Flags]
-public enum OomAction
-{
-    None = 0,
-
-    /// <summary>The oom-killed rule's fix: a new memory limit on the workload's pod template.</summary>
-    RaiseLimit = 1,
-
-    /// <summary>The pod's Diagnostics tab (a heap dump), for a runtime it has a recipe for.</summary>
-    HeapDump = 2
-}
-
-/// <summary>A likely (or possible) reason a container was killed for memory, with what it's based on and what to do.</summary>
-public sealed record OomCause(string Id, string Title, OomLikelihood Likelihood, IReadOnlyList<string> Evidence, string Fix)
-{
-    public OomAction Actions { get; init; }
-}
-
 public enum OomRuntime { Unknown, Java, DotNet, Node, Go, Python }
 
 /// <param name="Facts">What it was based on, as label and value (limit, request, QoS class, node, replicas...).</param>
@@ -38,7 +17,7 @@ public sealed record OomDiagnosis(
     bool InitContainer,
     OomRuntime Runtime,
     IReadOnlyList<InsightEvidence> Facts,
-    IReadOnlyList<OomCause> Causes,
+    IReadOnlyList<DiagnosisCause> Causes,
     IReadOnlyList<ClusterEvent> Events,
     IReadOnlyList<string> Gaps)
 {
@@ -148,7 +127,7 @@ public static partial class OomDiagnoser
             facts.Add(new("runtime", RuntimeName(runtime)));
         }
 
-        var causes = new List<OomCause>();
+        var causes = new List<DiagnosisCause>();
         Sidecar(input, spec, init, causes);
         NodeRanOut(input, limit, request, qos, causes, facts);
         Heap(runtime, env, spec, limit, causes);
@@ -172,7 +151,7 @@ public static partial class OomDiagnoser
 
     // What the history shows replaces the guesses made from the moment ("needs more, or leaks", "a spike"): those were
     // only ever standing in for it. When it doesn't settle anything they stay, and it says why.
-    private static void FromHistory(OomHistory history, List<OomCause> causes, List<InsightEvidence> facts, List<string> gaps)
+    private static void FromHistory(OomHistory history, List<DiagnosisCause> causes, List<InsightEvidence> facts, List<string> gaps)
     {
         facts.Add(new("memory history", $"the last {OomHistoryReader.Ago(history.Range)} from Prometheus{(history.PodLevel ? " (the whole pod's: this runtime reports no more)" : "")}"));
         if (history.Restarts > 0)
@@ -180,27 +159,27 @@ public static partial class OomDiagnoser
             facts.Add(new("restarts in that time", history.Restarts.ToString(CultureInfo.InvariantCulture)));
         }
 
-        OomCause? cause = history.Pattern switch
+        DiagnosisCause? cause = history.Pattern switch
         {
-            MemoryPattern.NeedsMore => new OomCause("limit-too-low", "Its limit is too low for its work", OomLikelihood.Likely, history.Evidence,
+            MemoryPattern.NeedsMore => new DiagnosisCause("limit-too-low", "Its limit is too low for its work", DiagnosisLikelihood.Likely, history.Evidence,
                 $"Raise the limit to about {history.SuggestedLimit} (a quarter above what it was killed at), and its request to near where it settles, so the " +
                 "scheduler places it where that fits.")
-            { Actions = OomAction.RaiseLimit },
+            { Actions = DiagnosisAction.RaiseLimit },
 
-            MemoryPattern.Leak => new OomCause("leak", "It leaks: memory climbs from every start until it's killed", OomLikelihood.Likely, history.Evidence,
+            MemoryPattern.Leak => new DiagnosisCause("leak", "It leaks: memory climbs from every start until it's killed", DiagnosisLikelihood.Likely, history.Evidence,
                 "A bigger limit only puts the next kill off. Take a heap dump while it's high (well into a run) and compare it with one taken soon " +
                 "after a start: what grows between the two is what leaks. Raising the limit meanwhile buys time between kills.")
-            { Actions = OomAction.HeapDump | OomAction.RaiseLimit },
+            { Actions = DiagnosisAction.HeapDump | DiagnosisAction.RaiseLimit },
 
-            MemoryPattern.Spike => new OomCause("spike", "Spikes: it's killed by sudden needs, not its usual use", OomLikelihood.Likely, history.Evidence,
+            MemoryPattern.Spike => new DiagnosisCause("spike", "Spikes: it's killed by sudden needs, not its usual use", DiagnosisLikelihood.Likely, history.Evidence,
                 "Something occasional needs far more than usual: a large request or upload, a report, a cache rebuild, a batch. Its previous " +
                 "run's logs end where it was killed. Bound that work (stream it, page it), or raise the limit enough to cover it.")
-            { Actions = OomAction.RaiseLimit },
+            { Actions = DiagnosisAction.RaiseLimit },
 
-            MemoryPattern.AtStart => new OomCause("at-start", "It runs out as it starts", OomLikelihood.Likely, history.Evidence,
+            MemoryPattern.AtStart => new DiagnosisCause("at-start", "It runs out as it starts", DiagnosisLikelihood.Likely, history.Evidence,
                 "It needs more than its limit just to start: loading a big file or cache, warming up, or a runtime sizing itself past the limit. " +
                 "Raise the limit well above what it has now (or change what it loads at start), then see where it settles.")
-            { Actions = OomAction.RaiseLimit },
+            { Actions = DiagnosisAction.RaiseLimit },
 
             _ => null
         };
@@ -217,12 +196,12 @@ public static partial class OomDiagnoser
 
     // ---------- which container ----------
 
-    private static void Sidecar(OomInput input, JsonElement spec, bool init, List<OomCause> causes)
+    private static void Sidecar(OomInput input, JsonElement spec, bool init, List<DiagnosisCause> causes)
     {
         var name = input.Container;
         if (init)
         {
-            causes.Add(new OomCause("init-container", $"It's an init container, {name}, that runs out", OomLikelihood.Likely,
+            causes.Add(new DiagnosisCause("init-container", $"It's an init container, {name}, that runs out", DiagnosisLikelihood.Likely,
                 ["init containers run before the app starts, one at a time"],
                 "Raise its own limit, under initContainers in the workload's pod template (or change what it does: a migration or " +
                 "download that loads everything at once)."));
@@ -238,23 +217,23 @@ public static partial class OomDiagnoser
         var image = Str(spec, "image") ?? "";
         if (InjectedSidecars.Any(s => name.Contains(s, StringComparison.OrdinalIgnoreCase) || image.Contains(s, StringComparison.OrdinalIgnoreCase)))
         {
-            causes.Add(new OomCause("injected-sidecar", $"It's the injected sidecar {name}, not the app", OomLikelihood.Likely,
+            causes.Add(new DiagnosisCause("injected-sidecar", $"It's the injected sidecar {name}, not the app", DiagnosisLikelihood.Likely,
                 [$"{name} ({image}) is added by a service mesh or agent"],
                 "Its memory limit is set by whatever injects it (a service mesh annotation such as sidecar.istio.io/proxyMemoryLimit, " +
                 "or the mesh's own settings), not in your Deployment. Raise it there."));
         }
         else if (containers.IndexOf(name) > 0 && HelperNames.Any(h => name.Contains(h, StringComparison.OrdinalIgnoreCase)))
         {
-            causes.Add(new OomCause("helper-container", $"It's {name}, a helper next to the app, that runs out", OomLikelihood.Possible,
+            causes.Add(new DiagnosisCause("helper-container", $"It's {name}, a helper next to the app, that runs out", DiagnosisLikelihood.Possible,
                 [$"{name} isn't the pod's first container ({containers[0]} is)"],
                 "Raise that container's limit, not the app's. Log shippers and proxies grow with how much passes through them.")
-            { Actions = OomAction.RaiseLimit });
+            { Actions = DiagnosisAction.RaiseLimit });
         }
     }
 
     // ---------- whose memory: the container's limit or the node's ----------
 
-    private static void NodeRanOut(OomInput input, decimal? limit, decimal? request, string? qos, List<OomCause> causes, List<InsightEvidence> facts)
+    private static void NodeRanOut(OomInput input, decimal? limit, decimal? request, string? qos, List<DiagnosisCause> causes, List<InsightEvidence> facts)
     {
         var nodeName = input.Pod.GetString("spec", "nodeName");
         var pressure = input.Node is { } node && node.GetArray("status", "conditions")
@@ -278,11 +257,11 @@ public static partial class OomDiagnoser
 
         if (limit is null)
         {
-            causes.Add(new OomCause("node-out-of-memory", "The node ran out of memory (the container has no limit)", OomLikelihood.Likely,
+            causes.Add(new DiagnosisCause("node-out-of-memory", "The node ran out of memory (the container has no limit)", DiagnosisLikelihood.Likely,
                 ["no memory limit: there's no limit of its own to go over, so it was the node's memory that ran out", .. evidence],
                 "Give it a memory limit, so that it's this container that's stopped when it grows rather than whichever the kernel picks, " +
                 "and a request near what it really uses, so the scheduler doesn't put more on the node than fits.")
-            { Actions = OomAction.RaiseLimit });
+            { Actions = DiagnosisAction.RaiseLimit });
             return;
         }
 
@@ -297,7 +276,7 @@ public static partial class OomDiagnoser
                          "the scheduler only counted the request when it placed it");
         }
 
-        causes.Add(new OomCause("node-short", "The node was short of memory too", qos == "Guaranteed" ? OomLikelihood.Possible : OomLikelihood.Likely,
+        causes.Add(new DiagnosisCause("node-short", "The node was short of memory too", qos == "Guaranteed" ? DiagnosisLikelihood.Possible : DiagnosisLikelihood.Likely,
             evidence,
             "When a node runs low, the kernel kills the containers using most beyond their request first. Set requests near real use " +
             "(so the scheduler doesn't overfill the node), make important ones Guaranteed (request equal to limit), and look at what else " +
@@ -306,7 +285,7 @@ public static partial class OomDiagnoser
 
     // ---------- the runtime's heap against the limit ----------
 
-    private static void Heap(OomRuntime runtime, Env env, JsonElement spec, decimal? limit, List<OomCause> causes)
+    private static void Heap(OomRuntime runtime, Env env, JsonElement spec, decimal? limit, List<DiagnosisCause> causes)
     {
         if (limit is not { } lim || lim <= 0)
         {
@@ -323,30 +302,30 @@ public static partial class OomDiagnoser
                     .Select(env.Value).OfType<string>().Concat(Command(spec)));
                 if (options.Contains("-XX:-UseContainerSupport", StringComparison.Ordinal))
                 {
-                    causes.Add(new OomCause("java-no-container-support", "Java is told to ignore the container's limit", OomLikelihood.Likely,
+                    causes.Add(new DiagnosisCause("java-no-container-support", "Java is told to ignore the container's limit", DiagnosisLikelihood.Likely,
                         ["-XX:-UseContainerSupport is set: the JVM sizes itself from the node's memory"],
                         "Remove -XX:-UseContainerSupport, so the JVM sizes its heap from the container's limit."));
                 }
                 else if (JavaXmx().Match(options) is { Success: true } xmx && JavaSize(xmx.Groups[1].Value, xmx.Groups[2].Value) is { } heap && heap >= lim * HeapTooClose)
                 {
-                    causes.Add(new OomCause("java-heap-too-big", "Java's heap may grow as big as the limit", OomLikelihood.Likely,
+                    causes.Add(new DiagnosisCause("java-heap-too-big", "Java's heap may grow as big as the limit", DiagnosisLikelihood.Likely,
                         [$"-Xmx{xmx.Groups[1].Value}{xmx.Groups[2].Value}: the heap alone may use {Share(heap)}"],
                         "The JVM needs memory beyond the heap (metaspace, threads, buffers). Set -Xmx to about 75% of the limit, or drop it " +
                         "and use -XX:MaxRAMPercentage=75 so it follows the limit."));
                 }
                 else if (JavaRamPercent().Match(options) is { Success: true } pct && decimal.TryParse(pct.Groups[1].Value, CultureInfo.InvariantCulture, out var p) && p > 85)
                 {
-                    causes.Add(new OomCause("java-heap-too-big", "Java's heap may take almost all of the limit", OomLikelihood.Likely,
+                    causes.Add(new DiagnosisCause("java-heap-too-big", "Java's heap may take almost all of the limit", DiagnosisLikelihood.Likely,
                         [$"-XX:MaxRAMPercentage={pct.Groups[1].Value}: the heap may use {Share(lim * p / 100)}"],
                         "Leave room beyond the heap (metaspace, threads, buffers): -XX:MaxRAMPercentage=75 is a safer start."));
                 }
                 else if (!options.Contains("-Xmx", StringComparison.Ordinal) && !options.Contains("MaxRAMPercentage", StringComparison.Ordinal))
                 {
-                    causes.Add(new OomCause("java-native", "Memory outside Java's heap", OomLikelihood.Possible,
+                    causes.Add(new DiagnosisCause("java-native", "Memory outside Java's heap", DiagnosisLikelihood.Possible,
                         ["no -Xmx or MaxRAMPercentage: the JVM caps its heap at a quarter of the limit, so the heap alone rarely gets it killed"],
                         "Native memory (threads, direct buffers, a native library) is the usual suspect. -XX:NativeMemoryTracking=summary and " +
                         "jcmd VM.native_memory show where it goes; a heap dump rules the heap in or out.")
-                    { Actions = OomAction.HeapDump });
+                    { Actions = DiagnosisAction.HeapDump });
                 }
 
                 break;
@@ -355,24 +334,24 @@ public static partial class OomDiagnoser
             case OomRuntime.DotNet:
                 if (Hex(env.Value("DOTNET_GCHeapHardLimit")) is { } hard && hard >= lim * HeapTooClose)
                 {
-                    causes.Add(new OomCause("dotnet-heap-too-big", ".NET's GC heap may grow as big as the limit", OomLikelihood.Likely,
+                    causes.Add(new DiagnosisCause("dotnet-heap-too-big", ".NET's GC heap may grow as big as the limit", DiagnosisLikelihood.Likely,
                         [$"DOTNET_GCHeapHardLimit lets the GC heap use {Share(hard)}"],
                         "Leave room beyond the GC heap: remove DOTNET_GCHeapHardLimit (the default is 75% of the limit) or set it lower. " +
                         "Its value is in hexadecimal bytes."));
                 }
                 else if (Hex(env.Value("DOTNET_GCHeapHardLimitPercent")) is { } percent && percent > 90)
                 {
-                    causes.Add(new OomCause("dotnet-heap-too-big", ".NET's GC heap may take almost all of the limit", OomLikelihood.Likely,
+                    causes.Add(new DiagnosisCause("dotnet-heap-too-big", ".NET's GC heap may take almost all of the limit", DiagnosisLikelihood.Likely,
                         [$"DOTNET_GCHeapHardLimitPercent={env.Value("DOTNET_GCHeapHardLimitPercent")} ({percent:0}%; the value is hexadecimal)"],
                         "Leave room beyond the GC heap: 75% (0x4B) is the default."));
                 }
                 else if (env.Value("DOTNET_gcServer") is "1" or "true")
                 {
-                    causes.Add(new OomCause("dotnet-server-gc", ".NET's server GC with a tight limit", OomLikelihood.Possible,
+                    causes.Add(new DiagnosisCause("dotnet-server-gc", ".NET's server GC with a tight limit", DiagnosisLikelihood.Possible,
                         ["DOTNET_gcServer=1: a heap per CPU the container may use, each of which grows before it's collected"],
                         "With a small limit, workstation GC (DOTNET_gcServer=0) or fewer heaps (DOTNET_GCHeapCount) use much less, or " +
                         "DOTNET_GCConserveMemory trades some speed for memory.")
-                    { Actions = OomAction.HeapDump });
+                    { Actions = DiagnosisAction.HeapDump });
                 }
 
                 break;
@@ -383,7 +362,7 @@ public static partial class OomDiagnoser
                 if (NodeOldSpace().Match(options) is { Success: true } m && decimal.TryParse(m.Groups[1].Value, CultureInfo.InvariantCulture, out var mib)
                     && mib * 1024 * 1024 is var heap && heap >= lim * HeapTooClose)
                 {
-                    causes.Add(new OomCause("node-heap-too-big", "Node.js's heap may grow as big as the limit", OomLikelihood.Likely,
+                    causes.Add(new DiagnosisCause("node-heap-too-big", "Node.js's heap may grow as big as the limit", DiagnosisLikelihood.Likely,
                         [$"--max-old-space-size={m.Groups[1].Value}: the old space alone may use {Share(heap)}"],
                         "Set --max-old-space-size to about 75% of the limit (in MiB), leaving room for buffers and the rest."));
                 }
@@ -394,7 +373,7 @@ public static partial class OomDiagnoser
             case OomRuntime.Go:
                 if (GoSize(env.Value("GOMEMLIMIT")) is { } goLimit && goLimit >= lim)
                 {
-                    causes.Add(new OomCause("go-memlimit-too-big", "Go's memory limit is at or above the container's", OomLikelihood.Likely,
+                    causes.Add(new DiagnosisCause("go-memlimit-too-big", "Go's memory limit is at or above the container's", DiagnosisLikelihood.Likely,
                         [$"GOMEMLIMIT={env.Value("GOMEMLIMIT")}: {Share(goLimit)}"],
                         "Set GOMEMLIMIT a little below the container's limit (about 90%) so the GC works harder before the kernel steps in."));
                 }
@@ -405,7 +384,7 @@ public static partial class OomDiagnoser
 
     // ---------- this replica or all of them, and how near the limit it is again ----------
 
-    private static void Replicas(OomInput input, decimal? limit, decimal? used, DateTimeOffset? runningSince, List<OomCause> causes,
+    private static void Replicas(OomInput input, decimal? limit, decimal? used, DateTimeOffset? runningSince, List<DiagnosisCause> causes,
         List<InsightEvidence> facts, List<string> gaps)
     {
         var evidence = new List<string>();
@@ -442,28 +421,28 @@ public static partial class OomDiagnoser
 
         if (evidence.Count > 0)
         {
-            causes.Add(new OomCause("needs-more", "It needs more than its limit, or it leaks", allKilled || share >= NearLimit ? OomLikelihood.Likely : OomLikelihood.Possible,
+            causes.Add(new DiagnosisCause("needs-more", "It needs more than its limit, or it leaks", allKilled || share >= NearLimit ? DiagnosisLikelihood.Likely : DiagnosisLikelihood.Possible,
                 evidence,
                 "Which of the two shows in its memory over time (the Metrics tab): rising to a level and staying there means the limit is " +
                 "too low for its work, so raise it to that level plus headroom. Climbing steadily from every restart until it's killed is a " +
                 "leak, which a bigger limit only delays: take a heap dump while it's high.")
-            { Actions = OomAction.RaiseLimit | OomAction.HeapDump });
+            { Actions = DiagnosisAction.RaiseLimit | DiagnosisAction.HeapDump });
         }
 
         if (onlyThis)
         {
-            causes.Add(new OomCause("one-replica", "Only this replica: something it alone was doing", OomLikelihood.Possible,
+            causes.Add(new DiagnosisCause("one-replica", "Only this replica: something it alone was doing", DiagnosisLikelihood.Possible,
                 ["the other replicas, running the same spec, haven't been killed"],
                 "Look at what it handled just before it was killed: a large request or upload, a batch job, a busier partition or queue. Its " +
                 "previous run's logs (Logs, previous) end where it was killed."));
         }
         else if (share is { } low && low < 0.5m && runningSince is { } started && input.Now - started > TimeSpan.FromHours(1) && !allKilled)
         {
-            causes.Add(new OomCause("spike", "A spike, not its usual use", OomLikelihood.Possible,
+            causes.Add(new DiagnosisCause("spike", "A spike, not its usual use", DiagnosisLikelihood.Possible,
                 [$"it's been using {Percent(low)} of its limit for {Ago(input.Now - started)} since its restart"],
                 "Something occasional needs much more memory than usual (a big request, a report, a cache rebuild). Bound that work, or " +
                 "raise the limit to cover it.")
-            { Actions = OomAction.RaiseLimit });
+            { Actions = DiagnosisAction.RaiseLimit });
         }
     }
 
@@ -582,7 +561,7 @@ public static partial class OomDiagnoser
                 : null;
 
     // up the controller references: a pod's ReplicaSet, then its Deployment (as far as they can be read)
-    private static async Task<IReadOnlyList<KubeObject>> ControllersAsync(IKubeApi api, DiscoveryResult discovery, KubeObject pod, CancellationToken cancellationToken)
+    internal static async Task<IReadOnlyList<KubeObject>> ControllersAsync(IKubeApi api, DiscoveryResult discovery, KubeObject pod, CancellationToken cancellationToken)
     {
         var chain = new List<KubeObject>();
         var current = pod;
@@ -610,12 +589,12 @@ public static partial class OomDiagnoser
         return chain;
     }
 
-    private static IReadOnlyList<ClusterEvent> Events(JsonElement? list) =>
+    internal static IReadOnlyList<ClusterEvent> Events(JsonElement? list) =>
         list is { } l && l.TryGetProperty("items", out var items)
             ? items.EnumerateArray().Select(e => ClusterEvents.Read(new KubeObject(e.Clone(), "Event", "v1"))).ToList()
             : [];
 
-    private static string? ControllerUid(KubeObject pod) =>
+    internal static string? ControllerUid(KubeObject pod) =>
         pod.GetArray("metadata", "ownerReferences")
             .Where(r => r.TryGetProperty("controller", out var c) && c.ValueKind == JsonValueKind.True)
             .Select(r => Str(r, "uid")).FirstOrDefault();
@@ -740,21 +719,21 @@ public static partial class OomDiagnoser
 
     // ---------- helpers ----------
 
-    private static decimal? Memory(JsonElement spec, string which) =>
+    internal static decimal? Memory(JsonElement spec, string which) =>
         spec.ValueKind == JsonValueKind.Object && spec.TryGetProperty("resources", out var r) && r.TryGetProperty(which, out var w) && Str(w, "memory") is { } m
             ? ResourceMetrics.Parse(m)
             : null;
 
-    private static JsonElement? LastTermination(JsonElement status) =>
+    internal static JsonElement? LastTermination(JsonElement status) =>
         Terminated(status, "lastState") ?? Terminated(status, "state");
 
     private static JsonElement? Terminated(JsonElement status, string which) =>
         status.TryGetProperty(which, out var state) && state.ValueKind == JsonValueKind.Object && state.TryGetProperty("terminated", out var t) ? t : null;
 
-    private static string? Str(JsonElement e, string name) =>
+    internal static string? Str(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-    private static DateTimeOffset? Time(JsonElement e, string name) =>
+    internal static DateTimeOffset? Time(JsonElement e, string name) =>
         Str(e, name) is { } s && DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t) ? t : null;
 
     private static string Percent(decimal share) => $"{Math.Round(share * 100, MidpointRounding.AwayFromZero):0}%";

@@ -32,6 +32,10 @@
                         {
                             <button class="is-fix" @onclick="@(() => _diagnosing = f)" title="Why it ran out: the likely causes, what they're based on, and what to do">Diagnose…</button>
                         }
+                        @if (f.Rule.Id is "crash-looping" or "many-restarts" && f.Part is not null && f.Object.Kind == "Pod")
+                        {
+                            <button class="is-fix" @onclick="@(() => _diagnosingCrash = f)" title="Why it keeps exiting: how it ended, its probes, its last log lines and its latest rollout">Diagnose…</button>
+                        }
                     </li>
                 }
             </ul>
@@ -47,6 +51,11 @@
 @if (_diagnosing is { Part: { } container } diagnosing)
 {
     <OomDiagnosisDialog Pod="diagnosing.Object" Container="@container" ContextName="@ContextName" OnClose="@(() => _diagnosing = null)" />
+}
+
+@if (_diagnosingCrash is { Part: { } crashed } crashing)
+{
+    <CrashDiagnosisDialog Pod="crashing.Object" Container="@crashed" ContextName="@ContextName" OnClose="@(() => _diagnosingCrash = null)" />
 }
 
 @if (_fixing is not null && Discovery is not null)
@@ -83,6 +92,7 @@
 
     private IReadOnlyList<InsightFinding>? _fixing;
     private InsightFinding? _diagnosing;
+    private InsightFinding? _diagnosingCrash;
 
     private bool CanFixHere(InsightFinding f) =>
         Discovery is not null && InsightFixes.CanFix(f) && InsightFixes.IsPatch(f) && InsightFixes.PatchedObject(f).Kind is { } kind && Types.ContainsKey(kind);

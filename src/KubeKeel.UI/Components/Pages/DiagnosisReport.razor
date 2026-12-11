@@ -1,0 +1,111 @@
+@using KubeKeel.Insights
+
+@*
+    A diagnosis as the dialogs show it (why a container was killed for memory, why it keeps crashing): what it was
+    based on, the likely causes (each with its evidence and what to do, and the buttons the dialog offers for it),
+    the events, and what couldn't be checked. The dialog supplies the parts only it has (a chart, a log).
+*@
+
+<dl class="dx-facts">
+    @foreach (var fact in Facts)
+    {
+        <dt>@fact.Label</dt><dd>@fact.Value</dd>
+    }
+</dl>
+
+@AfterFacts
+
+@if (Causes.Count == 0)
+{
+    <div class="dx-cause">
+        @NothingFound
+    </div>
+}
+
+@foreach (var cause in Causes)
+{
+    <div class="dx-cause @(cause.Likelihood == DiagnosisLikelihood.Likely ? "likely" : "possible")">
+        <div class="dx-cause-title">
+            <span class="dx-badge">@cause.Likelihood</span> @cause.Title
+        </div>
+        <ul class="dx-evidence">
+            @foreach (var e in cause.Evidence)
+            {
+                <li>@e</li>
+            }
+        </ul>
+        <p class="dx-fix"><strong>What to do.</strong> @cause.Fix</p>
+        @if (cause.Actions != DiagnosisAction.None && Actions is not null)
+        {
+            <div class="dx-actions">@Actions(cause)</div>
+        }
+    </div>
+}
+
+@AfterCauses
+
+@if (Events.Count > 0)
+{
+    <details class="dx-events">
+        <summary>Events (@Events.Count)</summary>
+        <table class="mini">
+            <tbody>
+                @foreach (var e in Events)
+                {
+                    <tr>
+                        <td class="dx-nowrap">@(e.LastSeen?.ToLocalTime().ToString("dd MMM HH:mm"))</td>
+                        <td class="dx-nowrap">@e.ObjectLabel</td>
+                        <td class="dx-nowrap">@e.Reason@(e.Count > 1 ? $" ×{e.Count}" : "")</td>
+                        <td>@e.Message</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </details>
+}
+
+@if (Gaps.Count > 0)
+{
+    <div class="dx-hint dx-gaps">Not checked: @string.Join("; ", Gaps).</div>
+}
+
+<style>
+    .dx-dialog { width: min(820px, 94vw); max-height: 88vh; overflow: auto; display: flex; flex-direction: column; gap: 10px; position: relative; }
+    .dx-dialog h3 { margin-bottom: 0; }
+    .dx-busy { position: absolute; top: 0; left: 0; right: 0; }
+    .dx-meta, .dx-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
+    .dx-facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; font-size: 12px; }
+    .dx-facts dt { color: var(--neutral-foreground-hint); }
+    .dx-facts dd { margin: 0; overflow-wrap: anywhere; }
+    .dx-cause { border: 1px solid var(--neutral-stroke-divider-rest); border-left-width: 3px; border-radius: 4px; padding: 8px 12px; font-size: 13px; }
+    .dx-cause.likely { border-left-color: var(--kp-warn); }
+    .dx-cause.possible { border-left-color: var(--neutral-stroke-rest); }
+    .dx-cause-title { font-weight: 600; }
+    .dx-badge { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.3px; padding: 1px 6px; border-radius: 8px; margin-right: 4px; background: var(--neutral-fill-secondary-rest); }
+    .dx-cause.likely .dx-badge { color: var(--kp-warn); }
+    .dx-evidence { margin: 4px 0; padding-left: 18px; font-size: 12px; color: var(--neutral-foreground-hint); overflow-wrap: anywhere; }
+    .dx-fix { margin: 4px 0 0; }
+    .dx-actions { display: flex; align-items: center; gap: 12px; margin-top: 6px; font-size: 13px; flex-wrap: wrap; }
+    .dx-events summary { cursor: pointer; font-size: 13px; }
+    .dx-events table { width: 100%; font-size: 12px; margin-top: 4px; }
+    .dx-nowrap { white-space: nowrap; }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<InsightEvidence> Facts { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlyList<DiagnosisCause> Causes { get; set; } = [];
+    [Parameter] public IReadOnlyList<ClusterEvent> Events { get; set; } = [];
+    [Parameter] public IReadOnlyList<string> Gaps { get; set; } = [];
+
+    /// <summary>Shown after what it was based on (a chart, say).</summary>
+    [Parameter] public RenderFragment? AfterFacts { get; set; }
+
+    /// <summary>Shown after the causes (a log, a note).</summary>
+    [Parameter] public RenderFragment? AfterCauses { get; set; }
+
+    /// <summary>The buttons and links for a cause with <see cref="DiagnosisCause.Actions"/>.</summary>
+    [Parameter] public RenderFragment<DiagnosisCause>? Actions { get; set; }
+
+    /// <summary>What to say when no cause was found.</summary>
+    [Parameter] public RenderFragment? NothingFound { get; set; }
+}

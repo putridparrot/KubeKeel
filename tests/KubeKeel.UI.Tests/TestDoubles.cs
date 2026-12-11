@@ -44,9 +44,15 @@ public sealed class RecordingApi : IKubeApi
         yield break;
     }
 
+    /// <summary>The lines a stream (a pod's log) gives; none unless a test says.</summary>
+    public Func<string, IEnumerable<string>> OnStream { get; set; } = _ => [];
+
     public async IAsyncEnumerable<string> StreamLinesAsync(string pathAndQuery, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        yield break;
+        foreach (var line in OnStream(pathAndQuery))
+        {
+            yield return line;
+        }
     }
 #pragma warning restore CS1998
 }

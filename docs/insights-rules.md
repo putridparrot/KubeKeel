@@ -64,6 +64,30 @@ pods' memory (Docker Desktop), it uses that and says so. Prometheus needs to be 
 (permission to proxy to its Service); kube-state-metrics gives the restarts, and without it a drop to under half is
 taken as one.
 
+### Why does it keep crashing?
+
+*Container keeps crashing* and *Container restarts a lot* findings have **Diagnose…** too. It reads the pod again,
+the last lines its previous run logged (where it ended), its events, and its Deployment's ReplicaSets, and lists the
+likely causes in the same way:
+
+- **how it ended**: exit code 0 (its command finishes: a Deployment restarts it anyway; a task belongs in a Job),
+  127 or *executable file not found* (its command isn't in the image), 126 (it can't be run), *exec format error* (an
+  image built for another CPU), 139 (a segfault), 134 (it aborts itself), and 137 or 143 when nothing else explains
+  them (stopped from outside);
+- **its probes**: restarted for failing its liveness or startup probe, with why the check failed and what the probe
+  allows. When it was killed about as soon as the probe allows, with nothing listening yet, it's *killed before it
+  has started*: add a startupProbe or a longer initial delay;
+- **what it logged last**: a host:port it can't connect to, a name that doesn't resolve, a setting that isn't set
+  (and whether it's in the container's environment), a missing file, a read-only filesystem or permission refused
+  (with its security context), a port already taken, its own heap running out, credentials or a certificate refused.
+  The lines a cause came from are marked in the log it shows;
+- **the latest rollout**: when it runs a revision rolled out lately, and especially when the previous revision still
+  has ready pods, it says so, with what changed (image, environment, command), and offers *Roll back…* (the usual
+  rollback, confirmed first).
+
+Killed for memory, it hands over to the memory diagnosis (*Diagnose memory…*). It only reads; what it couldn't read
+(events, logs, ReplicaSets) is listed as not checked.
+
 ## Your own rules
 
 Put `.yaml` files in **`~/.kubekeel/insights`** and press *Reload rules*. A file holds one rule, or several under

@@ -196,7 +196,7 @@ public class OomHistoryDiagnosisTests
         Assert.DoesNotContain(d.Causes, c => c.Id == "needs-more");
         var leak = Assert.Single(d.Causes, c => c.Id == "leak");
         Assert.Equal(["what it showed"], leak.Evidence);
-        Assert.True(leak.Actions.HasFlag(OomAction.HeapDump));
+        Assert.True(leak.Actions.HasFlag(DiagnosisAction.HeapDump));
         Assert.Contains(d.Facts, f => f.Label == "memory history" && f.Value.Contains("4h"));
     }
 
@@ -221,7 +221,7 @@ public class OomHistoryDiagnosisTests
         var fix = OomDiagnoser.LimitFix(InsightRules.Load(null).Rules.Single(r => r.Id == "oom-killed"), d, Now);
 
         Assert.Equal("1216Mi", fix!.Suggestions["memory"]);
-        Assert.Equal(OomLikelihood.Likely, Assert.Single(d.Causes, c => c.Id == "limit-too-low").Likelihood);
+        Assert.Equal(DiagnosisLikelihood.Likely, Assert.Single(d.Causes, c => c.Id == "limit-too-low").Likelihood);
     }
 
     [Fact]
