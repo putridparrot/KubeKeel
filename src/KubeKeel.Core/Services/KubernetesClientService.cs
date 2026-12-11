@@ -157,7 +157,17 @@ public class KubernetesClientService : IKubernetesClientService
     {
         // the client is resolved off the caller's (often the UI's) thread: opening a connection can be slow
         var name = contextName ?? _contextName;
-        var client = await Task.Run(() => ClientFor(name));
+        IKubernetes? client;
+        try
+        {
+            client = await Task.Run(() => ClientFor(name));
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // opening the connection can fail too (a credential plugin that isn't signed in): a failure, not a crash
+            return Result.Failure(new V1NamespaceList { Items = [] }, e.Message);
+        }
+
         return await GetOrDefault(client, k => k.CoreV1.ListNamespaceAsync(), () => new V1NamespaceList { Items = [] });
     }
 

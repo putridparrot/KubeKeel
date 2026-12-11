@@ -180,6 +180,7 @@ public class ResourceWatcherTests
 
         Assert.Equal(1, gets);
         Assert.Equal("nodes is forbidden", watcher.LastError);
+        Assert.False(watcher.NotSignedIn); // not allowed, not signed out
 
         // a refresh tries again (permissions may have been granted meanwhile)
         allowed = true;
@@ -203,10 +204,12 @@ public class ResourceWatcherTests
         watcher.Start();
         await Eventually.TrueAsync(() => watcher.Status == WatcherStatus.Denied);
         Assert.Equal("Sign in to Azure again (az login)", watcher.LastError);
+        Assert.True(watcher.NotSignedIn);
 
         signedIn = true; // az login, in a terminal: no refresh needed
         await api.NextWatchAsync();
         Assert.Equal(WatcherStatus.Synced, watcher.Status);
+        Assert.False(watcher.NotSignedIn);
     }
 
     [Fact]

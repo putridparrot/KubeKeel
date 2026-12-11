@@ -92,6 +92,12 @@ public sealed class ResourceWatcher : IAsyncDisposable
     /// <summary>The most recent error, while <see cref="Status"/> is <see cref="WatcherStatus.Reconnecting"/>, <see cref="WatcherStatus.Denied"/> or <see cref="WatcherStatus.Unavailable"/>.</summary>
     public string? LastError { get; private set; }
 
+    /// <summary>
+    /// <see cref="WatcherStatus.Denied"/> because the cluster couldn't be signed in to (401: an expired cloud login, a
+    /// sign-in profile not signed in yet), rather than not allowed (403). Signing in fixes it, and it's retried.
+    /// </summary>
+    public bool NotSignedIn { get; private set; }
+
     /// <summary>The resourceVersion the next watch will start from.</summary>
     public string? ResourceVersion { get; private set; }
 
@@ -204,7 +210,7 @@ public sealed class ResourceWatcher : IAsyncDisposable
                 // of retrying in a loop. 401, not signed in (an expired cloud login, a credential plugin failing): that
                 // changes when the user signs in again (az login...), so try again now and then
                 needList = true;
-                SetStatus(WatcherStatus.Denied, e.Message);
+                SetStatus(WatcherStatus.Denied, e.Message, notSignedIn: e.StatusCode == System.Net.HttpStatusCode.Unauthorized);
                 try
                 {
                     await Task.Delay(e.StatusCode == System.Net.HttpStatusCode.Unauthorized ? SignInRetry : Timeout.InfiniteTimeSpan, iteration.Token);
@@ -371,15 +377,16 @@ public sealed class ResourceWatcher : IAsyncDisposable
         return Type.ListPath(Namespace) + query;
     }
 
-    private void SetStatus(WatcherStatus status, string? error)
+    private void SetStatus(WatcherStatus status, string? error, bool notSignedIn = false)
     {
-        if (Status == status && LastError == error)
+        if (Status == status && LastError == error && NotSignedIn == notSignedIn)
         {
             return;
         }
 
         Status = status;
         LastError = error;
+        NotSignedIn = notSignedIn;
         RaiseChanged();
     }
 

@@ -248,4 +248,20 @@ public class KubernetesClientServiceTests
         Assert.Equal("a", service.GetCurrentContext()); // the active context is untouched
         Assert.Contains(manager.Connections, c => c.Context.Name == "b");
     }
+
+    [Fact]
+    public async Task GetNamespaces_WhenTheClusterCantBeSignedInTo_IsAFailure_NotAnException()
+    {
+        // a credential plugin that can't run (as kubelogin can't before az login for a new sign-in profile)
+        using var temp = new TempKubeConfig();
+        var path = temp.Write("config", TempKubeConfig.SingleContext("aks", "c", "u")
+            .Replace("    token: token", "    exec:\n      apiVersion: client.authentication.k8s.io/v1beta1\n      command: kubekeel-no-such-plugin\n      args: [get-token]"));
+        using var manager = new ClusterManager([path]);
+        var service = new KubernetesClientService(manager);
+
+        var result = await service.GetNamespacesAsync("aks");
+
+        Assert.False(result.IsSuccess());
+        Assert.Contains("kubekeel-no-such-plugin", ((IFailure)result).FailureMessage());
+    }
 }

@@ -2,13 +2,15 @@
 @inject IKubernetesClientService KubernetesClientService
 @inject IApiDiscovery Discovery
 @inject IResourceWatcherPool WatcherPool
+@inject StatusBarState StatusBar
 
 @* The namespace every resource view follows. A native <select>: unlike FluentCombobox, it only reports a change when
    the user picks something (the combobox also "picked" options by itself as its list loaded, overwriting the restored
-   namespace). The list is live (a namespaces watcher). "Type a namespace…" switches to a text box, for users allowed
-   to use a namespace but not to list them; that's also what shows when listing fails. *@
-<div class="ns-picker" title="@Tooltip">
-    @if (_typing || (_listError is not null && _names.Count == 0))
+   namespace). The list is live (NamespaceList, the same one the Clusters page uses). "Type a namespace…" switches to
+   a text box, for users allowed to use a namespace but not to list them; that's also what shows when listing fails.
+   A typed namespace the cluster hasn't got is used anyway (it may be about to be created), but marked "not found". *@
+<div class="ns-picker @(NotFound ? "ns-missing" : null)" title="@Tooltip">
+    @if (_typing || (_list?.Error is not null && _list.Names.Count == 0))
     {
         <input class="kp-select" @ref="_input" value="@_namespace" placeholder="Namespace (empty: all)" aria-label="Namespace"
                @onchange="OnTyped" @onkeydown="OnTypingKey" spellcheck="false" autocomplete="off" />
@@ -20,9 +22,9 @@
            _namespace didn't change the select's value is never re-applied. Keyed, the selected element is kept. *@
         <select class="kp-select" value="@(_namespace ?? AllValue)" @onchange="OnSelected" aria-label="Namespace">
             <option @key="AllValue" value="@AllValue">All namespaces</option>
-            @foreach (var ns in _names)
+            @foreach (var ns in Names)
             {
-                <option @key="ns" value="@ns">@ns</option>
+                <option @key="ns" value="@ns">@ns@(_list?.Exists(ns) == false ? " (not found)" : "")</option>
             }
             <option @key="TypeValue" value="@TypeValue">Type a namespace…</option>
         </select>
@@ -31,6 +33,7 @@
 
 <style>
     .ns-picker { width: 220px; flex: none; } /* sits in the header, after the context name */
+    .ns-picker.ns-missing .kp-select { border-color: var(--kp-warn); color: var(--kp-warn); }
 </style>
 
 @code {
@@ -43,17 +46,21 @@
 
     private string? _context;
     private string? _namespace;
-    private List<string> _names = [];
-    private WatcherLease? _lease;
-    private long _version = -1;
-    private string? _listError;
+    private NamespaceList? _list;
     private bool _typing;
     private bool _focusInput;
     private ElementReference _input;
 
-    private string Tooltip => _listError is null
-        ? "The namespace every list follows (kubectl -n). Cluster-scoped types ignore it."
-        : $"Couldn't list namespaces ({_listError}); type a namespace name instead.";
+    private IReadOnlyList<string> Names => _list?.NamesWith(_namespace) ?? (_namespace is null ? [] : [_namespace]);
+
+    // the cluster's namespaces have been listed and this one isn't among them
+    private bool NotFound => _list?.Exists(_namespace) == false;
+
+    private string Tooltip =>
+        NotFound ? $"There's no namespace {_namespace} in {ContextName}: lists here will be empty until it's created. Pick another, or All namespaces."
+        : _list?.NotSignedIn == true ? $"Not signed in to {ContextName}: {_list.Error} (it's retried, so signing in brings the list back)."
+        : _list?.Error is { } error ? $"Couldn't list namespaces ({error}); type a namespace name instead."
+        : "The namespace every list follows (kubectl -n). Cluster-scoped types ignore it.";
 
     protected override void OnInitialized()
     {
@@ -72,30 +79,16 @@
         _namespace = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
         _typing = false;
         Release();
-        _names = [.. CurrentIfAny()];
 
-        try
+        var list = await NamespaceList.OpenAsync(WatcherPool, Discovery, ContextName);
+        if (ContextName != _context)
         {
-            var type = (await Discovery.GetAsync(ContextName)).Find("core", "v1", "namespaces");
-            if (ContextName != _context)
-            {
-                return;
-            }
-
-            if (type is null)
-            {
-                _listError = "this cluster doesn't serve namespaces";
-                return;
-            }
-
-            _lease = WatcherPool.Acquire(ContextName, type);
-            _lease.Watcher.Changed += OnWatcherChanged;
-            Refresh();
+            list.Dispose(); // switched again meanwhile
+            return;
         }
-        catch (Exception e)
-        {
-            _listError = e.Message;
-        }
+
+        _list = list;
+        _list.Changed += OnListChanged;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -107,36 +100,7 @@
         }
     }
 
-    private void OnWatcherChanged(object? sender, EventArgs e) => InvokeAsync(() =>
-    {
-        if (Refresh())
-        {
-            StateHasChanged();
-        }
-    });
-
-    private bool Refresh()
-    {
-        var watcher = _lease?.Watcher;
-        if (watcher is null)
-        {
-            return false;
-        }
-
-        _listError = watcher.Status is WatcherStatus.Reconnecting or WatcherStatus.Denied && watcher.Snapshot().Count == 0 ? watcher.LastError : null;
-        if (watcher.Version == _version)
-        {
-            return _listError is not null;
-        }
-
-        _version = watcher.Version;
-
-        // keep the current namespace in the list even if it's been typed or deleted, so the box can still show it
-        _names = watcher.Snapshot().Select(n => n.Name).Union(CurrentIfAny()).Order(StringComparer.OrdinalIgnoreCase).ToList();
-        return true;
-    }
-
-    private IEnumerable<string> CurrentIfAny() => _namespace is null ? [] : [_namespace];
+    private void OnListChanged(object? sender, EventArgs e) => InvokeAsync(StateHasChanged);
 
     private void OnSelected(ChangeEventArgs args)
     {
@@ -157,13 +121,19 @@
 
     private void OnTyped(ChangeEventArgs args)
     {
-        Apply(NullIfEmpty((args.Value as string)?.Trim()));
-        _typing = _listError is not null && _names.Count == 0; // back to the list, unless there isn't one
+        var ns = NullIfEmpty((args.Value as string)?.Trim());
+        Apply(ns);
+        _typing = _list?.Error is not null && _list.Names.Count == 0; // back to the list, unless there isn't one
+
+        if (_list?.Exists(ns) == false)
+        {
+            StatusBar.Post($"There's no namespace {ns} in {ContextName}: using it anyway, but lists will be empty until it's created", success: false);
+        }
     }
 
     private void OnTypingKey(KeyboardEventArgs args)
     {
-        if (args.Key == "Escape" && (_listError is null || _names.Count > 0))
+        if (args.Key == "Escape" && (_list?.Error is null || _list.Names.Count > 0))
         {
             _typing = false;
         }
@@ -177,14 +147,10 @@
         }
     }
 
+    // the current namespace is always offered (NamesWith), so one typed here or chosen on the Clusters page shows
     private void OnNamespaceChanged(object? sender, EventArgs e) => InvokeAsync(() =>
     {
         _namespace = NullIfEmpty(KubernetesClientService.GetCurrentNamespace());
-        if (_namespace is not null && !_names.Contains(_namespace))
-        {
-            _names = [.. _names.Append(_namespace).Order(StringComparer.OrdinalIgnoreCase)];
-        }
-
         StateHasChanged();
     });
 
@@ -192,15 +158,12 @@
 
     private void Release()
     {
-        if (_lease is not null)
+        if (_list is not null)
         {
-            _lease.Watcher.Changed -= OnWatcherChanged;
-            _lease.Dispose();
-            _lease = null;
+            _list.Changed -= OnListChanged;
+            _list.Dispose();
+            _list = null;
         }
-
-        _version = -1;
-        _listError = null;
     }
 
     public void Dispose()

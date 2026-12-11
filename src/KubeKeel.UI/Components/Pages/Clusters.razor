@@ -7,6 +7,8 @@
 @inject StatusBarState StatusBar
 @inject AppCommands Commands
 @inject IJSRuntime JS
+@inject IApiDiscovery Discovery
+@inject IResourceWatcherPool WatcherPool
 
 @* busy while the selected (just switched-to) cluster connects: a missing one can take a while to fail *@
 <ListComponent Title="Clusters" IsLoading="@_loading" IsBusy="@Connecting" Selected="@_selected?.Context" IsCluster="true" OnRefresh="ReloadAsync" RefreshTitle="Read the kubeconfig again (after adding or changing contexts)">
@@ -30,6 +32,24 @@
         {
             <FluentMessageBar Intent="MessageIntent.Error" AllowDismiss="false" Style="margin-bottom: 8px">
                 Couldn't read @error.File: @error.Message
+            </FluentMessageBar>
+        }
+
+        @* the selected cluster couldn't be signed in to (a sign-in profile just set, an expired cloud login): say what
+           the credential plugin said, and offer the sign-in, rather than an exception *@
+        @if (_selected is { NotSignedIn: true } signedOut)
+        {
+            var canSignIn = ClusterManager.SignInKind(signedOut.Context.Name) != CloudSignIn.None;
+            <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false" Style="margin-bottom: 8px">
+                <span class="cluster-change">
+                    <span><strong>Not signed in to @Catalog.DisplayName(signedOut.Context.Name).</strong> @signedOut.NamespacesError</span>
+                    @if (canSignIn)
+                    {
+                        <FluentButton Appearance="Appearance.Lightweight" OnClick="@(() => _signingIn = signedOut.Context)"
+                                      Title="Sign in (opens a terminal for the CLI's login), or change which sign-in profile it uses">Sign in…</FluentButton>
+                    }
+                    <FluentButton Appearance="Appearance.Lightweight" OnClick="RetrySignIn" Title="Try again now (it's also tried every 30 seconds)">Try again</FluentButton>
+                </span>
             </FluentMessageBar>
         }
 
@@ -91,9 +111,13 @@
                             <option value="@AllValue">@AllNamespaces</option>
                             @foreach (var ns in row.Namespaces.Where(n => n != AllNamespaces))
                             {
-                                <option value="@ns">@ns</option>
+                                <option @key="ns" value="@ns">@ns@(_rowList?.Exists(ns) == false ? " (not found)" : "")</option>
                             }
                         </select>
+                    }
+                    else if (context.Selected && context.Item.NotSignedIn)
+                    {
+                        <span class="cluster-signed-out" title="@context.Item.NamespacesError">@(context.Item.Namespace ?? "All namespaces") (not signed in)</span>
                     }
                     else if (context.Selected && context.Item.NamespacesError is not null)
                     {
@@ -170,7 +194,9 @@
 
 @if (_signingIn is { } signingIn)
 {
-    <SignInProfileDialog Context="signingIn" OnClose="@(async () => { _signingIn = null; await LoadAsync(); })" />
+    @* a new profile, or a sign-in started: the row's namespaces are listed again with it (a failure shows above the
+       list, with Sign in…, rather than escaping as an exception) *@
+    <SignInProfileDialog Context="signingIn" OnClose="@(async () => { _signingIn = null; _rowList?.Retry(); await LoadAsync(); })" />
 }
 
 @if (_renaming is { } renaming)
@@ -247,7 +273,8 @@
     .clusters-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
     .cluster-hidden { opacity: 0.6; }
     .cluster-actions { display: inline-flex; gap: 2px; }
-    .cluster-change { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; }
+    .cluster-change { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; flex-wrap: wrap; }
+    .cluster-signed-out { color: var(--kp-warn); }
     .cluster-signin { border: 0; background: none; cursor: pointer; padding: 2px 4px; color: var(--neutral-foreground-hint); display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: 12px; border-radius: 3px; }
     .cluster-signin:hover { color: var(--neutral-foreground-rest); background: var(--neutral-fill-stealth-hover); }
     .cluster-protect { border: 0; background: none; cursor: pointer; padding: 2px 4px; color: var(--neutral-foreground-hint); display: inline-flex; }
@@ -436,6 +463,12 @@
         if (active is not null)
         {
             active.Item.Namespace = NullIfEmpty(_activeNamespace);
+
+            // one typed in the header (or not in the cluster) joins the row's list, so the row can show it
+            if (_rowList is { } list && ReferenceEquals(_rowItem, active.Item))
+            {
+                FillNamespaces(active.Item, list);
+            }
         }
 
         StateHasChanged();
@@ -469,6 +502,7 @@
         KubernetesClientService.NamespaceChanged -= OnNamespaceChanged;
         ClusterManager.ContextsChanged -= OnContextsChanged;
         Commands.KeyPressed -= OnKey;
+        ReleaseRowList();
     }
 
     // ---------- keys: j/k move a cursor (switching cluster on every press would connect to each), Enter switches, Del hides/removes ----------
@@ -516,6 +550,7 @@
     private async Task ReloadAsync()
     {
         ClusterManager.Reload();
+        _rowList?.Retry(); // after signing in elsewhere: list again now
         await LoadAsync();
     }
 
@@ -598,25 +633,79 @@
         await InvokeAsync(StateHasChanged);
     }
 
-    // Namespaces come from the *selected* context's own connection, not the active one
+    // ---------- the selected row's namespaces ----------
+
+    // The selected context's namespaces, live: the same NamespaceList the header's picker uses (one shared watcher),
+    // so the two can't disagree, a namespace created in the cluster shows up, and one that couldn't be listed because
+    // the cluster wasn't signed in to fills in by itself once it is. Opening it never throws.
+    private NamespaceList? _rowList;
+    private ClusterViewModel? _rowItem;
+
     private async Task LoadNamespacesAsync(ClusterViewModel item)
     {
-        var result = await KubernetesClientService.GetNamespacesAsync(item.Context.Name);
-        if (result.IsSuccess())
+        _rowItem = item; // LoadAsync makes new rows: the list stays, the row it fills changes
+        if (_rowList?.Context != item.Context.Name)
         {
-            var names = result.Value.Items.Select(n => n.Metadata.Name).ToList();
-            if (!string.IsNullOrEmpty(item.Namespace) && !names.Contains(item.Namespace))
+            ReleaseRowList();
+            var list = await NamespaceList.OpenAsync(WatcherPool, Discovery, item.Context.Name);
+            if (_rowItem != item)
             {
-                names.Add(item.Namespace); // keep a configured namespace selectable even if we can't see it
+                list.Dispose(); // another row was picked meanwhile
+                return;
             }
 
-            item.Namespaces = [AllNamespaces, .. names.Order(StringComparer.OrdinalIgnoreCase)];
+            _rowList = list;
+            _rowList.Changed += OnRowListChanged;
+        }
+
+        FillNamespaces(item, _rowList!);
+    }
+
+    private void FillNamespaces(ClusterViewModel item, NamespaceList list)
+    {
+        if (list.Error is { } error)
+        {
+            item.Namespaces = null;
+            item.NamespacesError = error;
+            item.NotSignedIn = list.NotSignedIn;
+        }
+        else if (list.Listed || list.Names.Count > 0)
+        {
+            // the row's namespace stays selectable even if it isn't there (typed, or since deleted): it shows "(not found)"
+            item.Namespaces = [AllNamespaces, .. list.NamesWith(item.Namespace)];
             item.NamespacesError = null;
+            item.NotSignedIn = false;
         }
         else
         {
-            item.Namespaces = null;
-            item.NamespacesError = result is IFailure failure ? failure.FailureMessage() : "Unable to list namespaces";
+            item.Namespaces = null; // still listing: the page shows it's busy
+            item.NamespacesError = null;
+            item.NotSignedIn = false;
+        }
+    }
+
+    private void OnRowListChanged(object? sender, EventArgs e) => InvokeAsync(() =>
+    {
+        if (_rowList is { } list && _rowItem is { } item && ReferenceEquals(sender, list))
+        {
+            FillNamespaces(item, list);
+            StateHasChanged();
+        }
+    });
+
+    private void RetrySignIn()
+    {
+        _rowList?.Retry();
+        StatusBar.Post("Trying to sign in again…");
+    }
+
+    private void ReleaseRowList()
+    {
+        if (_rowList is not null)
+        {
+            _rowList.Changed -= OnRowListChanged;
+            _rowList.Dispose();
+            _rowList = null;
         }
     }
 
