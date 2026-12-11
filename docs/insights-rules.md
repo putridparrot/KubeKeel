@@ -24,6 +24,29 @@ title, severity, why and fix are still in the YAML.
 
 To stop checking one, press **Turn off this rule** under it (turn it back on at the bottom of the page).
 
+### Why was it killed for memory?
+
+A *Killed for running out of memory* finding has **Diagnose…** next to it, on Insights and in the details panel. It
+reads the pod again, with its other replicas, its node, their events and its memory use now, and lists the likely
+causes, each with what it's based on and what to do:
+
+- **the node ran out**, not the container: no memory limit, or a node under memory pressure (and a request far below
+  the limit, so the scheduler overfilled it);
+- **a sidecar or init container** is what runs out, not the app; an injected one (a service mesh proxy) has its limit
+  set by whatever injects it;
+- **the runtime's heap is as big as the limit**: Java's `-Xmx` or `MaxRAMPercentage`, .NET's `DOTNET_GCHeapHardLimit`
+  (hexadecimal), Node.js's `--max-old-space-size`, Go's `GOMEMLIMIT`; or, for Java with no heap setting, memory
+  outside the heap;
+- **it needs more than its limit, or leaks**: every replica is killed, or it's back near the limit soon after a
+  restart;
+- **only this replica**: something it alone was doing; or **a spike**, when it otherwise runs well under the limit.
+
+Each cause is *likely* or *possible*, and when nothing points anywhere it says so rather than guess. Where a new limit
+is the answer, *Raise the limit…* opens the usual fix (previewed and dry-run first) on the pod's Deployment or
+StatefulSet; where a heap dump would tell, it links to the pod's Diagnostics tab. Telling a leak from a limit that's
+simply too low needs memory over time, which the Metrics tab shows. It only reads; settings that come from a
+ConfigMap or Secret, a node you may not read, and a cluster without metrics-server are listed as not checked.
+
 ## Your own rules
 
 Put `.yaml` files in **`~/.kubekeel/insights`** and press *Reload rules*. A file holds one rule, or several under

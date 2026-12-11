@@ -312,3 +312,64 @@ public class InsightRuleDialogTests : UiTest
         Assert.Empty(Api.Gets); // nothing listed for a rule that doesn't read
     }
 }
+
+public class OomDiagnosisDialogTests : UiTest
+{
+    private const string PodJson = """
+        {"apiVersion":"v1","kind":"Pod","metadata":{"name":"web-1","namespace":"shop","ownerReferences":[{"kind":"ReplicaSet","name":"web-abc","uid":"rs-1","controller":true}]},
+         "spec":{"nodeName":"node-1","containers":[{"name":"app","image":"eclipse-temurin:21-jre","env":[{"name":"JAVA_OPTS","value":"-Xmx1g"}],"resources":{"limits":{"memory":"1Gi"}}}]},
+         "status":{"containerStatuses":[{"name":"app","restartCount":2,"lastState":{"terminated":{"reason":"OOMKilled"}}}]}}
+        """;
+
+    private static readonly ResourceType[] Types =
+    [
+        new() { Group = "", Version = "v1", Kind = "Pod", Plural = "pods", Namespaced = true, Verbs = ["get", "list"] },
+        new() { Group = "apps", Version = "v1", Kind = "ReplicaSet", Plural = "replicasets", Namespaced = true, Verbs = ["get", "list"] },
+        new() { Group = "apps", Version = "v1", Kind = "Deployment", Plural = "deployments", Namespaced = true, Verbs = ["get", "list", "patch"] },
+    ];
+
+    public OomDiagnosisDialogTests()
+    {
+        Services.AddSingleton<IApiDiscovery>(new FixedDiscovery(new DiscoveryResult(Types, [])));
+        UseCluster();
+        Api.OnGet = path => path switch
+        {
+            _ when path.StartsWith("/api/v1/namespaces/shop/pods/web-1", StringComparison.Ordinal) => RecordingApi.Json(PodJson),
+            _ when path.StartsWith("/api/v1/namespaces/shop/pods?", StringComparison.Ordinal) => RecordingApi.Json($"{{\"items\":[{PodJson},{PodJson.Replace("\"web-1\"", "\"web-2\"")}]}}"), // both replicas killed
+            _ when path.Contains("/events", StringComparison.Ordinal) => RecordingApi.Json("""{"items":[]}"""),
+            _ when path.StartsWith("/apis/apps/v1/namespaces/shop/replicasets/web-abc", StringComparison.Ordinal) => RecordingApi.Json(
+                """{"apiVersion":"apps/v1","kind":"ReplicaSet","metadata":{"name":"web-abc","namespace":"shop","ownerReferences":[{"kind":"Deployment","name":"web","controller":true}]}}"""),
+            _ when path.StartsWith("/apis/apps/v1/namespaces/shop/deployments/web", StringComparison.Ordinal) => RecordingApi.Json(
+                """{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"shop"},"spec":{"template":{"spec":{"containers":[{"name":"app","image":"eclipse-temurin:21-jre"}]}}}}"""),
+            _ => throw new KubeApiException(System.Net.HttpStatusCode.Forbidden, $"no {path}")
+        };
+    }
+
+    private sealed class FixedDiscovery(DiscoveryResult result) : IApiDiscovery
+    {
+        public Task<DiscoveryResult> GetAsync(string contextName, bool refresh = false, CancellationToken cancellationToken = default) => Task.FromResult(result);
+        public event EventHandler<string>? Refreshed { add { } remove { } }
+    }
+
+    [Fact]
+    public void TheLikelyCause_IsShownWithItsEvidence_AndTheLimitFixGoesToTheDeployment()
+    {
+        var pod = new KubeObject(JsonDocument.Parse(PodJson).RootElement.Clone());
+        var cut = Render<OomDiagnosisDialog>(p => p.Add(d => d.Pod, pod).Add(d => d.Container, "app").Add(d => d.ContextName, "test"));
+
+        cut.WaitForAssertion(() => Assert.Contains("Java's heap may grow as big as the limit", cut.Markup));
+        var first = cut.Find(".oom-cause");
+        Assert.Contains("likely", first.ClassName);
+        Assert.Contains("-Xmx1g", first.TextContent);
+        Assert.Contains("every replica (2)", cut.Markup);
+        Assert.Contains("no permission to read its node", cut.FindAll(".oom-hint").Last().TextContent); // what it couldn't check, said
+        Assert.EndsWith("?select=shop%2Fweb-1&tab=diagnostics", cut.FindAll(".oom-actions a").First(a => a.TextContent.Contains("heap dump")).GetAttribute("href"));
+
+        cut.FindAll("fluent-button").First(b => b.TextContent.Trim() == "Raise the limit…").Click();
+
+        var fix = cut.Find(".fix-dialog"); // the usual fix dialog, for the Deployment's pod template
+        Assert.Contains("Deployment", fix.TextContent);
+        Assert.Contains("1536Mi", fix.InnerHtml); // the suggested limit: half as much again
+        Assert.Empty(Api.Patches); // nothing changed until it's applied there
+    }
+}
