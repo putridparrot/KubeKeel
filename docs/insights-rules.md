@@ -43,9 +43,26 @@ causes, each with what it's based on and what to do:
 
 Each cause is *likely* or *possible*, and when nothing points anywhere it says so rather than guess. Where a new limit
 is the answer, *Raise the limit…* opens the usual fix (previewed and dry-run first) on the pod's Deployment or
-StatefulSet; where a heap dump would tell, it links to the pod's Diagnostics tab. Telling a leak from a limit that's
-simply too low needs memory over time, which the Metrics tab shows. It only reads; settings that come from a
-ConfigMap or Secret, a node you may not read, and a cluster without metrics-server are listed as not checked.
+StatefulSet; where a heap dump would tell, it links to the pod's Diagnostics tab. It only reads; settings that come
+from a ConfigMap or Secret, a node you may not read, and a cluster without metrics-server are listed as not checked.
+
+**With Prometheus** (the one the Metrics tab uses, found or set in Settings → Metrics), it also reads the container's
+memory over time and its restarts, across the pods of its ReplicaSet (or StatefulSet), past ones included. It looks
+back over about four of its usual runs between kills (from an hour to three days), shows the chart with the limit on
+it, cuts the history into runs at each restart, and says what most of the kills looked like:
+
+| What the runs show | Cause | What it offers |
+|---|---|---|
+| Rises, then settles close to the limit | Its limit is too low for its work | A new limit a quarter above what it was killed at |
+| Climbs steadily from every start until it's killed | It leaks (with how fast, and how long twice the limit would last) | A heap dump; a bigger limit only buys time |
+| Killed while well under the limit | Spikes: sudden needs, not its usual use | Where to look; a limit to cover them |
+| Killed sooner after starting than Prometheus records | It runs out as it starts | A bigger limit, then see where it settles |
+
+Those replace the guess made from its use right now. When the runs disagree, or none were recorded (it hasn't been
+killed in that time, or its runs are too short), it says so and keeps the guess. Where the runtime reports only whole
+pods' memory (Docker Desktop), it uses that and says so. Prometheus needs to be reachable through the API server
+(permission to proxy to its Service); kube-state-metrics gives the restarts, and without it a drop to under half is
+taken as one.
 
 ## Your own rules
 

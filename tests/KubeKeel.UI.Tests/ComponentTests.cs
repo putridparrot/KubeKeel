@@ -328,9 +328,13 @@ public class OomDiagnosisDialogTests : UiTest
         new() { Group = "apps", Version = "v1", Kind = "Deployment", Plural = "deployments", Namespaced = true, Verbs = ["get", "list", "patch"] },
     ];
 
+    // the cluster's Prometheus, as if set in Settings; null: none (looking for one finds nothing here)
+    private string? _prometheus;
+
     public OomDiagnosisDialogTests()
     {
         Services.AddSingleton<IApiDiscovery>(new FixedDiscovery(new DiscoveryResult(Types, [])));
+        Services.AddSingleton(new KubeKeel.Metrics.PrometheusMetrics(_ => Api, _ => _prometheus));
         UseCluster();
         Api.OnGet = path => path switch
         {
@@ -371,5 +375,38 @@ public class OomDiagnosisDialogTests : UiTest
         Assert.Contains("Deployment", fix.TextContent);
         Assert.Contains("1536Mi", fix.InnerHtml); // the suggested limit: half as much again
         Assert.Empty(Api.Patches); // nothing changed until it's applied there
+    }
+
+    [Fact]
+    public void WithPrometheus_ItsHistorySaysTheLimitIsTooLow_AndTheFixIsSizedFromIt()
+    {
+        _prometheus = "monitoring/prometheus:9090";
+
+        // three runs between kills, a scrape every 15s: up to 950Mi in a couple of minutes, then flat, near the 1Gi limit
+        var start = DateTimeOffset.UtcNow.AddHours(-1).ToUnixTimeSeconds();
+        string Points(Func<int, int, double> value) => string.Join(",",
+            Enumerable.Range(0, 3).SelectMany(run => Enumerable.Range(0, 30).Select(i => (Time: start + (run * 30 + i) * 15, Value: value(run, i))))
+                .Select(p => $"[{p.Time},\"{p.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}\"]"));
+        var memory = Points((_, i) => Math.Min(950, 200 + i * 100) * 1024d * 1024);
+        var restarts = Points((run, _) => run);
+        string Range(string values) => """{"status":"success","data":{"result":[{"metric":{"pod":"web-1"},"values":[""" + values + "]}]}}";
+
+        var cluster = Api.OnGet;
+        Api.OnGet = path => !path.Contains("/proxy/api/v1/query_range", StringComparison.Ordinal) ? cluster(path)
+            : path.Contains("restarts_total", StringComparison.Ordinal) ? RecordingApi.Json(Range(restarts))
+            : path.Contains("container%3D%22app%22", StringComparison.Ordinal) ? RecordingApi.Json(Range(memory))
+            : RecordingApi.Json("""{"status":"success","data":{"result":[]}}""");
+
+        var pod = new KubeObject(JsonDocument.Parse(PodJson).RootElement.Clone());
+        var cut = Render<OomDiagnosisDialog>(p => p.Add(d => d.Pod, pod).Add(d => d.Container, "app").Add(d => d.ContextName, "test"));
+
+        cut.WaitForAssertion(() => Assert.Contains("Its limit is too low for its work", cut.Markup));
+        Assert.DoesNotContain("or it leaks", cut.Markup); // the guess from now gives way to what the history shows
+        Assert.Contains("Memory, last", cut.Find(".oom-history figure").TextContent); // the chart, with the limit on it
+        Assert.Contains("Limit", cut.Find(".oom-history figure").TextContent);
+
+        cut.FindAll("fluent-button").First(b => b.TextContent.Trim() == "Raise the limit…").Click();
+        Assert.Contains("1280Mi", cut.Find(".fix-dialog").InnerHtml); // a quarter above what it was killed at, not half as much again
+        Assert.Empty(Api.Patches);
     }
 }

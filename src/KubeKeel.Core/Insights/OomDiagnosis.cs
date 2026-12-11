@@ -44,6 +44,12 @@ public sealed record OomDiagnosis(
 {
     /// <summary>What runs the pod, read from the cluster (its ReplicaSet, that one's Deployment): where a new limit goes.</summary>
     public IReadOnlyList<KubeObject> Controllers { get; init; } = [];
+
+    /// <summary>Its memory over time from Prometheus, and what it shows; null when there's none to read.</summary>
+    public OomHistory? History { get; init; }
+
+    /// <summary>The container's memory limit, if it has one.</summary>
+    public decimal? Limit { get; init; }
 }
 
 /// <summary>Everything the diagnosis looks at, gathered first (<see cref="OomDiagnoser.DiagnoseAsync"/>) so judging it is a pure function.</summary>
@@ -56,6 +62,9 @@ public sealed record OomInput(KubeObject Pod, string Container, DateTimeOffset N
     public IReadOnlyList<ClusterEvent> PodEvents { get; init; } = [];
     public IReadOnlyList<ClusterEvent> NodeEvents { get; init; } = [];
     public IReadOnlyList<string> Gaps { get; init; } = [];
+
+    /// <summary>Its memory over time (Prometheus), when there is some.</summary>
+    public OomHistory? History { get; init; }
 }
 
 /// <summary>
@@ -144,6 +153,10 @@ public static partial class OomDiagnoser
         NodeRanOut(input, limit, request, qos, causes, facts);
         Heap(runtime, env, spec, limit, causes);
         Replicas(input, limit, used, runningSince, causes, facts, gaps);
+        if (input.History is { } history)
+        {
+            FromHistory(history, causes, facts, gaps);
+        }
 
         var events = input.PodEvents.Concat(input.NodeEvents)
             .Where(e => e.IsWarning || e.Reason is "OOMKilling" or "SystemOOM" or "Evicted")
@@ -152,7 +165,54 @@ public static partial class OomDiagnoser
             .ToList();
 
         return new OomDiagnosis(pod, input.Container, init, runtime, facts,
-            causes.OrderBy(c => c.Likelihood).ToList(), events, gaps);
+            causes.OrderBy(c => c.Likelihood).ToList(), events, gaps) { History = input.History, Limit = limit };
+    }
+
+    // ---------- memory over time ----------
+
+    // What the history shows replaces the guesses made from the moment ("needs more, or leaks", "a spike"): those were
+    // only ever standing in for it. When it doesn't settle anything they stay, and it says why.
+    private static void FromHistory(OomHistory history, List<OomCause> causes, List<InsightEvidence> facts, List<string> gaps)
+    {
+        facts.Add(new("memory history", $"the last {OomHistoryReader.Ago(history.Range)} from Prometheus{(history.PodLevel ? " (the whole pod's: this runtime reports no more)" : "")}"));
+        if (history.Restarts > 0)
+        {
+            facts.Add(new("restarts in that time", history.Restarts.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        OomCause? cause = history.Pattern switch
+        {
+            MemoryPattern.NeedsMore => new OomCause("limit-too-low", "Its limit is too low for its work", OomLikelihood.Likely, history.Evidence,
+                $"Raise the limit to about {history.SuggestedLimit} (a quarter above what it was killed at), and its request to near where it settles, so the " +
+                "scheduler places it where that fits.")
+            { Actions = OomAction.RaiseLimit },
+
+            MemoryPattern.Leak => new OomCause("leak", "It leaks: memory climbs from every start until it's killed", OomLikelihood.Likely, history.Evidence,
+                "A bigger limit only puts the next kill off. Take a heap dump while it's high (well into a run) and compare it with one taken soon " +
+                "after a start: what grows between the two is what leaks. Raising the limit meanwhile buys time between kills.")
+            { Actions = OomAction.HeapDump | OomAction.RaiseLimit },
+
+            MemoryPattern.Spike => new OomCause("spike", "Spikes: it's killed by sudden needs, not its usual use", OomLikelihood.Likely, history.Evidence,
+                "Something occasional needs far more than usual: a large request or upload, a report, a cache rebuild, a batch. Its previous " +
+                "run's logs end where it was killed. Bound that work (stream it, page it), or raise the limit enough to cover it.")
+            { Actions = OomAction.RaiseLimit },
+
+            MemoryPattern.AtStart => new OomCause("at-start", "It runs out as it starts", OomLikelihood.Likely, history.Evidence,
+                "It needs more than its limit just to start: loading a big file or cache, warming up, or a runtime sizing itself past the limit. " +
+                "Raise the limit well above what it has now (or change what it loads at start), then see where it settles.")
+            { Actions = OomAction.RaiseLimit },
+
+            _ => null
+        };
+
+        if (cause is null)
+        {
+            gaps.Add($"its memory history doesn't settle whether it leaks or needs more: {string.Join("; ", history.Evidence)}");
+            return;
+        }
+
+        causes.RemoveAll(c => c.Id is "needs-more" or "spike");
+        causes.Add(cause);
     }
 
     // ---------- which container ----------
@@ -410,8 +470,9 @@ public static partial class OomDiagnoser
     // ---------- reading it from the cluster ----------
 
     /// <summary>Gathers what <see cref="Analyze"/> looks at (each read on its own: one that fails becomes a gap) and judges it.</summary>
+    /// <param name="prometheus">The cluster's Prometheus, for its memory over time; null when there's none.</param>
     public static async Task<OomDiagnosis> DiagnoseAsync(IKubeApi api, DiscoveryResult discovery, KubeObject pod, string container, DateTimeOffset now,
-        CancellationToken cancellationToken = default)
+        PrometheusEndpoint? prometheus = null, CancellationToken cancellationToken = default)
     {
         var gaps = new List<string>();
         var ns = pod.Namespace ?? "default";
@@ -483,9 +544,25 @@ public static partial class OomDiagnoser
 
         var controllers = await ControllersAsync(api, discovery, pod, cancellationToken);
 
+        OomHistory? history = null;
+        if (prometheus is null)
+        {
+            gaps.Add("no memory history: no Prometheus was found in this cluster (one can be set in Settings → Metrics)");
+        }
+        else
+        {
+            var limit = pod.GetArray("spec", "containers").Concat(pod.GetArray("spec", "initContainers"))
+                .Where(c => Str(c, "name") == container).Select(c => Memory(c, "limits")).FirstOrDefault();
+            (history, var problem) = await OomHistoryReader.ReadAsync(api, prometheus, pod, container, controllers, limit, now, cancellationToken);
+            if (problem is not null)
+            {
+                gaps.Add($"no memory history: {problem}");
+            }
+        }
+
         return Analyze(new OomInput(pod, container, now)
         {
-            PodMetrics = metrics, Node = node, Siblings = siblings, PodEvents = podEvents, NodeEvents = nodeEvents, Gaps = gaps
+            PodMetrics = metrics, Node = node, Siblings = siblings, PodEvents = podEvents, NodeEvents = nodeEvents, Gaps = gaps, History = history
         }) with { Controllers = controllers };
     }
 
@@ -497,7 +574,12 @@ public static partial class OomDiagnoser
         diagnosis.InitContainer
             ? null // the fix patches containers:, which would add an app container of that name
             : InsightEngine.Evaluate([oomRule], new InsightInput([diagnosis.Pod, .. diagnosis.Controllers], now) { Complete = false })
-                .FirstOrDefault(f => f.Part == diagnosis.Container && ReferenceEquals(f.Object, diagnosis.Pod) && InsightFixes.CanFix(f));
+                .FirstOrDefault(f => f.Part == diagnosis.Container && ReferenceEquals(f.Object, diagnosis.Pod) && InsightFixes.CanFix(f)) is { } fix
+                // sized from what it was seen to need, when its history says so (rather than half as much again)
+                ? diagnosis.History?.SuggestedLimit is { } suggested
+                    ? fix with { Suggestions = new Dictionary<string, string>(fix.Suggestions) { ["memory"] = suggested } }
+                    : fix
+                : null;
 
     // up the controller references: a pod's ReplicaSet, then its Deployment (as far as they can be read)
     private static async Task<IReadOnlyList<KubeObject>> ControllersAsync(IKubeApi api, DiscoveryResult discovery, KubeObject pod, CancellationToken cancellationToken)

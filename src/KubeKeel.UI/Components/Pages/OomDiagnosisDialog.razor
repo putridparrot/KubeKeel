@@ -1,13 +1,17 @@
 @inject IClusterManager ClusterManager
 @inject IApiDiscovery Discovery
 @inject InsightRulesService Rules
+@inject KubeKeel.Metrics.PrometheusMetrics Prometheus
 @using KubeKeel.Insights
+@using KubeKeel.Metrics
 @implements IDisposable
 
 @*
     "Why was this container killed for memory?": the likely causes, each with what it's based on and what to do, from
-    a fresh read of the pod, its replicas, its node, their events and its usage now (OomDiagnoser). It only reads; the
-    one change it offers is the oom-killed rule's own fix (a new memory limit), through the usual fix dialog.
+    a fresh read of the pod, its replicas, its node, their events and its usage now (OomDiagnoser), and its memory
+    over time when the cluster has Prometheus (OomHistoryReader: a leak, a limit too low, spikes, or killed at start).
+    It only reads; the one change it offers is the oom-killed rule's own fix (a new memory limit), through the usual
+    fix dialog, sized from its history when that says how much it needs.
 *@
 
 <div class="action-backdrop" @onclick="CloseAsync">
@@ -37,6 +41,17 @@
                     <dt>@fact.Label</dt><dd>@fact.Value</dd>
                 }
             </dl>
+
+            @if (d.History is { Memory.Count: > 0 } history)
+            {
+                <div class="oom-history">
+                    <TimeChart Chart="@HistoryChart(history, d.Limit)" Height="140" />
+                    @if (history.Memory.Count > 1)
+                    {
+                        <div class="oom-hint">A line per pod of its @(history.PodLevel ? "ReplicaSet (each pod's total)" : "ReplicaSet"), past ones included. A drop is a restart.</div>
+                    }
+                </div>
+            }
 
             @if (d.Causes.Count == 0)
             {
@@ -144,6 +159,7 @@
     .oom-evidence { margin: 4px 0; padding-left: 18px; font-size: 12px; color: var(--neutral-foreground-hint); }
     .oom-fix { margin: 4px 0 0; }
     .oom-actions { display: flex; align-items: center; gap: 12px; margin-top: 6px; font-size: 13px; flex-wrap: wrap; }
+    .oom-history { display: flex; flex-direction: column; gap: 2px; }
     .oom-events summary { cursor: pointer; font-size: 13px; }
     .oom-events table { width: 100%; font-size: 12px; margin-top: 4px; }
     .oom-nowrap { white-space: nowrap; }
@@ -168,6 +184,11 @@
     // the runtimes the Diagnostics tab has a recipe for
     private bool HasRecipe => _diagnosis?.Runtime is OomRuntime.Java or OomRuntime.DotNet or OomRuntime.Python;
 
+    // its memory over the history's range, with the limit it was killed at
+    private static MetricChart HistoryChart(OomHistory history, decimal? limit) =>
+        new($"Memory, last {OomHistoryReader.Ago(history.Range)}", MetricUnit.Bytes, history.Memory,
+            limit is { } l ? [("Limit", (double)l)] : []);
+
     private string TabLink(string tab) =>
         _discovery?.Find("core", "v1", "pods") is { } pods
             ? $"{pods.RoutePath}?select={Uri.EscapeDataString(Pod.Key)}&tab={tab}"
@@ -180,7 +201,19 @@
             _discovery = await Discovery.GetAsync(ContextName, cancellationToken: _cts.Token);
             var api = ClusterManager.GetConnection(ContextName).Api;
             var now = DateTimeOffset.UtcNow;
-            var diagnosis = await Task.Run(() => OomDiagnoser.DiagnoseAsync(api, _discovery, Pod, Container, now, _cts.Token), _cts.Token);
+
+            // its memory over time needs Prometheus: the one set in Settings, or the one the Metrics tab finds
+            PrometheusEndpoint? prometheus;
+            try
+            {
+                prometheus = await Prometheus.EndpointAsync(ContextName, _cts.Token);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                prometheus = null; // the diagnosis says there's no history, and why the rest is still worth reading
+            }
+
+            var diagnosis = await Task.Run(() => OomDiagnoser.DiagnoseAsync(api, _discovery, Pod, Container, now, prometheus, _cts.Token), _cts.Token);
 
             // the oom-killed rule's own fix, when what runs the pod could be read (yours, if you've overridden the rule)
             var rule = Rules.All.FirstOrDefault(r => r.Analyzer == "oom-killed") ?? Rules.BuiltIn.FirstOrDefault(r => r.Analyzer == "oom-killed");
