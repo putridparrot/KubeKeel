@@ -43,11 +43,15 @@ public sealed record QuotaLine(decimal Used, decimal Hard, string Quota)
 }
 
 /// <summary>
-/// A namespace's ResourceQuota ceilings for CPU and memory, requests and limits; null where no quota sets one. With
-/// several quotas setting the same one, the tightest (least left) is the one that bites, so that's the one shown.
+/// A namespace's ResourceQuota ceilings for CPU and memory, requests and limits, and for the number of pods; null where
+/// no quota sets one. With several quotas setting the same one, the tightest (least left) is the one that bites, so
+/// that's the one shown.
 /// </summary>
-public sealed record QuotaSummary(QuotaLine? RequestsCpu, QuotaLine? RequestsMemory, QuotaLine? LimitsCpu, QuotaLine? LimitsMemory)
+/// <param name="Pods">How many pods the namespace may have (Kubernetes doesn't count finished ones).</param>
+public sealed record QuotaSummary(QuotaLine? RequestsCpu, QuotaLine? RequestsMemory, QuotaLine? LimitsCpu, QuotaLine? LimitsMemory,
+    QuotaLine? Pods = null)
 {
+    /// <summary>Whether any CPU or memory ceiling is set: the capacity meters' quota rows.</summary>
     public bool Any => RequestsCpu is not null || RequestsMemory is not null || LimitsCpu is not null || LimitsMemory is not null;
 }
 
@@ -258,7 +262,8 @@ public static class ClusterOverview
     /// <summary>
     /// The CPU and memory ceilings a namespace's ResourceQuotas set. "cpu" and "memory" are the same as
     /// "requests.cpu" and "requests.memory". Used comes from the quota's status (Kubernetes' own count, which can
-    /// differ a little from adding up container requests: init containers, pods not yet scheduled).
+    /// differ a little from adding up container requests: init containers, pods not yet scheduled). The pod count
+    /// ceiling is "pods" (or "count/pods", the same thing).
     /// </summary>
     public static QuotaSummary Quotas(IEnumerable<KubeObject> quotas)
     {
@@ -267,7 +272,7 @@ public static class ClusterOverview
             list.Select(q => LineOf(q, names)).OfType<QuotaLine>().OrderBy(l => l.Hard - l.Used).FirstOrDefault();
 
         return new QuotaSummary(Tightest("requests.cpu", "cpu"), Tightest("requests.memory", "memory"),
-            Tightest("limits.cpu"), Tightest("limits.memory"));
+            Tightest("limits.cpu"), Tightest("limits.memory"), Tightest("pods", "count/pods"));
     }
 
     private static QuotaLine? LineOf(KubeObject quota, string[] names)

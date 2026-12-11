@@ -28,6 +28,10 @@
                         {
                             <button class="is-fix" @onclick="@(() => _fixing = [f])" title="@(f.Rule.Autofix!.Title ?? "Fix it") (previewed first)">Fix…</button>
                         }
+                        @if (f.Rule.Analyzer == "oom-killed" && f.Part is not null && f.Object.Kind == "Pod")
+                        {
+                            <button class="is-fix" @onclick="@(() => _diagnosing = f)" title="Why it ran out: the likely causes, what they're based on, and what to do">Diagnose…</button>
+                        }
                     </li>
                 }
             </ul>
@@ -38,6 +42,11 @@
             <a class="is-more" href="@($"/insights?q={Uri.EscapeDataString(InsightsQuery)}")">Why, and what to do, on Insights</a>
         }
     </div>
+}
+
+@if (_diagnosing is { Part: { } container } diagnosing)
+{
+    <OomDiagnosisDialog Pod="diagnosing.Object" Container="@container" ContextName="@ContextName" OnClose="@(() => _diagnosing = null)" />
 }
 
 @if (_fixing is not null && Discovery is not null)
@@ -73,6 +82,7 @@
     [Parameter] public DiscoveryResult? Discovery { get; set; }
 
     private IReadOnlyList<InsightFinding>? _fixing;
+    private InsightFinding? _diagnosing;
 
     private bool CanFixHere(InsightFinding f) =>
         Discovery is not null && InsightFixes.CanFix(f) && InsightFixes.IsPatch(f) && InsightFixes.PatchedObject(f).Kind is { } kind && Types.ContainsKey(kind);

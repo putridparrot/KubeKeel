@@ -1,0 +1,500 @@
+@inject InsightRulesService Rules
+@inject StatusBarState StatusBar
+@inject IKubernetesClientService ClientService
+@inject IApiDiscovery Discovery
+@inject IClusterManager ClusterManager
+@inject ISettingsService Settings
+@inject KubeKeel.Security.ImageScanner Scanner
+@using KubeKeel.Insights
+@implements IDisposable
+
+@*
+    One Insights rule's YAML. A built-in one is shown read-only, with two ways to make it yours: a copy under a new id
+    (the built-in stays, and is turned off by default so it isn't reported twice), or an override with the same id,
+    which replaces it. A user rule opens its file to edit. The text is checked as it's typed and again on Save, which
+    writes the file into the user's rules folder and reloads the rules. Test runs the rule as it is in the editor
+    (saved or not) over a fresh scan of the current context and namespace: only listing, nothing is changed.
+*@
+
+<div class="action-backdrop" @onclick="CloseAsync">
+    <div class="action-dialog rule-dialog" role="dialog" aria-modal="true" aria-label="@($"Rule: {Rule.Title}")" @onclick:stopPropagation="true"
+         @onkeydown="OnKeyDown" @onkeydown:stopPropagation="true" tabindex="-1">
+        @if (_testing)
+        {
+            <FluentProgress Class="rule-busy" />
+        }
+        <h3>@Rule.Title</h3>
+        <div class="rule-meta">
+            <code>@Rule.Id</code> · @Rule.Category · @Rule.Severity ·
+            @if (_path is null)
+            {
+                <span>built-in (read-only)</span>
+            }
+            else
+            {
+                <span>@(File.Exists(_path) ? "your file" : "new file, not saved yet")</span> <PathLink Name="@RelativeName" />
+            }
+        </div>
+
+        @if (_overrideOf is not null)
+        {
+            <p class="rule-hint">This keeps the id <code>@_overrideOf</code>, so it <strong>replaces</strong> the built-in rule. Later versions of KubeKeel won't update it; delete the file to go back to the built-in.</p>
+        }
+        else if (_copyOf is not null)
+        {
+            <p class="rule-hint">A copy under a new id, saved as a file of your own. The built-in rule stays as it is.</p>
+        }
+        else if (_path is null)
+        {
+            <p class="rule-hint">Built-in rules can't be changed here. Make a copy to change one, or override it to replace it.</p>
+        }
+        else if (Rules.BuiltIn.Any(b => b.Id == Rule.Id))
+        {
+            <p class="rule-hint">This replaces the built-in rule with the same id.</p>
+        }
+
+        @if (Rule.Analyzer is { } analyzer)
+        {
+            <FluentMessageBar Intent="MessageIntent.Info" AllowDismiss="false">
+                What this rule checks is code in KubeKeel (<code>analyzer: @analyzer</code>), not its YAML. A copy can change its title, severity, message and fix, not what it looks for.
+            </FluentMessageBar>
+        }
+
+        <div class="rule-editor @(_test is not null || _testError is not null ? "short" : null)">
+            @if (_text is null)
+            {
+                <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@_loadError</FluentMessageBar>
+            }
+            else
+            {
+                <YamlEditor @ref="_editor" Value="@_text" ReadOnly="@(_path is null)" OnChanged="OnEdited" />
+            }
+        </div>
+
+        @if (_path is not null)
+        {
+            @if (_problem is not null)
+            {
+                <div class="rule-check bad">✗ @_problem</div>
+            }
+            else if (_summary is not null)
+            {
+                <div class="rule-check ok">✓ @_summary</div>
+            }
+        }
+
+        @if (_testError is not null)
+        {
+            <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@_testError</FluentMessageBar>
+        }
+        else if (_test is { } test)
+        {
+            <div class="rule-test">
+                <div class="rule-test-head">
+                    <strong>@(test.Findings.Count == 1 ? "1 finding" : $"{test.Findings.Count} findings")</strong>
+                    in @test.Scope · @test.Objects.ToString("N0") objects checked at @test.At.ToLocalTime().ToString("HH:mm:ss")
+                    @if (test.HiddenSystem > 0)
+                    {
+                        <span> · @test.HiddenSystem more in system namespaces (hidden, as set in Settings)</span>
+                    }
+                    @if (_testStale)
+                    {
+                        <span class="warn"> · edited since: Test again</span>
+                    }
+                </div>
+                @if (test.Problems.Count > 0)
+                {
+                    <div class="rule-test-hint">Not fully checked: @string.Join("; ", test.Problems.Select(p => $"{p.Kind}: {p.Problem}"))</div>
+                }
+                @if (test.Findings.Count == 0)
+                {
+                    <div class="rule-test-hint">Nothing here matches it.</div>
+                }
+                else
+                {
+                    <ul class="rule-test-list">
+                        @foreach (var finding in test.Findings.Take(MaxTestRows))
+                        {
+                            <li>
+                                <span class="st-severity @finding.Severity.ToString().ToLowerInvariant()">@finding.Severity</span>
+                                @finding.Object.Kind <strong>@(finding.Object.Namespace is { } ns ? $"{ns}/{finding.Object.Name}" : finding.Object.Name)</strong>@(finding.Part is null ? "" : $" ({finding.Part})"): @finding.Message
+                                @if (finding.Evidence.Count > 0)
+                                {
+                                    <div class="rule-test-hint">@string.Join(" · ", finding.Evidence.Select(e => $"{e.Label}: {e.Value}"))</div>
+                                }
+                            </li>
+                        }
+                    </ul>
+                    @if (test.Findings.Count > MaxTestRows)
+                    {
+                        <div class="rule-test-hint">and @(test.Findings.Count - MaxTestRows) more</div>
+                    }
+                }
+            </div>
+        }
+
+        @if (_copyOf is not null)
+        {
+            <FluentCheckbox @bind-Value="_turnOffOriginal" Label="@($"Turn off the built-in “{Rule.Title}” (so the same thing isn't reported twice)")" />
+        }
+
+        @if (_confirmDiscard)
+        {
+            <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">Not saved. Close again to throw the changes away.</FluentMessageBar>
+        }
+
+        <div class="buttons">
+            @if (_path is null)
+            {
+                <FluentButton Appearance="Appearance.Accent" OnClick="MakeCopy" Disabled="@(Rule.Yaml is null)"
+                              Title="Copy it under a new id into your rules folder, to change as you like">Make a copy</FluentButton>
+                <FluentButton OnClick="Override" Disabled="@(Rule.Yaml is null)"
+                              Title="Copy it with the same id: yours is used instead of the built-in">Override…</FluentButton>
+                @TestButton
+                <FluentButton OnClick="CloseAsync">Close</FluentButton>
+            }
+            else
+            {
+                <FluentButton Appearance="Appearance.Accent" OnClick="SaveAsync" Disabled="@_saving" Title="Check it, save the file and reload the rules">Save</FluentButton>
+                @TestButton
+                <FluentButton OnClick="CloseAsync">@(_dirty ? "Cancel" : "Close")</FluentButton>
+            }
+        </div>
+    </div>
+</div>
+
+<style>
+    .rule-dialog { width: min(920px, 94vw); display: flex; flex-direction: column; gap: 8px; }
+    .rule-dialog h3 { margin-bottom: 0; }
+    .rule-meta { font-size: 12px; color: var(--neutral-foreground-hint); display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .rule-hint { font-size: 13px; margin: 0; }
+    .rule-editor { height: min(56vh, 560px); }
+    .rule-editor.short { height: min(36vh, 360px); } /* room for the test's results */
+    .rule-check { font-size: 12px; white-space: pre-wrap; }
+    .rule-check.ok, .rule-dialog .ok { color: var(--kp-ok); }
+    .rule-check.bad { color: var(--kp-bad); }
+    .rule-dialog .warn { color: var(--kp-warn); }
+    .rule-dialog { position: relative; }
+    .rule-busy { position: absolute; top: 0; left: 0; right: 0; }
+    .rule-test { font-size: 12px; border-top: 1px solid var(--neutral-stroke-divider-rest); padding-top: 6px; }
+    .rule-test-head { margin-bottom: 4px; }
+    .rule-test-hint { color: var(--neutral-foreground-hint); }
+    .rule-test-list { list-style: none; margin: 0; padding: 0; max-height: min(22vh, 220px); overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+    .rule-test-list .st-severity { display: inline-block; min-width: 56px; font-weight: 600; }
+    .rule-test-list .st-severity.critical { color: var(--kp-bad); }
+    .rule-test-list .st-severity.warning { color: var(--kp-warn); }
+    .rule-test-list .st-severity.info { color: var(--neutral-foreground-hint); }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public InsightRule Rule { get; set; } = null!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private YamlEditor? _editor;
+    private string? _text;
+    private string? _loadError;
+
+    /// <summary>The file it's saved to; null while showing a built-in (read-only).</summary>
+    private string? _path;
+
+    private string? _copyOf;
+    private string? _overrideOf;
+    private bool _turnOffOriginal = true;
+
+    private string? _problem;
+    private string? _summary;
+    private bool _dirty;
+    private bool _confirmDiscard;
+    private bool _saving;
+    private CancellationTokenSource? _checkDelay;
+
+    // the path inside the data folder, which is what PathLink takes
+    private string RelativeName => Path.GetRelativePath(AppIdentity.DataFile(""), _path!);
+
+    protected override void OnInitialized()
+    {
+        if (Rule.IsBuiltIn)
+        {
+            _text = Rule.Yaml;
+            _loadError = "This rule's YAML couldn't be shown.";
+            return;
+        }
+
+        // the whole file, which may hold other rules too
+        _path = Rule.Source;
+        try
+        {
+            _text = File.ReadAllText(_path);
+            Check(_text);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _loadError = $"Couldn't read {_path}: {e.Message}";
+        }
+    }
+
+    private void MakeCopy()
+    {
+        var id = InsightRuleText.CopyId(Rule.Id, Taken);
+        if (InsightRuleText.AsCopy(Rule.Yaml!, id) is not { } copy)
+        {
+            _problem = "This rule's id couldn't be changed in its YAML; override it instead.";
+            return;
+        }
+
+        _copyOf = Rule.Id;
+        Start(InsightRuleText.NewFilePath(InsightRulesService.Folder, id),
+            $"# A copy of the built-in rule '{Rule.Id}', to change as you like (the format is in the user guide).\n{copy}");
+    }
+
+    private void Override()
+    {
+        _overrideOf = Rule.Id;
+        Start(InsightRuleText.NewFilePath(InsightRulesService.Folder, Rule.Id),
+            $"# Replaces the built-in rule '{Rule.Id}' (same id). Delete this file to go back to the built-in.\n{Rule.Yaml}");
+    }
+
+    // a draft in the editor, not on disk until Save
+    private void Start(string path, string text)
+    {
+        _path = path;
+        _text = text;
+        _dirty = true;
+        Check(text);
+    }
+
+    private bool Taken(string id) => Rules.All.Any(r => r.Id == id) || Rules.BuiltIn.Any(r => r.Id == id);
+
+    // ---------- test against the cluster ----------
+
+    private const int MaxTestRows = 50;
+
+    private sealed record TestResult(IReadOnlyList<InsightFinding> Findings, int HiddenSystem, int Objects, string Scope, DateTimeOffset At,
+        IReadOnlyList<(string Kind, string Problem)> Problems);
+
+    private TestResult? _test;
+    private string? _testError;
+    private bool _testing;
+    private bool _testStale;
+    private CancellationTokenSource? _testCts;
+
+    private string? Context => ClientService.GetCurrentContext() is { Length: > 0 } c ? c : null;
+    private string? Namespace => ClientService.GetCurrentNamespace() is { Length: > 0 } n ? n : null;
+
+    private RenderFragment TestButton => __builder =>
+    {
+        <FluentButton OnClick="TestAsync" Disabled="@(_testing || _text is null || Context is null)"
+                      Title="@(Context is null ? "Pick a cluster first" : $"Run the rule as it is above (saved or not) over {(Namespace is null ? $"{Context}, all namespaces" : $"{Context}, namespace {Namespace}")}, listed now. Nothing is changed.")">
+            @(_testing ? "Testing…" : "Test")
+        </FluentButton>
+    };
+
+    private async Task TestAsync()
+    {
+        var text = await EditorTextAsync();
+        IReadOnlyList<InsightRule> rules;
+        try
+        {
+            rules = InsightRules.Parse(text, _path ?? "draft").Where(r => !r.Disabled).ToList();
+        }
+        catch (Exception e) when (e is FormatException or YamlParseException or InvalidOperationException)
+        {
+            (_test, _testError) = (null, $"Fix the rule first: {e.Message}");
+            return;
+        }
+
+        if (rules.Count == 0)
+        {
+            (_test, _testError) = (null, "Nothing to test: it only turns rules off (disabled: true).");
+            return;
+        }
+
+        if (Context is not { } context)
+        {
+            (_test, _testError) = (null, "No cluster context is selected. Pick one on the Clusters page.");
+            return;
+        }
+
+        var ns = Namespace;
+        _testCts?.Cancel();
+        var cts = _testCts = new CancellationTokenSource();
+        _testing = true;
+        try
+        {
+            // just the kinds this rule needs, so it's quick: a snapshot of the cluster now, as Insights takes it
+            var discovery = await Discovery.GetAsync(context, cancellationToken: cts.Token);
+            var scan = await Task.Run(() => InsightScan.RunAsync(ClusterManager.GetConnection(context).Api, discovery, rules, ns, cancellationToken: cts.Token), cts.Token);
+            var input = new InsightInput(scan.Objects, scan.At) { PodMetrics = scan.PodMetrics, ImageScans = Scanner.Last };
+            var all = InsightEngine.Evaluate(rules, input);
+
+            // as the Insights page shows them: system namespaces only if asked for in Settings
+            var includeSystem = Settings.Current.InsightsIncludeSystem;
+            var shown = all.Where(f => includeSystem || !InsightScan.IsSystemNamespace(InsightScan.NamespaceOf(f)))
+                .OrderBy(f => f.Object.Namespace).ThenBy(f => f.Object.Name).ThenBy(f => f.Part).ToList();
+
+            _test = new TestResult(shown, all.Count - shown.Count, scan.Objects.Count,
+                ns is null ? $"{context}, all namespaces" : $"{context}, namespace {ns}", scan.At, scan.Problems);
+            _testError = null;
+            _testStale = false;
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+        }
+        catch (Exception e)
+        {
+            (_test, _testError) = (null, $"Couldn't scan {context}: {e.Message}");
+        }
+        finally
+        {
+            if (cts == _testCts)
+            {
+                _testing = false;
+            }
+        }
+    }
+
+    private async Task OnEdited()
+    {
+        _dirty = true;
+        _confirmDiscard = false;
+        _testStale = _test is not null;
+
+        // check once typing pauses, not on every key
+        _checkDelay?.Cancel();
+        var delay = _checkDelay = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(400, delay.Token);
+        }
+        catch (TaskCanceledException)
+        {
+            return;
+        }
+
+        Check(await EditorTextAsync());
+    }
+
+    // what's in the editor now (null from Monaco would mean it isn't there: the text it was given, then)
+    private async Task<string> EditorTextAsync() =>
+        (_editor is not null ? await _editor.GetValueAsync() : null) ?? _text ?? "";
+
+    /// <summary>Whether <paramref name="text"/> is a rule file that can be saved; sets what's shown about it.</summary>
+    private bool Check(string text)
+    {
+        _problem = Problem(text, out var rules);
+        _summary = rules is null ? null : Summary(rules);
+        return _problem is null;
+    }
+
+    private string? Problem(string text, out IReadOnlyList<InsightRule>? rules)
+    {
+        rules = null;
+        try
+        {
+            rules = InsightRules.Parse(text, _path!);
+        }
+        catch (Exception e) when (e is FormatException or YamlParseException or InvalidOperationException)
+        {
+            return e.Message;
+        }
+
+        foreach (var rule in rules)
+        {
+            var other = Rules.All.FirstOrDefault(r => r.Id == rule.Id && !r.IsBuiltIn && !SameFile(r.Source, _path!));
+            if (other is not null)
+            {
+                return $"The id '{rule.Id}' is used already, in {Path.GetFileName(other.Source)}: give this one another id.";
+            }
+
+            if (_copyOf is not null && Rules.BuiltIn.Any(b => b.Id == rule.Id))
+            {
+                return $"'{rule.Id}' is a built-in rule's id, so this would replace it: give the copy an id of its own.";
+            }
+        }
+
+        return null;
+    }
+
+    private string Summary(IReadOnlyList<InsightRule> rules)
+    {
+        var replacing = rules.Where(r => Rules.BuiltIn.Any(b => b.Id == r.Id)).Select(r => r.Id).ToList();
+        return (rules.Count == 1 ? "1 rule" : $"{rules.Count} rules")
+               + (replacing.Count > 0 ? $", replacing the built-in {string.Join(", ", replacing)}" : "")
+               + (rules.Any(r => r.Disabled) ? " (turned off with disabled: true)" : "");
+    }
+
+    private static bool SameFile(string a, string b) =>
+        string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    private async Task SaveAsync()
+    {
+        if (_editor is null || _path is null)
+        {
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            var text = await EditorTextAsync();
+            _checkDelay?.Cancel();
+            if (!Check(text))
+            {
+                return;
+            }
+
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+                await File.WriteAllTextAsync(_path, text);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                _problem = $"Couldn't save {_path}: {e.Message}";
+                return;
+            }
+
+            Rules.Reload();
+            if (_copyOf is { } original && _turnOffOriginal)
+            {
+                Rules.SetEnabled(original, false);
+            }
+
+            StatusBar.Post($"Saved {Path.GetFileName(_path)} and reloaded the rules", success: true);
+
+            // from here on it's just the file, edited and saved again
+            _text = text;
+            _copyOf = _overrideOf = null;
+            _dirty = _confirmDiscard = false;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        if (_dirty && !_confirmDiscard)
+        {
+            _confirmDiscard = true;
+            return;
+        }
+
+        await OnClose.InvokeAsync();
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+        {
+            await CloseAsync();
+        }
+    }
+
+    public void Dispose()
+    {
+        _checkDelay?.Cancel();
+        _testCts?.Cancel();
+    }
+}

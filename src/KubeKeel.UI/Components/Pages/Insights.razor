@@ -158,6 +158,11 @@
                                                 <button class="in-link in-fix-button" @onclick="@(() => _fixing = [finding])"
                                                         title="@(finding.Rule.Autofix!.Title ?? "Fix it") (previewed first)">Fix…</button>
                                             }
+                                            @if (finding.Rule.Analyzer == "oom-killed" && finding.Part is not null)
+                                            {
+                                                <button class="in-link in-fix-button" @onclick="@(() => _diagnosing = finding)"
+                                                        title="Why it ran out: the likely causes, what they're based on, and what to do">Diagnose…</button>
+                                            }
                                             @if (expanded)
                                             {
                                                 <dl class="in-evidence">
@@ -186,6 +191,8 @@
                                     <button class="in-link" @onclick="@(() => _fixing = group.Findings)"
                                             title="The same change to every one listed (previewed, and dry-run, first)">Fix all @group.Findings.Count…</button>
                                 }
+                                <button class="in-link" @onclick="@(() => _viewRule = group.Rule)"
+                                        title="@(group.Rule.IsBuiltIn ? "See its YAML, test it, or copy it to make your own" : "Edit your rule's file, and test it")">@(group.Rule.IsBuiltIn ? "View rule" : "Edit rule")</button>
                                 <button class="in-link" @onclick="@(() => TurnOff(group.Rule))" title="Stop checking this (turn it back on below)">Turn off this rule</button>
                             </span>
                         </div>
@@ -194,6 +201,17 @@
             </section>
         }
     </div>
+}
+
+@if (_diagnosing is { Part: { } container } diagnosing && _context is not null)
+{
+    <OomDiagnosisDialog Pod="diagnosing.Object" Container="@container" ContextName="@_context" OnClose="@(() => _diagnosing = null)" />
+}
+
+@if (_viewRule is { } viewRule)
+{
+    @* saving reloads the rules, which evaluates this page's scan again (OnRulesChanged) *@
+    <InsightRuleDialog Rule="viewRule" OnClose="@(() => _viewRule = null)" />
 }
 
 @if (_fixing is { Count: > 0 } && _scan is not null && _context is not null)
@@ -276,6 +294,8 @@
     private string? _namespace;
     private DiscoveryResult? _discovery;
     private InsightScanResult? _scan;
+    private InsightRule? _viewRule;
+    private InsightFinding? _diagnosing;
     private IReadOnlyList<InsightFinding> _findings = [];
     private bool _scanning;
     private string? _progress;
@@ -312,9 +332,17 @@
 
     private void OnScopeChanged(object? sender, EventArgs e) => InvokeAsync(ScanAsync);
 
-    // turned a rule off or on, or reloaded: evaluate again (a new kind a user rule needs takes a Scan again)
-    private void OnRulesChanged(object? sender, EventArgs e) => InvokeAsync(() =>
+    // turned a rule off or on, or reloaded: evaluate again; a rule (saved from its dialog, say) that looks at a kind
+    // the last scan didn't list needs a new scan instead
+    private void OnRulesChanged(object? sender, EventArgs e) => InvokeAsync(async () =>
     {
+        if (_scan is not null && !_scanning && InsightScan.KindsFor(Rules.All)
+                .Any(k => !_scan.Types.ContainsKey(k) && _scan.Problems.All(p => p.Kind != k)))
+        {
+            await ScanAsync();
+            return;
+        }
+
         Evaluate();
         StateHasChanged();
     });
