@@ -1,0 +1,147 @@
+@inject IClusterManager ClusterManager
+@inject IApiDiscovery Discovery
+@using KubeKeel.Insights
+@using KubeKeel.Actions
+@implements IDisposable
+
+@*
+    "Why does this container keep crashing?": the likely causes, each with what it's based on and what to do, from how
+    its last run ended, its probes, the last lines it logged and its latest rollout (CrashDiagnoser), with those lines
+    shown (the ones a cause came from marked). It only reads. What it offers: the memory diagnosis when it's killed for
+    memory, and a rollback (the usual action, confirmed there) when the latest revision broke it.
+*@
+
+<div class="action-backdrop" @onclick="CloseAsync">
+    <div class="action-dialog dx-dialog" role="dialog" aria-modal="true" aria-label="Why it keeps crashing" @onclick:stopPropagation="true"
+         @onkeydown="OnKeyDown" @onkeydown:stopPropagation="true" tabindex="-1">
+        @if (_diagnosis is null && _error is null)
+        {
+            <FluentProgress Class="dx-busy" />
+        }
+        <h3>Why does @Container keep crashing?</h3>
+        <div class="dx-meta">Pod <strong>@Pod.Namespace/@Pod.Name</strong></div>
+
+        @if (_error is not null)
+        {
+            <FluentMessageBar Intent="MessageIntent.Warning" AllowDismiss="false">@_error</FluentMessageBar>
+        }
+        else if (_diagnosis is null)
+        {
+            <p class="dx-hint">Reading the pod, its last logs, its events and its rollout…</p>
+        }
+        else
+        {
+            var d = _diagnosis;
+            <DiagnosisReport Facts="d.Facts" Causes="d.Causes" Events="d.Events" Gaps="d.Gaps">
+                <NothingFound>
+                    <div class="dx-cause-title">Nothing here says why</div>
+                    <p class="dx-fix">
+                        Its previous run's logs end where it stopped: read back from there for the first error (below, and on the
+                        <a href="@TabLink("logs")">Logs tab</a>). Its exit code (above) says how it ended.
+                    </p>
+                </NothingFound>
+                <Actions Context="cause">
+                    @if (cause.Actions.HasFlag(DiagnosisAction.OomDiagnosis))
+                    {
+                        <FluentButton OnClick="@(() => _oom = true)" Title="Why it runs out: its limit or the node's, its runtime's heap, and (with Prometheus) a leak or not">Diagnose memory…</FluentButton>
+                    }
+                    @if (cause.Actions.HasFlag(DiagnosisAction.Rollback) && d.Deployment is not null && _deploymentType is not null)
+                    {
+                        <FluentButton OnClick="@(() => _rollingBack = true)" Title="@($"Roll {d.Deployment.Name} back to its previous revision (kubectl rollout undo), confirmed first")">Roll back…</FluentButton>
+                    }
+                    @if (cause.Actions.HasFlag(DiagnosisAction.Logs))
+                    {
+                        <a href="@TabLink("logs")" title="The pod's Logs tab (pick the previous run there)">Its logs</a>
+                    }
+                </Actions>
+                <AfterCauses>
+                    @if (d.Log.Count > 0)
+                    {
+                        <details class="crash-log" open="@(d.Causes.Count == 0 || d.MatchedLines.Count > 0)">
+                            <summary>Its last @d.Log.Count log lines@(d.MatchedLines.Count > 0 ? " (the ones above marked)" : "")</summary>
+                            <pre>@foreach (var line in d.Log)
+                            {<span class="@(d.MatchedLines.Contains(line) ? "crash-hit" : null)">@line
+</span>}</pre>
+                        </details>
+                    }
+                </AfterCauses>
+            </DiagnosisReport>
+        }
+
+        <div class="buttons">
+            <FluentButton Appearance="Appearance.Accent" OnClick="CloseAsync">Close</FluentButton>
+        </div>
+    </div>
+</div>
+
+@if (_oom)
+{
+    <OomDiagnosisDialog Pod="Pod" Container="@Container" ContextName="@ContextName" OnClose="@(() => _oom = false)" />
+}
+
+@if (_rollingBack && _diagnosis?.Deployment is { } deployment && _deploymentType is not null)
+{
+    <ActionDialog Action="Rollback" Item="deployment" Type="_deploymentType" ContextName="@ContextName" OnClose="@(_ => _rollingBack = false)" />
+}
+
+<style>
+    .crash-log summary { cursor: pointer; font-size: 13px; }
+    .crash-log pre { margin: 4px 0 0; max-height: 240px; overflow: auto; font-size: 12px; padding: 8px; border-radius: 4px; background: var(--neutral-layer-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .crash-hit { background: color-mix(in srgb, var(--kp-warn) 22%, transparent); }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public KubeObject Pod { get; set; } = null!;
+    [Parameter, EditorRequired] public string Container { get; set; } = null!;
+    [Parameter, EditorRequired] public string ContextName { get; set; } = null!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private static readonly RollbackAction Rollback = new();
+
+    private readonly CancellationTokenSource _cts = new();
+    private CrashDiagnosis? _diagnosis;
+    private string? _error;
+    private DiscoveryResult? _discovery;
+    private ResourceType? _deploymentType;
+    private bool _oom;
+    private bool _rollingBack;
+
+    private string TabLink(string tab) =>
+        _discovery?.Find("core", "v1", "pods") is { } pods
+            ? $"{pods.RoutePath}?select={Uri.EscapeDataString(Pod.Key)}&tab={tab}"
+            : "/";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _discovery = await Discovery.GetAsync(ContextName, cancellationToken: _cts.Token);
+            _deploymentType = _discovery.Find("apps", "v1", "deployments");
+            var api = ClusterManager.GetConnection(ContextName).Api;
+            _diagnosis = await Task.Run(() => CrashDiagnoser.DiagnoseAsync(api, _discovery, Pod, Container, DateTimeOffset.UtcNow, _cts.Token), _cts.Token);
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+        {
+        }
+        catch (Exception e)
+        {
+            _error = $"Couldn't read what's needed: {e.Message}";
+        }
+    }
+
+    private Task CloseAsync() => OnClose.InvokeAsync();
+
+    private async Task OnKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape" && !_oom && !_rollingBack)
+        {
+            await CloseAsync();
+        }
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

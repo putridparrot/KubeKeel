@@ -328,9 +328,13 @@ public class OomDiagnosisDialogTests : UiTest
         new() { Group = "apps", Version = "v1", Kind = "Deployment", Plural = "deployments", Namespaced = true, Verbs = ["get", "list", "patch"] },
     ];
 
+    // the cluster's Prometheus, as if set in Settings; null: none (looking for one finds nothing here)
+    private string? _prometheus;
+
     public OomDiagnosisDialogTests()
     {
         Services.AddSingleton<IApiDiscovery>(new FixedDiscovery(new DiscoveryResult(Types, [])));
+        Services.AddSingleton(new KubeKeel.Metrics.PrometheusMetrics(_ => Api, _ => _prometheus));
         UseCluster();
         Api.OnGet = path => path switch
         {
@@ -358,12 +362,12 @@ public class OomDiagnosisDialogTests : UiTest
         var cut = Render<OomDiagnosisDialog>(p => p.Add(d => d.Pod, pod).Add(d => d.Container, "app").Add(d => d.ContextName, "test"));
 
         cut.WaitForAssertion(() => Assert.Contains("Java's heap may grow as big as the limit", cut.Markup));
-        var first = cut.Find(".oom-cause");
+        var first = cut.Find(".dx-cause");
         Assert.Contains("likely", first.ClassName);
         Assert.Contains("-Xmx1g", first.TextContent);
         Assert.Contains("every replica (2)", cut.Markup);
-        Assert.Contains("no permission to read its node", cut.FindAll(".oom-hint").Last().TextContent); // what it couldn't check, said
-        Assert.EndsWith("?select=shop%2Fweb-1&tab=diagnostics", cut.FindAll(".oom-actions a").First(a => a.TextContent.Contains("heap dump")).GetAttribute("href"));
+        Assert.Contains("no permission to read its node", cut.Find(".dx-gaps").TextContent); // what it couldn't check, said
+        Assert.EndsWith("?select=shop%2Fweb-1&tab=diagnostics", cut.FindAll(".dx-actions a").First(a => a.TextContent.Contains("heap dump")).GetAttribute("href"));
 
         cut.FindAll("fluent-button").First(b => b.TextContent.Trim() == "Raise the limit…").Click();
 
@@ -371,5 +375,108 @@ public class OomDiagnosisDialogTests : UiTest
         Assert.Contains("Deployment", fix.TextContent);
         Assert.Contains("1536Mi", fix.InnerHtml); // the suggested limit: half as much again
         Assert.Empty(Api.Patches); // nothing changed until it's applied there
+    }
+
+    [Fact]
+    public void WithPrometheus_ItsHistorySaysTheLimitIsTooLow_AndTheFixIsSizedFromIt()
+    {
+        _prometheus = "monitoring/prometheus:9090";
+
+        // three runs between kills, a scrape every 15s: up to 950Mi in a couple of minutes, then flat, near the 1Gi limit
+        var start = DateTimeOffset.UtcNow.AddHours(-1).ToUnixTimeSeconds();
+        string Points(Func<int, int, double> value) => string.Join(",",
+            Enumerable.Range(0, 3).SelectMany(run => Enumerable.Range(0, 30).Select(i => (Time: start + (run * 30 + i) * 15, Value: value(run, i))))
+                .Select(p => $"[{p.Time},\"{p.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}\"]"));
+        var memory = Points((_, i) => Math.Min(950, 200 + i * 100) * 1024d * 1024);
+        var restarts = Points((run, _) => run);
+        string Range(string values) => """{"status":"success","data":{"result":[{"metric":{"pod":"web-1"},"values":[""" + values + "]}]}}";
+
+        var cluster = Api.OnGet;
+        Api.OnGet = path => !path.Contains("/proxy/api/v1/query_range", StringComparison.Ordinal) ? cluster(path)
+            : path.Contains("restarts_total", StringComparison.Ordinal) ? RecordingApi.Json(Range(restarts))
+            : path.Contains("container%3D%22app%22", StringComparison.Ordinal) ? RecordingApi.Json(Range(memory))
+            : RecordingApi.Json("""{"status":"success","data":{"result":[]}}""");
+
+        var pod = new KubeObject(JsonDocument.Parse(PodJson).RootElement.Clone());
+        var cut = Render<OomDiagnosisDialog>(p => p.Add(d => d.Pod, pod).Add(d => d.Container, "app").Add(d => d.ContextName, "test"));
+
+        cut.WaitForAssertion(() => Assert.Contains("Its limit is too low for its work", cut.Markup));
+        Assert.DoesNotContain("or it leaks", cut.Markup); // the guess from now gives way to what the history shows
+        Assert.Contains("Memory, last", cut.Find(".oom-history figure").TextContent); // the chart, with the limit on it
+        Assert.Contains("Limit", cut.Find(".oom-history figure").TextContent);
+
+        cut.FindAll("fluent-button").First(b => b.TextContent.Trim() == "Raise the limit…").Click();
+        Assert.Contains("1280Mi", cut.Find(".fix-dialog").InnerHtml); // a quarter above what it was killed at, not half as much again
+        Assert.Empty(Api.Patches);
+    }
+}
+
+public class CrashDiagnosisDialogTests : UiTest
+{
+    private static readonly string Now = DateTimeOffset.UtcNow.ToString("O");
+    private static readonly string Earlier = DateTimeOffset.UtcNow.AddMinutes(-30).ToString("O");
+
+    private static readonly string PodJson =
+        "{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"metadata\":{\"name\":\"web-abc-x1\",\"namespace\":\"shop\",\"ownerReferences\":[{\"kind\":\"ReplicaSet\",\"name\":\"web-abc\",\"uid\":\"rs-2\",\"controller\":true}]}," +
+        "\"spec\":{\"containers\":[{\"name\":\"app\",\"image\":\"shop/web:2\"}]}," +
+        "\"status\":{\"containerStatuses\":[{\"name\":\"app\",\"restartCount\":6,\"state\":{\"waiting\":{\"reason\":\"CrashLoopBackOff\"}}," +
+        "\"lastState\":{\"terminated\":{\"exitCode\":1,\"reason\":\"Error\",\"startedAt\":\"" + Now + "\",\"finishedAt\":\"" + Now + "\"}}}]}}";
+
+    private static readonly ResourceType[] Types =
+    [
+        new() { Group = "", Version = "v1", Kind = "Pod", Plural = "pods", Namespaced = true, Verbs = ["get", "list"] },
+        new() { Group = "apps", Version = "v1", Kind = "ReplicaSet", Plural = "replicasets", Namespaced = true, Verbs = ["get", "list"] },
+        new() { Group = "apps", Version = "v1", Kind = "Deployment", Plural = "deployments", Namespaced = true, Verbs = ["get", "list", "patch"] },
+    ];
+
+    private sealed class FixedDiscovery(DiscoveryResult result) : IApiDiscovery
+    {
+        public Task<DiscoveryResult> GetAsync(string contextName, bool refresh = false, CancellationToken cancellationToken = default) => Task.FromResult(result);
+        public event EventHandler<string>? Refreshed { add { } remove { } }
+    }
+
+    public CrashDiagnosisDialogTests()
+    {
+        Services.AddSingleton<IApiDiscovery>(new FixedDiscovery(new DiscoveryResult(Types, [])));
+        UseCluster();
+
+        var rs2 = "{\"apiVersion\":\"apps/v1\",\"kind\":\"ReplicaSet\",\"metadata\":{\"name\":\"web-abc\",\"namespace\":\"shop\",\"uid\":\"rs-2\",\"creationTimestamp\":\"" + Earlier + "\"," +
+                  "\"annotations\":{\"deployment.kubernetes.io/revision\":\"2\"},\"ownerReferences\":[{\"kind\":\"Deployment\",\"name\":\"web\",\"uid\":\"d-1\",\"controller\":true}]}," +
+                  "\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"app\",\"image\":\"shop/web:2\"}]}}}}";
+        var rs1 = "{\"apiVersion\":\"apps/v1\",\"kind\":\"ReplicaSet\",\"metadata\":{\"name\":\"web-old\",\"namespace\":\"shop\",\"uid\":\"rs-1\"," +
+                  "\"annotations\":{\"deployment.kubernetes.io/revision\":\"1\"},\"ownerReferences\":[{\"kind\":\"Deployment\",\"name\":\"web\",\"uid\":\"d-1\",\"controller\":true}]}," +
+                  "\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"app\",\"image\":\"shop/web:1\"}]}}},\"status\":{\"readyReplicas\":2}}";
+        Api.OnGet = path => path switch
+        {
+            _ when path.StartsWith("/api/v1/namespaces/shop/pods/web-abc-x1", StringComparison.Ordinal) => RecordingApi.Json(PodJson),
+            _ when path.Contains("/events", StringComparison.Ordinal) => RecordingApi.Json("""{"items":[]}"""),
+            _ when path.StartsWith("/apis/apps/v1/namespaces/shop/replicasets/web-abc", StringComparison.Ordinal) => RecordingApi.Json(rs2),
+            _ when path.StartsWith("/apis/apps/v1/namespaces/shop/replicasets?", StringComparison.Ordinal) => RecordingApi.Json($"{{\"items\":[{rs1},{rs2}]}}"),
+            _ when path.StartsWith("/apis/apps/v1/namespaces/shop/deployments/web", StringComparison.Ordinal) => RecordingApi.Json(
+                """{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"shop","uid":"d-1","annotations":{"deployment.kubernetes.io/revision":"2"}}}"""),
+            _ => throw new KubeApiException(System.Net.HttpStatusCode.Forbidden, $"no {path}")
+        };
+
+        // its previous run's log
+        Api.OnStream = path => path.Contains("previous=true", StringComparison.Ordinal)
+            ? ["starting web 2.0", "connecting to the database", "dial tcp 10.96.14.2:5432: connect: connection refused", "exiting"]
+            : [];
+    }
+
+    [Fact]
+    public void ItsLastLogLines_AndTheLatestRollout_SayWhy_AndARollbackIsOffered()
+    {
+        var pod = new KubeObject(JsonDocument.Parse(PodJson).RootElement.Clone());
+        var cut = Render<CrashDiagnosisDialog>(p => p.Add(d => d.Pod, pod).Add(d => d.Container, "app").Add(d => d.ContextName, "test"));
+
+        cut.WaitForAssertion(() => Assert.Contains("It can't connect to 10.96.14.2:5432", cut.Markup));
+        Assert.Contains("It broke with the latest rollout (revision 2)", cut.Markup);
+        Assert.Contains("the image changed: shop/web:1 → shop/web:2", cut.Markup);
+        Assert.Contains("connection refused", Assert.Single(cut.FindAll(".crash-hit")).TextContent); // the line it came from, marked in the log
+
+        cut.FindAll("fluent-button").First(b => b.TextContent.Trim() == "Roll back…").Click();
+
+        Assert.Contains("Roll back deployment web", cut.Markup); // the usual rollback action, confirmed there
+        Assert.Empty(Api.Patches);
     }
 }

@@ -323,7 +323,7 @@ public sealed class PrometheusMetrics
 
     // a pod's own cgroup (not its containers' inside it): cgroupfs ".../pod<uid>", systemd "...-pod<uid>.slice";
     // [.] rather than an escaped dot, so the regex needs no backslashes inside the PromQL string
-    private const string PodCgroup = "container=\"\",id=~\".*pod[0-9a-fA-F_-]+([.]slice)?\"";
+    internal const string PodCgroup = "container=\"\",id=~\".*pod[0-9a-fA-F_-]+([.]slice)?\"";
 
     // CPU is a counter (cores = its rate); memory is a gauge
     private static string Rate(string metric, string labels, string window) =>
@@ -445,7 +445,7 @@ public sealed class PrometheusMetrics
     }
 
     // a PromQL string literal; names are DNS labels, but nothing typed should change the query
-    private static string Escape(string value) => value.Replace("\\", "\\\\").Replace("\"", "\\\"");
+    internal static string Escape(string value) => value.Replace("\\", "\\\\").Replace("\"", "\\\"");
 
     // ---------- formatting ----------
 

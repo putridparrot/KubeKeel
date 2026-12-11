@@ -37,7 +37,7 @@ public class OomDiagnosisTests
             PodMetrics = metrics, Siblings = siblings, Node = node, NodeEvents = nodeEvents ?? []
         });
 
-    private static OomCause Cause(OomDiagnosis d, string id) => Assert.Single(d.Causes, c => c.Id == id);
+    private static DiagnosisCause Cause(OomDiagnosis d, string id) => Assert.Single(d.Causes, c => c.Id == id);
 
     [Fact]
     public void NoLimit_TheNodeRanOut_AndTheFixIsALimit()
@@ -45,8 +45,8 @@ public class OomDiagnosisTests
         var d = Analyze(Pod(resources: "{}", qos: "BestEffort"), siblings: []);
 
         var cause = Cause(d, "node-out-of-memory");
-        Assert.Equal(OomLikelihood.Likely, cause.Likelihood);
-        Assert.True(cause.Actions.HasFlag(OomAction.RaiseLimit));
+        Assert.Equal(DiagnosisLikelihood.Likely, cause.Likelihood);
+        Assert.True(cause.Actions.HasFlag(DiagnosisAction.RaiseLimit));
         Assert.Contains(d.Facts, f => f.Label == "memory limit" && f.Value == "none");
     }
 
@@ -59,7 +59,7 @@ public class OomDiagnosisTests
         var d = Analyze(Pod(resources: """{"limits":{"memory":"2Gi"},"requests":{"memory":"256Mi"}}"""), node: node, nodeEvents: [oom]);
 
         var cause = Cause(d, "node-short");
-        Assert.Equal(OomLikelihood.Likely, cause.Likelihood);
+        Assert.Equal(DiagnosisLikelihood.Likely, cause.Likelihood);
         Assert.Contains(cause.Evidence, e => e.Contains("MemoryPressure"));
         Assert.Contains(cause.Evidence, e => e.Contains("SystemOOM"));
         Assert.Contains(cause.Evidence, e => e.Contains("well below its limit"));
@@ -73,7 +73,7 @@ public class OomDiagnosisTests
 
         Assert.Equal(OomRuntime.Java, d.Runtime);
         var cause = Cause(d, "java-heap-too-big");
-        Assert.Equal(OomLikelihood.Likely, cause.Likelihood);
+        Assert.Equal(DiagnosisLikelihood.Likely, cause.Likelihood);
         Assert.Contains("100% of the 1Gi limit", Assert.Single(cause.Evidence));
     }
 
@@ -82,8 +82,8 @@ public class OomDiagnosisTests
     {
         var cause = Cause(Analyze(Pod(image: "openjdk:17")), "java-native");
 
-        Assert.Equal(OomLikelihood.Possible, cause.Likelihood);
-        Assert.True(cause.Actions.HasFlag(OomAction.HeapDump));
+        Assert.Equal(DiagnosisLikelihood.Possible, cause.Likelihood);
+        Assert.True(cause.Actions.HasFlag(DiagnosisAction.HeapDump));
     }
 
     [Fact]
@@ -101,9 +101,9 @@ public class OomDiagnosisTests
     [Fact]
     public void NodeAndGoLimits_AtTheContainerLimit_AreLikely()
     {
-        Assert.Equal(OomLikelihood.Likely,
+        Assert.Equal(DiagnosisLikelihood.Likely,
             Cause(Analyze(Pod(image: "node:22", env: """[{"name":"NODE_OPTIONS","value":"--max-old-space-size=1024"}]""")), "node-heap-too-big").Likelihood);
-        Assert.Equal(OomLikelihood.Likely,
+        Assert.Equal(DiagnosisLikelihood.Likely,
             Cause(Analyze(Pod(env: """[{"name":"GOMEMLIMIT","value":"1GiB"}]""")), "go-memlimit-too-big").Likelihood);
     }
 
@@ -121,9 +121,9 @@ public class OomDiagnosisTests
         var d = Analyze(Pod(), siblings: [Pod("web-2"), Pod("web-3")]);
 
         var cause = Cause(d, "needs-more");
-        Assert.Equal(OomLikelihood.Likely, cause.Likelihood);
+        Assert.Equal(DiagnosisLikelihood.Likely, cause.Likelihood);
         Assert.Contains("every replica (3)", Assert.Single(cause.Evidence));
-        Assert.Equal(OomAction.RaiseLimit | OomAction.HeapDump, cause.Actions);
+        Assert.Equal(DiagnosisAction.RaiseLimit | DiagnosisAction.HeapDump, cause.Actions);
         Assert.Contains(d.Facts, f => f.Label == "replicas killed for memory" && f.Value == "3 of 3");
     }
 
@@ -132,7 +132,7 @@ public class OomDiagnosisTests
     {
         var d = Analyze(Pod(), siblings: [Pod("web-2", killed: false), Pod("web-3", killed: false), Pod("other", owner: "rs-2")]);
 
-        Assert.Equal(OomLikelihood.Possible, Cause(d, "one-replica").Likelihood);
+        Assert.Equal(DiagnosisLikelihood.Possible, Cause(d, "one-replica").Likelihood);
         Assert.Contains(d.Facts, f => f.Label == "replicas killed for memory" && f.Value == "1 of 3"); // the other ReplicaSet's pod isn't a replica of it
         Assert.DoesNotContain(d.Causes, c => c.Id == "needs-more");
     }
@@ -143,7 +143,7 @@ public class OomDiagnosisTests
         var d = Analyze(Pod(), metrics: Metrics("900Mi"), siblings: []);
 
         var cause = Cause(d, "needs-more");
-        Assert.Equal(OomLikelihood.Likely, cause.Likelihood);
+        Assert.Equal(DiagnosisLikelihood.Likely, cause.Likelihood);
         Assert.Contains("88% of its limit again, 10m after it was restarted", Assert.Single(cause.Evidence));
     }
 
@@ -152,7 +152,7 @@ public class OomDiagnosisTests
     {
         var d = Analyze(Pod(since: Now.AddHours(-5)), metrics: Metrics("200Mi"), siblings: [Pod("web-2"), Pod("web-3", killed: false)]);
 
-        Assert.Equal(OomLikelihood.Possible, Cause(d, "spike").Likelihood);
+        Assert.Equal(DiagnosisLikelihood.Possible, Cause(d, "spike").Likelihood);
     }
 
     [Fact]
@@ -163,8 +163,8 @@ public class OomDiagnosisTests
 
         var cause = Cause(Analyze(pod, "istio-proxy"), "injected-sidecar");
 
-        Assert.Equal(OomLikelihood.Likely, cause.Likelihood);
-        Assert.Equal(OomAction.None, cause.Actions);
+        Assert.Equal(DiagnosisLikelihood.Likely, cause.Likelihood);
+        Assert.Equal(DiagnosisAction.None, cause.Actions);
     }
 
     [Fact]

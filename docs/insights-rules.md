@@ -43,9 +43,50 @@ causes, each with what it's based on and what to do:
 
 Each cause is *likely* or *possible*, and when nothing points anywhere it says so rather than guess. Where a new limit
 is the answer, *Raise the limit…* opens the usual fix (previewed and dry-run first) on the pod's Deployment or
-StatefulSet; where a heap dump would tell, it links to the pod's Diagnostics tab. Telling a leak from a limit that's
-simply too low needs memory over time, which the Metrics tab shows. It only reads; settings that come from a
-ConfigMap or Secret, a node you may not read, and a cluster without metrics-server are listed as not checked.
+StatefulSet; where a heap dump would tell, it links to the pod's Diagnostics tab. It only reads; settings that come
+from a ConfigMap or Secret, a node you may not read, and a cluster without metrics-server are listed as not checked.
+
+**With Prometheus** (the one the Metrics tab uses, found or set in Settings → Metrics), it also reads the container's
+memory over time and its restarts, across the pods of its ReplicaSet (or StatefulSet), past ones included. It looks
+back over about four of its usual runs between kills (from an hour to three days), shows the chart with the limit on
+it, cuts the history into runs at each restart, and says what most of the kills looked like:
+
+| What the runs show | Cause | What it offers |
+|---|---|---|
+| Rises, then settles close to the limit | Its limit is too low for its work | A new limit a quarter above what it was killed at |
+| Climbs steadily from every start until it's killed | It leaks (with how fast, and how long twice the limit would last) | A heap dump; a bigger limit only buys time |
+| Killed while well under the limit | Spikes: sudden needs, not its usual use | Where to look; a limit to cover them |
+| Killed sooner after starting than Prometheus records | It runs out as it starts | A bigger limit, then see where it settles |
+
+Those replace the guess made from its use right now. When the runs disagree, or none were recorded (it hasn't been
+killed in that time, or its runs are too short), it says so and keeps the guess. Where the runtime reports only whole
+pods' memory (Docker Desktop), it uses that and says so. Prometheus needs to be reachable through the API server
+(permission to proxy to its Service); kube-state-metrics gives the restarts, and without it a drop to under half is
+taken as one.
+
+### Why does it keep crashing?
+
+*Container keeps crashing* and *Container restarts a lot* findings have **Diagnose…** too. It reads the pod again,
+the last lines its previous run logged (where it ended), its events, and its Deployment's ReplicaSets, and lists the
+likely causes in the same way:
+
+- **how it ended**: exit code 0 (its command finishes: a Deployment restarts it anyway; a task belongs in a Job),
+  127 or *executable file not found* (its command isn't in the image), 126 (it can't be run), *exec format error* (an
+  image built for another CPU), 139 (a segfault), 134 (it aborts itself), and 137 or 143 when nothing else explains
+  them (stopped from outside);
+- **its probes**: restarted for failing its liveness or startup probe, with why the check failed and what the probe
+  allows. When it was killed about as soon as the probe allows, with nothing listening yet, it's *killed before it
+  has started*: add a startupProbe or a longer initial delay;
+- **what it logged last**: a host:port it can't connect to, a name that doesn't resolve, a setting that isn't set
+  (and whether it's in the container's environment), a missing file, a read-only filesystem or permission refused
+  (with its security context), a port already taken, its own heap running out, credentials or a certificate refused.
+  The lines a cause came from are marked in the log it shows;
+- **the latest rollout**: when it runs a revision rolled out lately, and especially when the previous revision still
+  has ready pods, it says so, with what changed (image, environment, command), and offers *Roll back…* (the usual
+  rollback, confirmed first).
+
+Killed for memory, it hands over to the memory diagnosis (*Diagnose memory…*). It only reads; what it couldn't read
+(events, logs, ReplicaSets) is listed as not checked.
 
 ## Your own rules
 

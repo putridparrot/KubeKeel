@@ -163,6 +163,11 @@
                                                 <button class="in-link in-fix-button" @onclick="@(() => _diagnosing = finding)"
                                                         title="Why it ran out: the likely causes, what they're based on, and what to do">Diagnose…</button>
                                             }
+                                            @if (finding.Rule.Id is "crash-looping" or "many-restarts" && finding.Part is not null && finding.Object.Kind == "Pod")
+                                            {
+                                                <button class="in-link in-fix-button" @onclick="@(() => _diagnosingCrash = finding)"
+                                                        title="Why it keeps exiting: how it ended, its probes, its last log lines and its latest rollout">Diagnose…</button>
+                                            }
                                             @if (expanded)
                                             {
                                                 <dl class="in-evidence">
@@ -206,6 +211,11 @@
 @if (_diagnosing is { Part: { } container } diagnosing && _context is not null)
 {
     <OomDiagnosisDialog Pod="diagnosing.Object" Container="@container" ContextName="@_context" OnClose="@(() => _diagnosing = null)" />
+}
+
+@if (_diagnosingCrash is { Part: { } crashed } crashing && _context is not null)
+{
+    <CrashDiagnosisDialog Pod="crashing.Object" Container="@crashed" ContextName="@_context" OnClose="@(() => _diagnosingCrash = null)" />
 }
 
 @if (_viewRule is { } viewRule)
@@ -296,6 +306,7 @@
     private InsightScanResult? _scan;
     private InsightRule? _viewRule;
     private InsightFinding? _diagnosing;
+    private InsightFinding? _diagnosingCrash;
     private IReadOnlyList<InsightFinding> _findings = [];
     private bool _scanning;
     private string? _progress;

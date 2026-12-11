@@ -70,6 +70,13 @@ internal static class Program
             window.SetMaximized(true);
         }
 
+        // the saved position can be on a monitor that's gone (closed last on a second screen, now on one): bring the
+        // window back where it can be seen
+        if (settings.Left is not null)
+        {
+            window.RegisterWindowCreatedHandler((_, _) => WindowSettings.BringOnScreen(window, settings));
+        }
+
         window.RegisterWindowClosingHandler((_, _) =>
         {
             WindowSettings.Save(window);

@@ -1,24 +1,28 @@
 @inject IClusterManager ClusterManager
 @inject IApiDiscovery Discovery
 @inject InsightRulesService Rules
+@inject KubeKeel.Metrics.PrometheusMetrics Prometheus
 @using KubeKeel.Insights
+@using KubeKeel.Metrics
 @implements IDisposable
 
 @*
     "Why was this container killed for memory?": the likely causes, each with what it's based on and what to do, from
-    a fresh read of the pod, its replicas, its node, their events and its usage now (OomDiagnoser). It only reads; the
-    one change it offers is the oom-killed rule's own fix (a new memory limit), through the usual fix dialog.
+    a fresh read of the pod, its replicas, its node, their events and its usage now (OomDiagnoser), and its memory
+    over time when the cluster has Prometheus (OomHistoryReader: a leak, a limit too low, spikes, or killed at start).
+    It only reads; the one change it offers is the oom-killed rule's own fix (a new memory limit), through the usual
+    fix dialog, sized from its history when that says how much it needs.
 *@
 
 <div class="action-backdrop" @onclick="CloseAsync">
-    <div class="action-dialog oom-dialog" role="dialog" aria-modal="true" aria-label="Why it was killed for memory" @onclick:stopPropagation="true"
+    <div class="action-dialog dx-dialog" role="dialog" aria-modal="true" aria-label="Why it was killed for memory" @onclick:stopPropagation="true"
          @onkeydown="OnKeyDown" @onkeydown:stopPropagation="true" tabindex="-1">
         @if (_diagnosis is null && _error is null)
         {
-            <FluentProgress Class="oom-busy" />
+            <FluentProgress Class="dx-busy" />
         }
         <h3>Why was @Container killed for memory?</h3>
-        <div class="oom-meta">Pod <strong>@Pod.Namespace/@Pod.Name</strong>@(_diagnosis is { Runtime: not OomRuntime.Unknown } d0 ? $" · {OomDiagnoser.RuntimeName(d0.Runtime)}" : "")</div>
+        <div class="dx-meta">Pod <strong>@Pod.Namespace/@Pod.Name</strong>@(_diagnosis is { Runtime: not OomRuntime.Unknown } d0 ? $" · {OomDiagnoser.RuntimeName(d0.Runtime)}" : "")</div>
 
         @if (_error is not null)
         {
@@ -26,94 +30,55 @@
         }
         else if (_diagnosis is null)
         {
-            <p class="oom-hint">Reading the pod, its replicas, its node and their events…</p>
+            <p class="dx-hint">Reading the pod, its replicas, its node and their events…</p>
         }
         else
         {
             var d = _diagnosis;
-            <dl class="oom-facts">
-                @foreach (var fact in d.Facts)
-                {
-                    <dt>@fact.Label</dt><dd>@fact.Value</dd>
-                }
-            </dl>
-
-            @if (d.Causes.Count == 0)
-            {
-                <div class="oom-cause">
-                    <div class="oom-cause-title">Nothing here points to one cause</div>
-                    <p class="oom-fix">
+            <DiagnosisReport Facts="d.Facts" Causes="d.Causes" Events="d.Events" Gaps="d.Gaps">
+                <AfterFacts>
+                    @if (d.History is { Memory.Count: > 0 } history)
+                    {
+                        <div class="oom-history">
+                            <TimeChart Chart="@HistoryChart(history, d.Limit)" Height="140" />
+                            @if (history.Memory.Count > 1)
+                            {
+                                <div class="dx-hint">A line per pod of its @(history.PodLevel ? "ReplicaSet (each pod's total)" : "ReplicaSet"), past ones included. A drop is a restart.</div>
+                            }
+                        </div>
+                    }
+                </AfterFacts>
+                <NothingFound>
+                    <div class="dx-cause-title">Nothing here points to one cause</div>
+                    <p class="dx-fix">
                         Its memory over time decides it: rising to a level and staying there means the limit is too low for its work;
                         climbing steadily from every restart until it's killed is a leak; a sudden jump is a spike in work. Look at the
                         <a href="@TabLink("metrics")">Metrics tab</a>, and at its previous run's <a href="@TabLink("logs")">logs</a>.
                     </p>
-                </div>
-            }
-
-            @foreach (var cause in d.Causes)
-            {
-                <div class="oom-cause @(cause.Likelihood == OomLikelihood.Likely ? "likely" : "possible")">
-                    <div class="oom-cause-title">
-                        <span class="oom-badge">@cause.Likelihood</span> @cause.Title
-                    </div>
-                    <ul class="oom-evidence">
-                        @foreach (var e in cause.Evidence)
-                        {
-                            <li>@e</li>
-                        }
-                    </ul>
-                    <p class="oom-fix"><strong>What to do.</strong> @cause.Fix</p>
-                    @if (cause.Actions != OomAction.None)
+                </NothingFound>
+                <Actions Context="cause">
+                    @if (cause.Actions.HasFlag(DiagnosisAction.RaiseLimit) && _limitFix is not null)
                     {
-                        <div class="oom-actions">
-                            @if (cause.Actions.HasFlag(OomAction.RaiseLimit) && _limitFix is not null)
-                            {
-                                <FluentButton OnClick="@(() => _fixing = true)" Title="@($"Change the limit on its {InsightFixes.PatchedObject(_limitFix).Kind} (previewed, and dry-run, first)")">
-                                    @(HasLimit ? "Raise the limit…" : "Set a memory limit…")
-                                </FluentButton>
-                            }
-                            @if (cause.Actions.HasFlag(OomAction.HeapDump) && HasRecipe)
-                            {
-                                <a href="@TabLink("diagnostics")" title="The pod's Diagnostics tab: a heap dump from the running @OomDiagnoser.RuntimeName(d.Runtime) process">Take a heap dump</a>
-                            }
-                            @if (cause.Actions.HasFlag(OomAction.RaiseLimit) || cause.Actions.HasFlag(OomAction.HeapDump))
-                            {
-                                <a href="@TabLink("metrics")" title="Its memory over time, against the limit">Memory over time</a>
-                            }
-                        </div>
+                        <FluentButton OnClick="@(() => _fixing = true)" Title="@($"Change the limit on its {InsightFixes.PatchedObject(_limitFix).Kind} (previewed, and dry-run, first)")">
+                            @(HasLimit ? "Raise the limit…" : "Set a memory limit…")
+                        </FluentButton>
                     }
-                </div>
-            }
-
-            @if (d.Causes.Any(c => c.Actions.HasFlag(OomAction.RaiseLimit)) && _limitFix is null)
-            {
-                <div class="oom-hint">A new limit can't be offered from here: what runs the pod (its Deployment or StatefulSet) couldn't be read. Change it there.</div>
-            }
-
-            @if (d.Events.Count > 0)
-            {
-                <details class="oom-events">
-                    <summary>Events (@d.Events.Count)</summary>
-                    <table class="mini">
-                        <tbody>
-                            @foreach (var e in d.Events)
-                            {
-                                <tr>
-                                    <td class="oom-nowrap">@(e.LastSeen?.ToLocalTime().ToString("dd MMM HH:mm"))</td>
-                                    <td class="oom-nowrap">@e.ObjectLabel</td>
-                                    <td class="oom-nowrap">@e.Reason</td>
-                                    <td>@e.Message</td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </details>
-            }
-
-            @if (d.Gaps.Count > 0)
-            {
-                <div class="oom-hint">Not checked: @string.Join("; ", d.Gaps).</div>
-            }
+                    @if (cause.Actions.HasFlag(DiagnosisAction.HeapDump) && HasRecipe)
+                    {
+                        <a href="@TabLink("diagnostics")" title="The pod's Diagnostics tab: a heap dump from the running @OomDiagnoser.RuntimeName(d.Runtime) process">Take a heap dump</a>
+                    }
+                    @if (cause.Actions.HasFlag(DiagnosisAction.RaiseLimit) || cause.Actions.HasFlag(DiagnosisAction.HeapDump))
+                    {
+                        <a href="@TabLink("metrics")" title="Its memory over time, against the limit">Memory over time</a>
+                    }
+                </Actions>
+                <AfterCauses>
+                    @if (d.Causes.Any(c => c.Actions.HasFlag(DiagnosisAction.RaiseLimit)) && _limitFix is null)
+                    {
+                        <div class="dx-hint">A new limit can't be offered from here: what runs the pod (its Deployment or StatefulSet) couldn't be read. Change it there.</div>
+                    }
+                </AfterCauses>
+            </DiagnosisReport>
         }
 
         <div class="buttons">
@@ -128,25 +93,8 @@
 }
 
 <style>
-    .oom-dialog { width: min(820px, 94vw); max-height: 88vh; overflow: auto; display: flex; flex-direction: column; gap: 10px; position: relative; }
-    .oom-dialog h3 { margin-bottom: 0; }
-    .oom-busy { position: absolute; top: 0; left: 0; right: 0; }
-    .oom-meta, .oom-hint { font-size: 12px; color: var(--neutral-foreground-hint); }
-    .oom-facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; font-size: 12px; }
-    .oom-facts dt { color: var(--neutral-foreground-hint); }
-    .oom-facts dd { margin: 0; }
-    .oom-cause { border: 1px solid var(--neutral-stroke-divider-rest); border-left-width: 3px; border-radius: 4px; padding: 8px 12px; font-size: 13px; }
-    .oom-cause.likely { border-left-color: var(--kp-warn); }
-    .oom-cause.possible { border-left-color: var(--neutral-stroke-rest); }
-    .oom-cause-title { font-weight: 600; }
-    .oom-badge { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.3px; padding: 1px 6px; border-radius: 8px; margin-right: 4px; background: var(--neutral-fill-secondary-rest); }
-    .oom-cause.likely .oom-badge { color: var(--kp-warn); }
-    .oom-evidence { margin: 4px 0; padding-left: 18px; font-size: 12px; color: var(--neutral-foreground-hint); }
-    .oom-fix { margin: 4px 0 0; }
-    .oom-actions { display: flex; align-items: center; gap: 12px; margin-top: 6px; font-size: 13px; flex-wrap: wrap; }
-    .oom-events summary { cursor: pointer; font-size: 13px; }
-    .oom-events table { width: 100%; font-size: 12px; margin-top: 4px; }
-    .oom-nowrap { white-space: nowrap; }
+    /* the report's own look is DiagnosisReport's (dx-) */
+    .oom-history { display: flex; flex-direction: column; gap: 2px; }
 </style>
 
 @code {
@@ -168,6 +116,11 @@
     // the runtimes the Diagnostics tab has a recipe for
     private bool HasRecipe => _diagnosis?.Runtime is OomRuntime.Java or OomRuntime.DotNet or OomRuntime.Python;
 
+    // its memory over the history's range, with the limit it was killed at
+    private static MetricChart HistoryChart(OomHistory history, decimal? limit) =>
+        new($"Memory, last {OomHistoryReader.Ago(history.Range)}", MetricUnit.Bytes, history.Memory,
+            limit is { } l ? [("Limit", (double)l)] : []);
+
     private string TabLink(string tab) =>
         _discovery?.Find("core", "v1", "pods") is { } pods
             ? $"{pods.RoutePath}?select={Uri.EscapeDataString(Pod.Key)}&tab={tab}"
@@ -180,7 +133,19 @@
             _discovery = await Discovery.GetAsync(ContextName, cancellationToken: _cts.Token);
             var api = ClusterManager.GetConnection(ContextName).Api;
             var now = DateTimeOffset.UtcNow;
-            var diagnosis = await Task.Run(() => OomDiagnoser.DiagnoseAsync(api, _discovery, Pod, Container, now, _cts.Token), _cts.Token);
+
+            // its memory over time needs Prometheus: the one set in Settings, or the one the Metrics tab finds
+            PrometheusEndpoint? prometheus;
+            try
+            {
+                prometheus = await Prometheus.EndpointAsync(ContextName, _cts.Token);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                prometheus = null; // the diagnosis says there's no history, and why the rest is still worth reading
+            }
+
+            var diagnosis = await Task.Run(() => OomDiagnoser.DiagnoseAsync(api, _discovery, Pod, Container, now, prometheus, _cts.Token), _cts.Token);
 
             // the oom-killed rule's own fix, when what runs the pod could be read (yours, if you've overridden the rule)
             var rule = Rules.All.FirstOrDefault(r => r.Analyzer == "oom-killed") ?? Rules.BuiltIn.FirstOrDefault(r => r.Analyzer == "oom-killed");
