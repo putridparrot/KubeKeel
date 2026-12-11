@@ -89,6 +89,15 @@
                 {
                     <div class="ov-tile-note ok">✓ none failing</div>
                 }
+                @if (_quotas.Pods is { } podQuota)
+                {
+                    var podsLeft = Math.Max(0, podQuota.Hard - podQuota.Used);
+                    var podsFull = podQuota.Share >= 0.9m;
+                    <div class="ov-tile-note @(podsFull ? "warn" : "")"
+                         title="@($"ResourceQuota {podQuota.Quota}: {podQuota.Used:0} of {podQuota.Hard:0} pods allowed in {_namespace} ({podsLeft:0} left; finished pods don't count). New pods past it are refused.")">
+                        @(podsFull ? "⚠ " : "")Quota: @podQuota.Used.ToString("0") / @podQuota.Hard.ToString("0") pods allowed
+                    </div>
+                }
             </a>
 
             <a class="ov-tile" href="@ListLink(_deploymentsType)">

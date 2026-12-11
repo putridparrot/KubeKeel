@@ -199,4 +199,17 @@ public class ClusterOverviewTests
 
         Assert.False(ClusterOverview.Quotas([]).Any);
     }
+
+    [Fact]
+    public void Quotas_ReadThePodCount_EitherName_WithoutCountingAsACpuOrMemoryCeiling()
+    {
+        var pods = ClusterOverview.Quotas([Quota("objects", """{"pods":"20"}""", """{"pods":"12"}""")]);
+        Assert.Equal(new QuotaLine(12, 20, "objects"), pods.Pods);
+        Assert.False(pods.Any); // no CPU or memory rows to draw
+
+        var counted = ClusterOverview.Quotas([
+            Quota("roomy", """{"pods":"100"}""", """{"pods":"10"}"""),
+            Quota("tight", """{"count/pods":"10"}""", """{"count/pods":"9"}""")]);
+        Assert.Equal(new QuotaLine(9, 10, "tight"), counted.Pods);
+    }
 }

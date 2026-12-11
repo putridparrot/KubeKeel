@@ -8,6 +8,17 @@ metadata:
   labels:
     app.kubernetes.io/part-of: demo-shop
 ---
+# Caps the pod count only (the Overview's Pods tile shows it). No CPU or memory here: that would make Kubernetes
+# refuse the demo's pods that don't set requests and limits.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: pod-count
+  namespace: kubekeel-demo
+spec:
+  hard:
+    pods: "24"
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:
