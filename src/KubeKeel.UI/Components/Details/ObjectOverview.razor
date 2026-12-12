@@ -119,6 +119,11 @@
         <CronJobSchedule Item="Item" />
     }
 
+    @if (Item is { Kind: "ResourceQuota" or "LimitRange", ApiVersion: "v1" })
+    {
+        <QuotaView Item="Item" />
+    }
+
     @if (ContextName is not null && Discovery is not null && RelatedObjects.HasPods(Item))
     {
         <RelatedPods Item="Item" ContextName="@ContextName" Discovery="Discovery" />

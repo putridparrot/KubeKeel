@@ -566,3 +566,38 @@ public class SettingsPageTests : UiTest
         }
     }
 }
+
+public class QuotaViewTests : UiTest
+{
+    private static KubeObject Obj(string json) => new(JsonDocument.Parse(json).RootElement.Clone(), apiVersion: "v1");
+
+    [Fact]
+    public void AQuota_ShowsUseAgainstEachLimit_FlaggingTheFullOnes()
+    {
+        var view = Render<QuotaView>(p => p.Add(v => v.Item, Obj("""
+            {"apiVersion":"v1","kind":"ResourceQuota","metadata":{"name":"team","namespace":"shop"},
+             "spec":{"hard":{"pods":"10","requests.cpu":"4"},"scopes":["NotBestEffort"]},
+             "status":{"hard":{"pods":"10","requests.cpu":"4"},"used":{"pods":"10","requests.cpu":"1"}}}
+            """)));
+
+        var rows = view.FindAll("table.quota-usage tbody tr");
+        Assert.Equal(2, rows.Count);
+        Assert.Contains("quota-full", rows[0].ClassName);
+        Assert.Contains("100%", rows[0].TextContent);
+        Assert.Contains("25%", rows[1].TextContent);
+        Assert.Contains("Used up", view.Markup);
+        Assert.Contains("Pods with requests or limits", view.Find("ul.quota-scopes").TextContent);
+    }
+
+    [Fact]
+    public void ALimitRange_ShowsItsDefaultsAndBounds()
+    {
+        var view = Render<QuotaView>(p => p.Add(v => v.Item, Obj("""
+            {"apiVersion":"v1","kind":"LimitRange","metadata":{"name":"defaults","namespace":"shop"},
+             "spec":{"limits":[{"type":"Container","defaultRequest":{"cpu":"100m"},"default":{"cpu":"500m"}}]}}
+            """)));
+
+        var cells = view.FindAll("table.quota-limits tbody td").Select(c => c.TextContent).ToList();
+        Assert.Equal(["Container", "cpu", "100m", "500m", "—", "—", "—"], cells);
+    }
+}

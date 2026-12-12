@@ -214,8 +214,8 @@ public class EfficiencyInsightTests
         {
             OnGet = path => Query(path) switch
             {
-                var q when q.StartsWith("quantile_over_time(0.95, (sum by") => FakeKubeApi.Json(Vector(("web-1", 0.1), ("web-2", 0.2))),
-                var q when q.StartsWith("max_over_time((max by") => FakeKubeApi.Json(Vector(("web-1", 300 * Mi))),
+                var q when q.StartsWith("quantile_over_time(0.95, ((sum by") => FakeKubeApi.Json(Vector(("web-1", 0.1), ("web-2", 0.2))),
+                var q when q.StartsWith("max_over_time(((max by") => FakeKubeApi.Json(Vector(("web-1", 300 * Mi))),
                 var q when q.StartsWith("min_over_time(timestamp") => FakeKubeApi.Json(Vector(("web-1", 1765000000))),
                 var q when q.Contains("cfs_throttled") => FakeKubeApi.Json(Vector(("web-1", 250))),
                 _ => FakeKubeApi.Json(Vector())
@@ -347,5 +347,44 @@ public class EfficiencyInsightTests
 
         File.WriteAllText(path, """{ "Efficiency": null }""");
         Assert.Equal(new EfficiencyThresholds(), new KubeKeel.Settings.SettingsService(path).Current.EfficiencyInEffect);
+    }
+
+    // ---------- runtimes that report pods only (Docker Desktop's cri-dockerd) ----------
+
+    [Fact]
+    public void UsageHistory_AsksForThePodsCgroup_WhereThereIsNothingPerContainer()
+    {
+        var cpu = UsageHistoryReader.Queries("shop", new EfficiencyThresholds()).Single(q => q.What == "cpu-p95").Query;
+
+        Assert.Contains("or on(namespace,pod)", cpu);
+        Assert.Contains("sum by (namespace,pod) (rate(container_cpu_usage_seconds_total{container=\"\",id=~", cpu);
+        Assert.Contains("namespace=\"shop\"}[5m])", cpu); // both halves in the namespace
+    }
+
+    [Fact]
+    public async Task WholePodUse_StandsForTheContainer_OnlyWhenItsThePodsOnlyOne()
+    {
+        // no container label: the whole pod's
+        var api = new FakeKubeApi
+        {
+            OnGet = path => FakeKubeApi.Json(Query(path).StartsWith("quantile_over_time(0.95, ((sum by")
+                ? """{"status":"success","data":{"result":[{"metric":{"namespace":"shop","pod":"web-7d4f9c8b6-abcde"},"value":[1765540800,"0.01"]}]}}"""
+                : Query(path).StartsWith("min_over_time(timestamp")
+                    ? """{"status":"success","data":{"result":[{"metric":{"namespace":"shop","pod":"web-7d4f9c8b6-abcde"},"value":[1765000000,"1765000000"]}]}}"""
+                    : """{"status":"success","data":{"result":[]}}""")
+        };
+        var (history, _) = await UsageHistoryReader.ReadAsync(api, new PrometheusEndpoint("monitoring", "prometheus", "9090"), "shop", Now);
+        Assert.True(Assert.Single(history!.Containers).WholePod);
+
+        var finding = Assert.Single(Run("over-requested-cpu", history, Deployment("""{"requests":{"cpu":"1"}}""")));
+        Assert.Contains(finding.Evidence, e => e.Label == "history" && e.Value.Contains("measured for the whole pod"));
+
+        // two containers: the pod's use can't be split between them
+        var two = Obj("""
+            {"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"shop"},
+             "spec":{"replicas":1,"template":{"spec":{"containers":[
+               {"name":"api","resources":{"requests":{"cpu":"1"}}},{"name":"proxy","resources":{"requests":{"cpu":"1"}}}]}}}}
+            """);
+        Assert.Empty(Run("over-requested-cpu", history, two));
     }
 }

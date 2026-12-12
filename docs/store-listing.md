@@ -37,7 +37,7 @@ change. Limits are Partner Center's.
 > Every resource your cluster serves, custom resources included, in lists that update as things change. Columns like kubectl's, CPU and memory from metrics-server, problems flagged in the row, and the kubectl command behind every view and action.
 >
 > FIND WHAT'S WRONG, AND FIX IT
-> Insights checks your cluster against 29 rules for health, resources, reliability and security: crash loops, containers killed for running out of memory, missing limits, containers that may run as root, unpinned images, wide-open RBAC, namespaces with no NetworkPolicy. Each finding says why it matters, what to do, and the values behind it. Where a fix can be automated safely, it's one click: previewed, checked by the server with a dry run, applied, and undoable.
+> Insights checks your cluster against 36 rules for health, resources, reliability, security and efficiency: crash loops, containers killed for running out of memory, missing limits, containers that may run as root, unpinned images, wide-open RBAC, namespaces with no NetworkPolicy, and requests far above what is used. Each finding says why it matters, what to do, and the values behind it. Where a fix can be automated safely, it's one click: previewed, checked by the server with a dry run, applied, and undoable.
 >
 > WHY DID MY HELM RELEASE FAIL?
 > A failed or stuck release is explained in plain words, with the evidence: the pod that's crashing and its last log lines, a failed hook, the warning events, and a rollback to the last revision that worked.
@@ -60,7 +60,7 @@ change. Limits are Partner Center's.
 **Product features** (up to 20, 200 characters each):
 
 1. Live views of every Kubernetes resource, custom resources included, with kubectl-like columns and metrics
-2. Insights: 29 rules for health, resources, reliability and security, each explained with the values behind it
+2. Insights: 36 rules for health, resources, reliability, security and efficiency, each explained with the values behind it
 3. One-click fixes with a preview, a server dry run and undo
 4. Helm: history, values, manifests and diffs, and why a release failed, with a rollback
 5. Logs that follow every matching pod, with levels, stack traces and JSON fields

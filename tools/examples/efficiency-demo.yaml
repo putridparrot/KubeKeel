@@ -1,0 +1,158 @@
+# Workloads that trip each Efficiency rule on Insights, in a namespace of their own.
+#
+#   kubectl apply -f tools/examples/efficiency-demo.yaml
+#   kubectl delete namespace kubekeel-efficiency          # to remove it all
+#
+# What shows when (Insights, namespace kubekeel-efficiency; the right-sizing rules need the cluster's Prometheus):
+#   autoscaler-without-requests   at once
+#   cpu-throttled                 after a few minutes (it needs ~100s of running to judge)
+#   over-requested-cpu / -memory  once there's enough history: a day by default; set Settings → Insights →
+#                                 Efficiency thresholds → "Judge a workload with at least" to 1 hour, then wait an
+#                                 hour or two (Prometheus is asked for the first sample hour by hour)
+#   unused-volume-claim           an hour after the claims are bound
+#   finished-job-kept             a day after the Job finishes
+#
+# "throttled" busy-loops at its 50m CPU limit: it uses a twentieth of a core for as long as it runs.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubekeel-efficiency
+---
+# Asks for half a core and 512Mi, and sleeps: over-requested-cpu and over-requested-memory.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: oversized
+  namespace: kubekeel-efficiency
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: oversized } }
+  template:
+    metadata: { labels: { app: oversized } }
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "sleep infinity"]
+          resources:
+            requests: { cpu: 500m, memory: 512Mi }
+            limits: { cpu: "1", memory: 512Mi }
+---
+# Wants a whole core, may have 50m: cpu-throttled.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: throttled
+  namespace: kubekeel-efficiency
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: throttled } }
+  template:
+    metadata: { labels: { app: throttled } }
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "while true; do :; done"]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 50m, memory: 32Mi }
+---
+# Scaled on CPU use, but its container has no CPU request: autoscaler-without-requests.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unmeasured
+  namespace: kubekeel-efficiency
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: unmeasured } }
+  template:
+    metadata: { labels: { app: unmeasured } }
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "sleep infinity"]
+          resources:
+            limits: { memory: 32Mi }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: unmeasured
+  namespace: kubekeel-efficiency
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: unmeasured }
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }
+---
+# Bound, but nothing mounts it: unused-volume-claim.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: leftover
+  namespace: kubekeel-efficiency
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 1Gi } }
+---
+# A StatefulSet of one, and the claim its second replica would have had (as if scaled down from two):
+# unused-volume-claim, "Kept from StatefulSet ledger's replica 1".
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ledger
+  namespace: kubekeel-efficiency
+spec:
+  replicas: 1
+  serviceName: ledger
+  selector: { matchLabels: { app: ledger } }
+  template:
+    metadata: { labels: { app: ledger } }
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "sleep infinity"]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 50m, memory: 32Mi }
+          volumeMounts: [{ name: data, mountPath: /data }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 1Gi } }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-ledger-1
+  namespace: kubekeel-efficiency
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 1Gi } }
+---
+# Finishes in a moment and has no ttlSecondsAfterFinished: finished-job-kept, a day later.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: one-off
+  namespace: kubekeel-efficiency
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "echo done"]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 50m, memory: 32Mi }

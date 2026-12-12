@@ -25,6 +25,15 @@ public class GridWidthsTests
     }
 
     [Fact]
+    public void Longest_FitsTheLongestValue_ForADropDown_UpToTheWideCap()
+    {
+        // a drop-down is as wide as its widest option: the odd long one counts
+        var values = Enumerable.Repeat("default", 19).Append(new string('x', 30));
+        Assert.Equal("minmax(253px, 1fr)", GridWidths.Track("Namespace", values, longest: true)); // 30 × 7.5 + 28
+        Assert.Equal("minmax(320px, 1fr)", GridWidths.Track("Namespace", [new string('x', 100)], longest: true));
+    }
+
+    [Fact]
     public void NoValues_UsesTheTitle_AndTemplateSkipsHiddenColumns()
     {
         Assert.Equal("minmax(82px, 1fr)", GridWidths.Track("Age", []));

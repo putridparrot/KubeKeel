@@ -16,7 +16,7 @@ and your permissions, and installs nothing in the cluster.
 
 - **Every resource, live**: discovers what the cluster serves (CRDs included) and keeps each list current with watches;
   kubectl-like columns, CPU and memory with metrics-server, problems flagged, the kubectl behind every view and action.
-- **Insights**: 35 rules for health, resources, reliability, security and efficiency (crash loops, OOM kills, missing
+- **Insights**: 36 rules for health, resources, reliability, security and efficiency (crash loops, OOM kills, missing
   limits, root containers, unpinned images, wide-open RBAC, no NetworkPolicy, requests far above use with Prometheus,
   CPU throttling, unused volume claims...), each with why it matters and the values behind it.
 - **One-click fixes, with undo**: memory limits, requests, replicas, `runAsNonRoot`, PodDisruptionBudgets and more;

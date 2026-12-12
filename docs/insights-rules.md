@@ -49,6 +49,11 @@ replicas. If an autoscaler scales the workload on that resource's use, the findi
 use against the request, so a lower request means more replicas unless its target changes too. Workloads run by an
 operator, which would put its requests back, aren't judged.
 
+Some runtimes report use only for each pod as a whole, not per container (Docker Desktop's, for one). There a pod's
+use stands for its container when it has just the one, and the finding's history says it was measured for the whole
+pod; a pod of several containers can't be split between them, so it isn't judged. Jobs, CronJobs and pods without a
+controller aren't judged either.
+
 The figures above are the defaults. Change them in **Settings → Insights → Efficiency thresholds** (or *Reset to
 defaults*); Insights applies them straight away, and asks Prometheus again only if the history or throttling window
 changed. They're saved in `settings.json` under `Efficiency`:

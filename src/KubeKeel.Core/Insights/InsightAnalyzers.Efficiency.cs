@@ -51,9 +51,23 @@ public static partial class InsightAnalyzers
 
             var pods = new Regex($"^(?:{pattern})$", RegexOptions.CultureInvariant);
             var used = usage.InNamespace(workload.Namespace).Where(u => pods.IsMatch(u.Pod)).ToList();
+            var only = containers.GetArrayLength() == 1;
             foreach (var container in containers.EnumerateArray())
             {
-                if (Str(container, "name") is { } name && used.Where(u => u.Container == name).ToList() is { Count: > 0 } mine)
+                if (Str(container, "name") is not { } name)
+                {
+                    continue;
+                }
+
+                // its own use; else, as the pod's only container, the pod's (a runtime that reports pods only). A pod
+                // of several can't be split between them, so those aren't judged
+                var mine = used.Where(u => u.Container == name).ToList();
+                if (mine.Count == 0 && only)
+                {
+                    mine = used.Where(u => u.WholePod).ToList();
+                }
+
+                if (mine.Count > 0)
                 {
                     yield return new Sized(workload, spec, container, name, replicas, mine, usage.Window);
                 }
@@ -74,6 +88,11 @@ public static partial class InsightAnalyzers
         span.TotalDays >= 1 ? $"{span.TotalDays.ToString("0.#", CultureInfo.InvariantCulture)} days" : $"{span.TotalHours:0} hours";
 
     private static string Pods(int count) => count == 1 ? "1 pod" : $"{count} pods";
+
+    // the history, and (where it's the pod's) why it's not the container's own
+    private static string History(Sized s, InsightInput input) =>
+        $"{Span(input.Now - s.Since!.Value)} of the last {Span(s.Window)}, {Pods(s.Usage.Count)}" +
+        (s.Usage.Any(u => u.WholePod) ? " (measured for the whole pod: this cluster's runtime doesn't report containers separately)" : "");
 
     // ---------- asks for far more CPU than it uses ----------
 
@@ -99,7 +118,7 @@ public static partial class InsightAnalyzers
                 new("CPU request", ResourceMetrics.FormatCpu(request)),
                 new("used (95% of the time under)", ResourceMetrics.FormatCpu(used)),
                 new("used at its busiest (5 minutes)", s.Usage.Max(u => u.CpuPeak) is { } peak ? ResourceMetrics.FormatCpu((decimal)peak) : "?"),
-                new("history", $"{Span(input.Now - s.Since!.Value)} of the last {Span(s.Window)}, {Pods(s.Usage.Count)}"),
+                new("history", History(s, input)),
                 new("held back in all", $"{ResourceMetrics.FormatCpu((request - used) * s.Replicas)} ({s.Replicas} × {ResourceMetrics.FormatCpu(request - used)})"),
             };
             AddAutoscaler(evidence, input, s.Workload, "cpu");
@@ -140,7 +159,7 @@ public static partial class InsightAnalyzers
                 new("used at most", ResourceMetrics.FormatMemory(most)),
                 new("used (95% of the time under)", s.Usage.Max(u => u.MemoryP95) is { } p95 ? ResourceMetrics.FormatMemory((decimal)p95) : "?"),
                 new("memory limit", Quantity(s.Container, "limits", "memory") is { } limit ? ResourceMetrics.FormatMemory(limit) : "(not set)"),
-                new("history", $"{Span(input.Now - s.Since!.Value)} of the last {Span(s.Window)}, {Pods(s.Usage.Count)}"),
+                new("history", History(s, input)),
                 new("held back in all", $"{ResourceMetrics.FormatMemory((request - most) * s.Replicas)} ({s.Replicas} × {ResourceMetrics.FormatMemory(request - most)})"),
             };
             AddAutoscaler(evidence, input, s.Workload, "memory");

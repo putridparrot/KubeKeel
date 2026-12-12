@@ -158,7 +158,7 @@
                         when something about it needs a look (open it for the list, and Fix… where there's a fix).</p>
                     <table>
                         <tr><th>Tab</th><th>What it does</th></tr>
-                        <tr><td>Overview</td><td>Status and conditions, owner and related objects (a Deployment's pods, a Service's endpoints, the pods using a Secret), containers, probes, resources against usage. A Service that reaches no pods says which label differs, and the kubectl that fixes it.</td></tr>
+                        <tr><td>Overview</td><td>Status and conditions, owner and related objects (a Deployment's pods, a Service's endpoints, the pods using a Secret), containers, probes, resources against usage. A Service that reaches no pods says which label differs, and the kubectl that fixes it. A ResourceQuota shows what's used of each limit (and what it counts); a LimitRange, the defaults and bounds it gives containers, pods and claims.</td></tr>
                         <tr><td>YAML</td><td>The object; edit it and see the diff before you save. A Secret's values are masked until you reveal them (see below).</td></tr>
                         <tr><td>Events</td><td>Its events, newest first.</td></tr>
                         <tr><td>Logs</td><td>Its logs (a workload's, from all its pods). See <a href="#logs">Logs</a>.</td></tr>
@@ -212,12 +212,13 @@
                 <!-- ============================================================================================ -->
                 <section id="insights">
                     <h2>Insights and fixes</h2>
-                    <p><b>Insights</b> checks the cluster (or namespace) against 30 rules and lists what it finds, grouped by rule, most serious first:</p>
+                    <p><b>Insights</b> checks the cluster (or namespace) against 36 rules and lists what it finds, grouped by rule, most serious first:</p>
                     <ul>
                         <li><b>Health</b>: crash loops, images that won't pull, many restarts, stuck pending, unavailable replicas, failed Jobs, unbound volumes, nodes not ready or under pressure, containers killed for running out of memory.</li>
                         <li><b>Resources</b>: no memory limit, no requests, close to the memory limit, quotas nearly used up.</li>
                         <li><b>Reliability</b>: one replica, no PodDisruptionBudget, no readiness probe.</li>
                         <li><b>Security</b>: privileged containers, may run as root, privilege escalation, powerful capabilities, writable root filesystems, host namespaces and paths, unpinned images, secrets in plain environment variables, cluster-admin bindings, wildcard roles, no NetworkPolicy.</li>
+                        <li><b>Efficiency</b>: asks for far more CPU or memory than it uses, held back by its CPU limit, a volume claim nothing mounts, an autoscaler that can't measure use, a finished Job kept for good.</li>
                     </ul>
                     <p>Open a rule for <b>why it matters</b> and <b>what to do</b>; <b>why?</b> on a finding shows the values it's based on. Filter by severity,
                         category or text. <b>System namespaces</b> (kube-system and the like) are hidden by default, since add-ons there often need privileges
@@ -230,13 +231,23 @@
                         limit, a replica count), says what could go wrong, and shows the exact patch. <b>Dry run</b> has the server check it, admission policies
                         and permissions included, without saving; <b>Apply fix</b> makes it; <b>Undo</b> puts back exactly what it changed.</p>
                     <ul>
-                        <li>Changed in place, on the Deployment (or StatefulSet, CronJob...): memory limit, requests, replicas, <code>runAsNonRoot</code>, <code>allowPrivilegeEscalation: false</code>, read-only root filesystem, and a higher limit for a container killed for memory.</li>
+                        <li>Changed in place, on the Deployment (or StatefulSet, CronJob...): memory limit, requests, replicas, <code>runAsNonRoot</code>, <code>allowPrivilegeEscalation: false</code>, read-only root filesystem, a higher limit for a container killed for memory, a lower request for one that asks for far more than it uses, and a higher CPU limit for one held back by it.</li>
                         <li>New objects, opened in Apply YAML to review: a PodDisruptionBudget, a NetworkPolicy.</li>
                     </ul>
                     <figure>
                         <div class="window"><img src="img/screens/insight-fix.webp" width="3360" height="2100" loading="lazy" alt="A fix dialog with a memory limit to set and the patch it will apply"></div>
                     </figure>
                     <p>Changes that need judgement (removing privileges or host access, pinning images, moving secrets) stay as advice.</p>
+                    <h3>Requests against use</h3>
+                    <p>A request is reserved on its node whether it's used or not, so requests far above use mean paying for nodes the work doesn't need.
+                        The efficiency rules compare each Deployment, StatefulSet and DaemonSet's requests with what its pods used over the last 7 days, and
+                        how often its CPU limit held it back over the last day, from the cluster's <b>Prometheus</b> (the one the Metrics tabs use). Each
+                        finding shows the request, the use and the history behind it, and suggests a request or limit to fix it with; if an autoscaler scales
+                        the workload on that use, it says so, since a lower request then means more replicas. The footer says where the use came from, or why
+                        these rules were skipped. Where the cluster's runtime reports only whole pods (Docker Desktop), a pod's use stands for its container
+                        when it has just the one.</p>
+                    <p>When they speak up, and what they suggest, are yours to set: <b>Settings → Insights → Efficiency thresholds</b> (how much history,
+                        the headroom over use, the smallest saving worth a rollout, how much throttling counts).</p>
                     <h3>Vulnerable images</h3>
                     <p><b>Scan images</b> runs <a href="https://trivy.dev" target="_blank" rel="noopener">Trivy</a> on your machine against the images the
                         scanned pods run (by the digest they actually run), one at a time; images with critical or high vulnerabilities then show as findings,

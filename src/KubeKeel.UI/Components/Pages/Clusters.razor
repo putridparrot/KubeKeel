@@ -555,8 +555,9 @@
         GridWidths.Track("Cluster", items.Select(i => i.Context.ClusterName)),
         GridWidths.Track("Server", items.Select(i => i.Context.Server)),
         GridWidths.Track("User", items.Select(i => i.Context.UserName)),
-        // the picker's drop-down arrow needs a few characters more than its text
-        GridWidths.Track("Namespace", items.Select(i => (i.Namespace ?? AllNamespaces) + "    ")),
+        // the selected row's picker is as wide as its longest namespace, whichever is chosen; its drop-down arrow needs
+        // a few characters more than the text
+        GridWidths.Track("Namespace", items.SelectMany(i => (i.Namespaces ?? []).Append(i.Namespace ?? AllNamespaces)).Select(n => n + "    "), longest: true),
         GridWidths.Track("Protected", []),
         GridWidths.Track("From", items.Select(i => FromText(i.Context))),
         // the key icon beside the profile name
@@ -564,6 +565,15 @@
             ? null
             : "   " + (Settings.Current.SignInProfiles.GetValueOrDefault(i.Context.Name) ?? "default"))),
         "96px");   // the rename and hide/remove buttons
+
+    // sized again from the rows as they are now; only when it changes, so a column the user dragged isn't reset for nothing
+    private void FitColumns()
+    {
+        if (_list is not null && BuildGridTemplate(_list.Select(s => s.Item).ToList()) is var template && template != _gridTemplate)
+        {
+            _gridTemplate = template;
+        }
+    }
 
     // the Context column's text, as the cell shows it
     private string ContextText(KubeContext context)
@@ -717,6 +727,7 @@
             item.Namespaces = [AllNamespaces, .. list.NamesWith(item.Namespace)];
             item.NamespacesError = null;
             item.NotSignedIn = false;
+            FitColumns(); // the Namespace column, to the picker now it has its names
         }
         else
         {

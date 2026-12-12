@@ -16,6 +16,9 @@ public sealed record ContainerUsage(string Namespace, string Pod, string Contain
     public DateTimeOffset? Since { get; init; }
     public double? Periods { get; init; }
     public double? ThrottledPeriods { get; init; }
+
+    /// <summary>The whole pod's use (<see cref="Container"/> is empty): the runtime doesn't report its containers separately.</summary>
+    public bool WholePod => Container.Length == 0;
 }
 
 /// <summary>
@@ -40,15 +43,21 @@ public static class UsageHistoryReader
     /// </summary>
     public static IReadOnlyList<(string What, string Query)> Queries(string? ns, EfficiencyThresholds efficiency)
     {
-        var labels = "container!=\"\",container!=\"POD\"" + (ns is null ? "" : $",namespace=\"{PrometheusMetrics.Escape(ns)}\"");
-        const string By = "namespace,pod,container";
+        var inNamespace = ns is null ? "" : $",namespace=\"{PrometheusMetrics.Escape(ns)}\"";
+        var labels = "container!=\"\",container!=\"POD\"" + inNamespace;
+        var podLabels = PrometheusMetrics.PodCgroup + inNamespace;
         var days = $"{efficiency.HistoryDays}d";
+        var throttle = $"{efficiency.ThrottleWindowHours}h";
+
+        // per container; where the runtime reports only each pod's cgroup (Docker Desktop's cri-dockerd), the whole
+        // pod instead (no container label: ContainerUsage.WholePod), for pods with nothing per container
+        string Either(string aggregate, string inner) =>
+            $"({aggregate} by (namespace,pod,container) ({string.Format(inner, labels)})) or on(namespace,pod) ({aggregate} by (namespace,pod) ({string.Format(inner, podLabels)}))";
 
         // cores, averaged over 5 minutes, sampled every 5 minutes; working set (what the OOM killer counts), the
         // same; max by: some installs scrape a container twice (cAdvisor's and the kubelet's)
-        var cpu = $"sum by ({By}) (rate(container_cpu_usage_seconds_total{{{labels}}}[5m]))";
-        var memory = $"max by ({By}) (container_memory_working_set_bytes{{{labels}}})";
-        var throttle = $"{efficiency.ThrottleWindowHours}h";
+        var cpu = Either("sum", "rate(container_cpu_usage_seconds_total{{{0}}}[5m])");
+        var memory = Either("max", "container_memory_working_set_bytes{{{0}}}");
         return
         [
             ("cpu-p95", $"quantile_over_time(0.95, ({cpu})[{days}:5m])"),
@@ -56,8 +65,8 @@ public static class UsageHistoryReader
             ("memory-p95", $"quantile_over_time(0.95, ({memory})[{days}:5m])"),
             ("memory-peak", $"max_over_time(({memory})[{days}:5m])"),
             ("since", $"min_over_time(timestamp({memory})[{days}:1h])"),
-            ("periods", $"sum by ({By}) (increase(container_cpu_cfs_periods_total{{{labels}}}[{throttle}]))"),
-            ("throttled", $"sum by ({By}) (increase(container_cpu_cfs_throttled_periods_total{{{labels}}}[{throttle}]))"),
+            ("periods", Either("sum", $"increase(container_cpu_cfs_periods_total{{{{{{0}}}}}}[{throttle}])")),
+            ("throttled", Either("sum", $"increase(container_cpu_cfs_throttled_periods_total{{{{{{0}}}}}}[{throttle}])")),
         ];
     }
 
@@ -86,11 +95,12 @@ public static class UsageHistoryReader
         {
             foreach (var (labels, value) in answers[i])
             {
-                if (!labels.TryGetValue("namespace", out var n) || !labels.TryGetValue("pod", out var pod) || !labels.TryGetValue("container", out var container))
+                if (!labels.TryGetValue("namespace", out var n) || !labels.TryGetValue("pod", out var pod))
                 {
                     continue;
                 }
 
+                var container = labels.GetValueOrDefault("container") ?? ""; // none: the whole pod's
                 var key = (n, pod, container);
                 var usage = containers.GetValueOrDefault(key) ?? new ContainerUsage(n, pod, container);
                 containers[key] = queries[i].What switch
