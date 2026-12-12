@@ -78,7 +78,11 @@
         </button>
     }
 
-    <span class="kp-status-item kp-status-dim">@AppIdentity.DisplayName @Version</span>
+    @* a local build's version is only the project's default: not shown, rather than one that looks real *@
+    @if (!AppIdentity.IsLocalBuild)
+    {
+        <span class="kp-status-item kp-status-dim">@AppIdentity.DisplayName @Version</span>
+    }
 </footer>
 
 @code {

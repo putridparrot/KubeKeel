@@ -56,6 +56,17 @@ public static class AppIdentity
     }
 
     /// <summary>
+    /// Built on someone's machine (Debug or Release), not by a release or CI: no version was given, so
+    /// <see cref="Version"/> is only the project's default and the status bar doesn't show it.
+    /// </summary>
+    public static bool IsLocalBuild => IsLocal(System.Reflection.Assembly.GetEntryAssembly());
+
+    /// <summary>Whether an app's assembly is marked as a local build (KubeKeel.Desktop.csproj marks one built without -p:Version).</summary>
+    public static bool IsLocal(System.Reflection.Assembly? assembly) =>
+        assembly is not null && System.Reflection.CustomAttributeExtensions.GetCustomAttributes<System.Reflection.AssemblyMetadataAttribute>(assembly)
+            .Any(a => a.Key == "KubeKeel.LocalBuild" && a.Value == "true");
+
+    /// <summary>
     /// Installed from the Microsoft Store (an MSIX package): the Store keeps it up to date, so the app doesn't check
     /// GitHub for releases. Set by the desktop host at start-up.
     /// </summary>
