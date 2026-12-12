@@ -26,7 +26,8 @@ public class InsightLiveTests(ITestOutputHelper output)
         var rules = InsightRules.Load(null).Rules;
         var prometheus = new PrometheusMetrics(_ => api, _ => null);
 
-        var scan = await InsightScan.RunAsync(api, discovery, rules, ns: null, prometheus: token => prometheus.EndpointAsync(context, token));
+        var ns = Environment.GetEnvironmentVariable("KUBEKEEL_LIVE_NAMESPACE") is { Length: > 0 } only ? only : null;
+        var scan = await InsightScan.RunAsync(api, discovery, rules, ns, prometheus: token => prometheus.EndpointAsync(context, token));
         var findings = InsightEngine.Evaluate(rules, scan.Input());
 
         output.WriteLine($"{scan.Objects.Count} objects, {scan.PodMetrics.Count} pod metrics, {findings.Count} findings");
