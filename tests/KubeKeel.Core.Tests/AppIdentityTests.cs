@@ -16,4 +16,11 @@ public class AppIdentityTests
             Assert.Equal("~/.kubekeel/logs/today.log", path);
         }
     }
+
+    [Fact]
+    public void IsLocal_OnlyForAnAssemblyMarkedAsOne()
+    {
+        Assert.False(AppIdentity.IsLocal(typeof(AppIdentity).Assembly)); // not marked
+        Assert.False(AppIdentity.IsLocal(null));
+    }
 }

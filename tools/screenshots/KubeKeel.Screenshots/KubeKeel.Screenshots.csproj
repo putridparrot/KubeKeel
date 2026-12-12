@@ -10,6 +10,11 @@
     <AssemblyName>KubeKeel.Screenshots</AssemblyName>
   </PropertyGroup>
 
+  <!-- never a release: the pictures show no version (see AppIdentity.IsLocalBuild) -->
+  <ItemGroup>
+    <AssemblyMetadata Include="KubeKeel.LocalBuild" Value="true" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\KubeKeel.UI\KubeKeel.UI.csproj" />
   </ItemGroup>

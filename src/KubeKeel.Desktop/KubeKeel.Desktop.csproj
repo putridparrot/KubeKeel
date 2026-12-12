@@ -8,10 +8,17 @@
     <RootNamespace>KubeKeel.Desktop</RootNamespace>
     <AssemblyName>KubeKeel</AssemblyName>
     <ApplicationTitle>KubeKeel</ApplicationTitle>
+    <!-- releases and CI builds pass -p:Version; without one it's a build on someone's machine, and the app doesn't
+         show a version it doesn't really have (see AppIdentity.IsLocalBuild). Before <Version>, which would set it. -->
+    <LocalBuild Condition="'$(Version)' == ''">true</LocalBuild>
     <Version>0.1.0</Version>
     <!-- generated from appicon.svg by tools/icons; the build doesn't need them -->
     <ApplicationIcon Condition="Exists('appicon.ico')">appicon.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(LocalBuild)' == 'true'">
+    <AssemblyMetadata Include="KubeKeel.LocalBuild" Value="true" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- the window icon: .ico on Windows, .png elsewhere (see Program.cs) -->

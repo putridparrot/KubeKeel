@@ -16,7 +16,7 @@ internal static class Program
         // the app's own log (Settings → Copy diagnostics shows the recent part)
         var log = KubeKeel.Logging.AppLog.Configure(AppIdentity.DataFile("logs"));
         AppIdentity.IsStoreInstall = OperatingSystem.IsWindows() && StorePackage.IsPackaged();
-        log.Info("App", $"{AppIdentity.DisplayName} {AppIdentity.Version} starting on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}{(AppIdentity.IsStoreInstall ? " (Store package)" : "")}");
+        log.Info("App", $"{AppIdentity.DisplayName} {AppIdentity.Version}{(AppIdentity.IsLocalBuild ? " (local build)" : "")} starting on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}{(AppIdentity.IsStoreInstall ? " (Store package)" : "")}");
         TaskScheduler.UnobservedTaskException += (_, e) => log.Warn("App", "A background task failed unobserved", e.Exception);
 
         // Serve _content/* from the static web assets manifest when running from a build output

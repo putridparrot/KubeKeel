@@ -22,7 +22,7 @@ public static class DiagnosticsReport
         var text = new StringBuilder();
         void Line(string line = "") => text.Append(line).Append('\n');
 
-        Line($"{AppIdentity.DisplayName} {AppIdentity.Version}{(AppIdentity.IsStoreInstall ? " (Microsoft Store)" : "")}");
+        Line($"{AppIdentity.DisplayName} {AppIdentity.Version}{(AppIdentity.IsLocalBuild ? " (local build)" : "")}{(AppIdentity.IsStoreInstall ? " (Microsoft Store)" : "")}");
         Line($"OS: {RuntimeInformation.OSDescription} ({RuntimeInformation.OSArchitecture})");
         Line($".NET: {RuntimeInformation.FrameworkDescription}");
         Line($"Running for: {FormatSpan(DateTime.Now - Process.GetCurrentProcess().StartTime)}");
