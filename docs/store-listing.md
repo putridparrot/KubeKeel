@@ -27,7 +27,7 @@ change. Limits are Partner Center's.
 
 **Short description** (shown on the listing's first screen):
 
-> A fast desktop cockpit for Kubernetes: every resource live, problems and security risks explained and fixed in a click, Helm failures diagnosed, logs, shells and port-forwards.
+> A fast desktop cockpit for Kubernetes: every resource live, problems, security risks and over-sized workloads explained and fixed in a click, crashes and Helm failures diagnosed, logs, shells and port-forwards.
 
 **Description** (up to 10,000 characters):
 
@@ -37,7 +37,7 @@ change. Limits are Partner Center's.
 > Every resource your cluster serves, custom resources included, in lists that update as things change. Columns like kubectl's, CPU and memory from metrics-server, problems flagged in the row, and the kubectl command behind every view and action.
 >
 > FIND WHAT'S WRONG, AND FIX IT
-> Insights checks your cluster against 36 rules for health, resources, reliability, security and efficiency: crash loops, containers killed for running out of memory, missing limits, containers that may run as root, unpinned images, wide-open RBAC, namespaces with no NetworkPolicy, and requests far above what is used. Each finding says why it matters, what to do, and the values behind it. Where a fix can be automated safely, it's one click: previewed, checked by the server with a dry run, applied, and undoable.
+> Insights checks your cluster against 36 rules for health, resources, reliability, security and efficiency: crash loops, containers killed for running out of memory, missing limits, containers that may run as root, unpinned images, wide-open RBAC, namespaces with no NetworkPolicy, and requests far above what is used. Each finding says why it matters, what to do, and the values behind it. Where a fix can be automated safely, it's one click: previewed, checked by the server with a dry run, applied, and undoable. When a container keeps crashing, is killed for running out of memory, or a pod is stuck pending, KubeKeel works out why, with the evidence. With Prometheus in the cluster, it compares what each workload asks for with what it used over the last week, and suggests the requests and limits to set.
 >
 > WHY DID MY HELM RELEASE FAIL?
 > A failed or stuck release is explained in plain words, with the evidence: the pod that's crashing and its last log lines, a failed hook, the warning events, and a rollback to the last revision that worked.
@@ -49,13 +49,21 @@ change. Limits are Partner Center's.
 > Protect a context and KubeKeel changes nothing there until you allow it for a while. Every change it makes is kept in a change log, with what the object looked like before and how to undo it.
 >
 > AND MORE
-> Search every object by name with Ctrl+K, or run commands from it. Apply YAML with server-side apply and dry runs, starting from templates that ask for their values. Light and dark themes. Add your own Insights rules, templates and diagnostics recipes as YAML files.
+> Search every object by name with Ctrl+K, or run commands from it. Apply YAML with server-side apply and dry runs, starting from templates that ask for their values. Light and dark themes. Write and test your own Insights rules in the app, and add templates and diagnostics recipes as YAML files.
 >
 > KubeKeel is open source (MIT). It collects nothing about you and talks only to your clusters.
 
-**What's new in this version**:
+**What's new in this version** (up to 1,500 characters; 1.2.0):
 
-> First release in the Microsoft Store.
+> • Efficiency insights: with Prometheus in the cluster, KubeKeel compares each workload's CPU and memory requests with what it used over the last week, spots CPU held back by its limit, and suggests new values to apply in one click. It also finds volume claims nothing mounts, autoscalers that can't measure use, and finished Jobs left behind. The thresholds are in Settings.
+> • Find out why a container keeps crashing, why it was killed for running out of memory (with its memory history), and why a pod is stuck pending.
+> • View, copy, edit and test Insights rules in the app. Each group of findings now names the workloads in it.
+> • ResourceQuota and LimitRange details on screen: what's used against each limit, and the defaults pods get.
+> • Clusters show sign-in failures, and the namespace picker fits its column.
+> • The window comes back on screen if it was last on a monitor that's no longer there.
+> • Security update: ASP.NET Core 10.0.16 (CVE-2026-136568).
+
+(1.0.0 said "First release in the Microsoft Store.")
 
 **Product features** (up to 20, 200 characters each):
 
@@ -69,6 +77,8 @@ change. Limits are Partner Center's.
 8. Protected contexts and a change log with undo, for working safely on production
 9. The kubectl command behind every view and action
 10. Search everything and run commands with Ctrl+K
+11. Works out why a container crashes, runs out of memory, or a pod is stuck pending
+12. Right-sizing with Prometheus: requests and limits compared with a week of real use, and new values suggested
 
 **Keywords** (up to 7): Kubernetes, kubectl, k8s, Helm, DevOps, cluster, containers
 
