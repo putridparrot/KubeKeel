@@ -83,8 +83,36 @@ change. Limits are Partner Center's.
 **Keywords** (up to 7): Kubernetes, kubectl, k8s, Helm, DevOps, cluster, containers
 
 **Screenshots** (at least one; 1366×768 or larger): from `website/img/screens`. Partner Center takes PNG or JPG, so
-convert the `.webp` files. Suggested order: overview, insights, insight-fix, helm-why, logs, diagnostics,
-deployments, changes.
+convert the `.webp` files. In this order, with these captions (up to 200 characters each), so the problem-finding
+comes first:
+
+| # | Screenshot | Caption |
+|---|---|---|
+| 1 | overview | A namespace at a glance: pods needing attention, workloads not ready, capacity and the latest warnings |
+| 2 | insights | Insights checks 36 rules, grouped by rule, and names the workloads each one found |
+| 3 | insight-fix | One-click fixes: see the change first, dry-run it on the server, apply it, undo it |
+| 4 | helm-why | Why a Helm release failed, with the evidence and a rollback to the last good revision |
+| 5 | logs | Logs from every matching pod, merged, with levels, stack traces and JSON fields |
+| 6 | diagnostics | Dumps, traces and counters from running .NET, Java and Python apps, without a restart |
+| 7 | deployments | Every resource live, with kubectl-style columns and problems flagged in the row |
+| 8 | changes | Every change KubeKeel makes is logged, with what it looked like before and how to undo it |
+
+To convert them on Windows (no extra tools; Windows decodes WebP itself), into `dist/store-screenshots`, numbered in
+that order:
+
+```
+powershell.exe -NoProfile -STA -Command {
+  Add-Type -AssemblyName PresentationCore
+  $names = 'overview','insights','insight-fix','helm-why','logs','diagnostics','deployments','changes'
+  New-Item -ItemType Directory -Force dist/store-screenshots | Out-Null
+  for ($i = 0; $i -lt $names.Count; $i++) {
+    $in = [IO.File]::OpenRead((Resolve-Path "website/img/screens/$($names[$i]).webp"))
+    $frame = [Windows.Media.Imaging.BitmapDecoder]::Create($in, 'PreservePixelFormat', 'OnLoad').Frames[0]; $in.Close()
+    $png = New-Object Windows.Media.Imaging.PngBitmapEncoder; $png.Frames.Add($frame)
+    $out = [IO.File]::Create("$PWD/dist/store-screenshots/{0:D2}-$($names[$i]).png" -f ($i + 1)); $png.Save($out); $out.Close()
+  }
+}
+```
 
 **Copyright**: © 2026 mtbsoftware. Open source under the MIT licence.
 
