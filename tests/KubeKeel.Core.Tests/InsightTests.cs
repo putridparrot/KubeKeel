@@ -198,6 +198,23 @@ public class InsightTests
     }
 
     [Fact]
+    public void Affected_NamesEachObjectOnce_ThenCountsTheRest()
+    {
+        var names = new[] { "web", "api", "jobs", "cache" };
+        var objects = names.SelectMany(ns => new[]
+        {
+            Obj($$$"""{"kind":"Namespace","metadata":{"name":"{{{ns}}}"}}"""),
+            Obj($$$"""{"kind":"Pod","metadata":{"name":"p","namespace":"{{{ns}}}"}}"""),
+        });
+        var findings = Run("no-network-policy", [.. objects]).OrderBy(f => Array.IndexOf(names, f.Object.Name)).ToList();
+
+        Assert.Equal("web, api, jobs +1 more", InsightScan.Affected(findings));
+        Assert.Equal("web, api, jobs, cache", InsightScan.Affected([.. findings, .. findings], int.MaxValue)); // a finding per container repeats it
+        Assert.Equal("web", InsightScan.Affected(findings.Take(1)));
+        Assert.Equal("", InsightScan.Affected([]));
+    }
+
+    [Fact]
     public void UserRules_AreAdded_Replace_OrTurnOffBuiltIns_AndBadOnesAreReported()
     {
         using var temp = new TempKubeConfig();

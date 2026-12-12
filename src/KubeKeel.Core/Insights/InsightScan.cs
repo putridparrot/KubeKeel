@@ -186,4 +186,14 @@ public static class InsightScan
     public static bool IsSystemNamespace(string? ns) =>
         ns is not null && (ns.StartsWith("kube-", StringComparison.Ordinal) || ns.EndsWith("-system", StringComparison.Ordinal)
                            || ns is "tigera-operator" or "local-path-storage");
+
+    /// <summary>
+    /// The objects a group of findings is about, for its heading ("web, api +2 more"), so the workloads show without
+    /// opening it. Each object once (a finding per container repeats it), in the order given; past <paramref name="max"/>, a count.
+    /// </summary>
+    public static string Affected(IEnumerable<InsightFinding> findings, int max = 3)
+    {
+        var names = findings.Select(f => f.Object.Name).Distinct(StringComparer.Ordinal).ToList();
+        return names.Count <= max ? string.Join(", ", names) : $"{string.Join(", ", names.Take(max))} +{names.Count - max} more";
+    }
 }
