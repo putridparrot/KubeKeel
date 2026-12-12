@@ -1,7 +1,7 @@
 # Insights rules
 
 **Insights** (in the header, or Ctrl+K → Insights) checks the cluster, or the current namespace, against a set of
-rules. It reports what's broken now, what's risky, and what's insecure, with **why it matters**, **what to do**,
+rules. It reports what's broken now, what's risky, what's insecure, and what's paid for but not used, with **why it matters**, **what to do**,
 and the **values each finding is based on**. The details panel shows the same insights for the object you've
 selected, from the rules that can judge it on its own.
 
@@ -17,12 +17,59 @@ rule of yours asks for them. Findings in `kube-system` and other `*-system` name
 | Resources | no memory limit; no CPU or memory request; close to its memory limit (needs metrics-server); quota nearly used up |
 | Reliability | only one replica; no PodDisruptionBudget; no readiness probe |
 | Security | privileged; may run as root; privilege escalation allowed; powerful capabilities; writable root filesystem; shares the node's namespaces; mounts a path from the node; image not pinned; secret in a plain environment variable; cluster admin granted; role allows everything; no NetworkPolicy |
+| Efficiency | asks for far more CPU than it uses, or far more memory (both need Prometheus); held back by its CPU limit (needs Prometheus); volume claim nothing mounts; autoscaler can't measure use; finished Job kept |
 
 They're YAML too (`src/KubeKeel.Core/Insights/Rules`). A few that look across objects (is there a
 PodDisruptionBudget for this Deployment? a NetworkPolicy in this namespace?) or use metrics run in code, but their
 title, severity, why and fix are still in the YAML.
 
 To stop checking one, press **Turn off this rule** under it (turn it back on at the bottom of the page).
+
+### Requests against use
+
+A request is reserved on its node whether it's used or not, so requests far above use mean paying for more nodes
+than the work needs. Requests can't be judged from one reading of metrics-server, so these rules use the cluster's
+**Prometheus** (the one the Metrics tabs find, or the one set in *Settings → Prometheus, per cluster*). A scan asks
+it a few questions for the whole cluster or namespace (not one per pod): each container's CPU and memory over the
+last 7 days, and how often it was throttled over the last day. The footer of the page says where that came from, or
+why the rules were skipped (no Prometheus, or no permission to proxy to it).
+
+A Deployment, StatefulSet or DaemonSet is judged on every pod it ran in those 7 days (by their names, so a rollout
+doesn't wipe its history), with a day of history at least, and reported once, on the workload:
+
+- **Asks for far more CPU than it uses**: the request is at least twice the 95th percentile of its use plus a
+  quarter, and lowering it would give back 100m or more per replica. The fix suggests that figure.
+- **Asks for far more memory than it uses**: the same against the most it ever used plus a fifth (memory can't be
+  taken back without killing the container), giving back 128Mi or more.
+- **Held back by its CPU limit**: its pods running now were throttled in a quarter or more of the time they ran.
+  The fix suggests a limit half as much again (or a quarter above its busiest, if more).
+
+Each finding shows the request, the use, the history it's based on and the CPU or memory held back across its
+replicas. If an autoscaler scales the workload on that resource's use, the finding says so: an autoscaler measures
+use against the request, so a lower request means more replicas unless its target changes too. Workloads run by an
+operator, which would put its requests back, aren't judged.
+
+Some runtimes report use only for each pod as a whole, not per container (Docker Desktop's, for one). There a pod's
+use stands for its container when it has just the one, and the finding's history says it was measured for the whole
+pod; a pod of several containers can't be split between them, so it isn't judged. Jobs, CronJobs and pods without a
+controller aren't judged either.
+
+The figures above are the defaults. Change them in **Settings → Insights → Efficiency thresholds** (or *Reset to
+defaults*); Insights applies them straight away, and asks Prometheus again only if the history or throttling window
+changed. They're saved in `settings.json` under `Efficiency`:
+
+| Setting | Default | |
+|---|---|---|
+| `HistoryDays` | 7 | how far back use is read (1–30) |
+| `MinimumHistoryHours` | 24 | less history than this and a workload isn't judged |
+| `CpuHeadroomPercent` | 25 | a suggested CPU request: the 95th percentile of use plus this |
+| `MemoryHeadroomPercent` | 20 | a suggested memory request: the most used plus this |
+| `MinimumReductionPercent` | 50 | reported only if the suggested request is at least this much lower |
+| `MinimumCpuSavingMillicores` | 100 | ...and gives back at least this much CPU per replica |
+| `MinimumMemorySavingMi` | 128 | ...and at least this much memory (MiB) per replica |
+| `ThrottledPercent` | 25 | throttled in this share of the time it runs, or more |
+| `ThrottleWindowHours` | 24 | how far back throttling is read (1–168) |
+| `ThrottleLimitIncreasePercent` | 50 | a throttled container's suggested CPU limit: its limit plus this (or its busiest plus the CPU headroom, if more) |
 
 ### Why was it killed for memory?
 
@@ -131,7 +178,7 @@ Your own rules show *Edit* there instead, which opens their file. A few built-in
 rules:
   - id: team-label
     title: No team label
-    category: reliability          # health, resources, reliability or security
+    category: reliability          # health, resources, reliability, security or efficiency
     severity: warning              # info, warning or critical
     kinds: [ Deployment, StatefulSet ]
     when:
@@ -191,7 +238,8 @@ A rule can carry an `autofix:`, shown as **Fix…** beside each finding (and **F
 change to every one). Nothing changes until you've seen the exact patch and pressed Apply; **Dry run** first asks the
 server to check it (validation, admission webhooks, your permissions) without saving anything.
 
-The built-in fixes are the ones safe to automate: set a memory limit or requests (you pick the values), run more
+The built-in fixes are the ones safe to automate: set a memory limit or requests (you pick the values), lower an
+over-sized request or raise a throttling CPU limit (suggested from its use, which you can change), run more
 replicas, `runAsNonRoot`, `allowPrivilegeEscalation: false`, a read-only root filesystem, and (opened in Apply YAML
 to review, since they're new objects) a PodDisruptionBudget or a NetworkPolicy. Changes that need judgement, such as
 removing privileges or host access, stay as advice.

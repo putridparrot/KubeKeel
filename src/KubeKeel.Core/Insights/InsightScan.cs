@@ -13,7 +13,25 @@ public sealed record InsightScanResult(
     IReadOnlyDictionary<string, ResourceType> Types,
     IReadOnlyDictionary<string, KubeObject> PodMetrics,
     IReadOnlyList<(string Kind, string Problem)> Problems,
-    DateTimeOffset At);
+    DateTimeOffset At)
+{
+    /// <summary>Use over the last days, when a rule needed it and Prometheus answered.</summary>
+    public UsageHistory? Usage { get; init; }
+
+    /// <summary>Why there's no <see cref="Usage"/> when a rule needed it (no Prometheus, or it couldn't be read).</summary>
+    public string? UsageProblem { get; init; }
+
+    /// <summary>What the rules look at, from this scan (and the image scans run so far).</summary>
+    public InsightInput Input(Func<string, KubeKeel.Security.ImageScan?>? imageScans = null, EfficiencyThresholds? efficiency = null) =>
+        new(Objects, At) { PodMetrics = PodMetrics, Usage = Usage, ImageScans = imageScans ?? (_ => null), Efficiency = efficiency ?? new() };
+
+    /// <summary>
+    /// Whether the use was read over the windows these thresholds ask for; if not (changed in Settings since), a new
+    /// scan is needed rather than evaluating again. True when there's no use to compare (none was needed or found).
+    /// </summary>
+    public bool UsageCovers(EfficiencyThresholds efficiency) =>
+        Usage is null || (Usage.Window == efficiency.History && Usage.ThrottleWindow == efficiency.ThrottleWindow);
+}
 
 /// <summary>Lists what a set of rules needs, once: insights are a snapshot, not a watch.</summary>
 public static class InsightScan
@@ -37,9 +55,22 @@ public static class InsightScan
             .FirstOrDefault();
     }
 
+    /// <summary>Whether a rule compares what's asked for with what's used, so a scan reads use over time too.</summary>
+    public static bool NeedsHistory(IEnumerable<InsightRule> rules) => rules.Any(r => r.Analyzer is { } a && InsightAnalyzers.Get(a).NeedsHistory);
+
+    /// <param name="prometheus">Finds the cluster's Prometheus (null for none); asked only when a rule needs use over time.</param>
+    /// <param name="efficiency">How far back to read that use (the defaults if not given).</param>
     public static async Task<InsightScanResult> RunAsync(IKubeApi api, DiscoveryResult discovery, IEnumerable<InsightRule> rules, string? ns,
-        IProgress<string>? progress = null, DateTimeOffset? now = null, CancellationToken cancellationToken = default)
+        IProgress<string>? progress = null, DateTimeOffset? now = null, CancellationToken cancellationToken = default,
+        Func<CancellationToken, Task<PrometheusEndpoint?>>? prometheus = null, EfficiencyThresholds? efficiency = null)
     {
+        rules = rules.ToList();
+        var at = now ?? DateTimeOffset.UtcNow;
+
+        // alongside the listing
+        var history = NeedsHistory(rules)
+            ? HistoryAsync(api, prometheus, ns, at, efficiency ?? new EfficiencyThresholds(), cancellationToken)
+            : Task.FromResult<(UsageHistory?, string?)>((null, null));
         var kinds = KindsFor(rules);
         var types = new Dictionary<string, ResourceType>();
         var problems = new List<(string, string)>();
@@ -89,7 +120,36 @@ public static class InsightScan
             }
         }
 
-        return new InsightScanResult(objects, types, metrics, problems.OrderBy(p => p.Item1).ToList(), now ?? DateTimeOffset.UtcNow);
+        if (!history.IsCompleted)
+        {
+            progress?.Report("Reading use over the last days from Prometheus…");
+        }
+
+        var (usage, usageProblem) = await history;
+        return new InsightScanResult(objects, types, metrics, problems.OrderBy(p => p.Item1).ToList(), at) { Usage = usage, UsageProblem = usageProblem };
+    }
+
+    // no Prometheus isn't an error: the rules that need it say nothing, and the page says why
+    private static async Task<(UsageHistory?, string?)> HistoryAsync(IKubeApi api, Func<CancellationToken, Task<PrometheusEndpoint?>>? prometheus, string? ns,
+        DateTimeOffset now, EfficiencyThresholds efficiency, CancellationToken cancellationToken)
+    {
+        PrometheusEndpoint? endpoint;
+        try
+        {
+            endpoint = prometheus is null ? null : await prometheus(cancellationToken);
+        }
+        catch (Exception e) when (!cancellationToken.IsCancellationRequested)
+        {
+            return (null, $"Prometheus couldn't be found: {e.Message}");
+        }
+
+        if (endpoint is null)
+        {
+            return (null, "no Prometheus was found in this cluster");
+        }
+
+        var (history, problem) = await UsageHistoryReader.ReadAsync(api, endpoint, ns, now, efficiency, cancellationToken);
+        return (history, problem is null ? null : $"Prometheus {problem}");
     }
 
     private static async Task<(List<KubeObject> Items, string? Problem)> ListAsync(IKubeApi api, ResourceType type, string? ns, CancellationToken cancellationToken)

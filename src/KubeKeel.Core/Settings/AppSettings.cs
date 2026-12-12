@@ -1,5 +1,6 @@
 using System.Text.Json;
 using KubeKeel.Clusters;
+using KubeKeel.Insights;
 using System.Text.Json.Serialization;
 
 namespace KubeKeel.Settings;
@@ -143,6 +144,13 @@ public sealed record AppSettings
     /// <summary>Insights shows findings in kube-system and other system namespaces (add-ons there often need privileges by design).</summary>
     public bool InsightsIncludeSystem { get; init; }
 
+    /// <summary>When the efficiency rules (requests against use, throttling) speak up, and what they suggest.</summary>
+    public EfficiencyThresholds Efficiency { get; init; } = new();
+
+    /// <summary><see cref="Efficiency"/> as used: within range (the file may be hand-edited, or say null).</summary>
+    [JsonIgnore]
+    public EfficiencyThresholds EfficiencyInEffect => (Efficiency ?? new EfficiencyThresholds()).Normalized();
+
     /// <summary>The choices offered for <see cref="SecretHideSeconds"/> (0: never).</summary>
     public static readonly IReadOnlyList<int> SecretHideChoices = [0, 15, 30, 60, 300];
 
@@ -180,6 +188,7 @@ public sealed record AppSettings
         DebugImage == other.DebugImage &&
         DebugImageCustom == other.DebugImageCustom &&
         InsightsIncludeSystem == other.InsightsIncludeSystem &&
+        Equals(Efficiency, other.Efficiency) &&
         SecretHideSeconds == other.SecretHideSeconds &&
         HideSecretsOnBlur == other.HideSecretsOnBlur &&
         ClearCopiedSecrets == other.ClearCopiedSecrets &&

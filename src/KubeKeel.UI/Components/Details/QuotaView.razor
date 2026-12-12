@@ -1,0 +1,145 @@
+@* A ResourceQuota's use against its limits (and what it counts), or a LimitRange's defaults and bounds: what's otherwise only in the YAML. *@
+@if (Item.Kind == "ResourceQuota")
+{
+    <section>
+        <h4>Usage</h4>
+        @if (_quota.Count == 0)
+        {
+            <div class="quota-note">It sets no limits.</div>
+        }
+        else
+        {
+            <table class="mini quota-usage">
+                <thead>
+                    <tr><th>Resource</th><th>Used</th><th>Limit</th><th class="quota-bar-head"></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var line in _quota)
+                    {
+                        var level = line.Level.ToString().ToLowerInvariant();
+                        <tr class="quota-@level">
+                            <td title="@line.Resource">@line.Name @if (line.Name != line.Resource) { <code class="quota-key">@line.Resource</code> }</td>
+                            <td>@(line.Used ?? "—")</td>
+                            <td>@line.Hard</td>
+                            <td><div class="quota-bar-cell">
+                                @if (line.Share is { } share)
+                                {
+                                    <div class="quota-bar" role="img" aria-label="@Percent(share) used">
+                                        <div class="quota-fill" style="width: @Width(share)"></div>
+                                    </div>
+                                    <span class="quota-percent">@Percent(share)</span>
+                                }
+                            </div></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            @if (_quota.Any(l => l.Level == QuotaLevel.Full))
+            {
+                <div class="quota-note quota-full-note">⚠ Used up: new pods (and scale-ups and rollouts, which start new pods first) that need it are refused.</div>
+            }
+            @if (_quota.All(l => l.Used is null))
+            {
+                <div class="quota-note">Not counted yet: the API server fills in what's used shortly after a quota is created.</div>
+            }
+        }
+    </section>
+
+    @if (_scopes.Count > 0)
+    {
+        <section>
+            <h4>Counts only</h4>
+            <ul class="quota-scopes">
+                @foreach (var scope in _scopes)
+                {
+                    <li>@scope</li>
+                }
+            </ul>
+        </section>
+    }
+}
+else
+{
+    <section>
+        <h4>Limits</h4>
+        @if (_limits.Count == 0)
+        {
+            <div class="quota-note">It sets no defaults or bounds.</div>
+        }
+        else
+        {
+            <table class="mini quota-limits">
+                <thead>
+                    <tr>
+                        <th>For each</th><th>Resource</th>
+                        <th title="Given to a container that doesn't set its own request">Default request</th>
+                        <th title="Given to a container that doesn't set its own limit">Default limit</th>
+                        <th>Min</th><th>Max</th>
+                        <th title="The most a limit may be, as a multiple of the request">Max limit ÷ request</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var line in _limits)
+                    {
+                        <tr>
+                            <td>@line.Type</td>
+                            <td>@line.Resource</td>
+                            <td>@(line.DefaultRequest ?? "—")</td>
+                            <td>@(line.Default ?? "—")</td>
+                            <td>@(line.Min ?? "—")</td>
+                            <td>@(line.Max ?? "—")</td>
+                            <td>@(line.MaxRatio ?? "—")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            <div class="quota-note">Defaults are filled in when a pod is created, and bounds checked then: pods already running aren't changed.</div>
+        }
+    </section>
+}
+
+<style>
+    .quota-usage td, .quota-limits td { white-space: nowrap; }
+    .quota-usage td:first-child { white-space: normal; }
+    .quota-key { margin-left: 6px; font-size: 11px; color: var(--neutral-foreground-hint); }
+    .quota-bar-head { width: 140px; }
+    .quota-bar-cell { display: flex; align-items: center; gap: 6px; }
+    .quota-bar { flex: 1; min-width: 60px; height: 6px; border-radius: 3px; background: var(--neutral-fill-secondary-rest, var(--neutral-stroke-divider-rest)); overflow: hidden; }
+    .quota-fill { height: 100%; background: var(--accent-fill-rest); }
+    .quota-percent { font-size: 12px; min-width: 36px; text-align: right; color: var(--neutral-foreground-hint); }
+    .quota-near .quota-fill { background: var(--kp-warn); }
+    .quota-full .quota-fill { background: var(--kp-bad); }
+    .quota-near .quota-percent, .quota-near td:nth-child(2) { color: var(--kp-warn); font-weight: 600; }
+    .quota-full .quota-percent, .quota-full td:nth-child(2) { color: var(--kp-bad); font-weight: 600; }
+    .quota-note { font-size: 12px; color: var(--neutral-foreground-hint); margin-top: 4px; }
+    .quota-full-note { color: var(--kp-bad); }
+    .quota-scopes { margin: 0; padding-left: 18px; font-size: 13px; }
+</style>
+
+@code {
+    /// <summary>A ResourceQuota or a LimitRange.</summary>
+    [Parameter, EditorRequired] public KubeObject Item { get; set; } = default!;
+
+    private IReadOnlyList<QuotaUsage> _quota = [];
+    private IReadOnlyList<string> _scopes = [];
+    private IReadOnlyList<LimitLine> _limits = [];
+
+    // read again as the object changes (the drawer's item is live)
+    protected override void OnParametersSet()
+    {
+        if (Item.Kind == "ResourceQuota")
+        {
+            _quota = Quotas.Lines(Item);
+            _scopes = Quotas.Scopes(Item);
+        }
+        else
+        {
+            _limits = Quotas.Limits(Item);
+        }
+    }
+
+    private static string Percent(decimal share) => $"{Math.Round(share * 100, MidpointRounding.AwayFromZero):0}%";
+
+    // the bar stops at full, however far over
+    private static string Width(decimal share) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{Math.Min(share, 1) * 100:0.#}%");
+}

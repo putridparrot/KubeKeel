@@ -5,6 +5,7 @@
 @inject IClusterManager ClusterManager
 @inject ISettingsService Settings
 @inject KubeKeel.Security.ImageScanner Scanner
+@inject KubeKeel.Metrics.PrometheusMetrics Prometheus
 @using KubeKeel.Insights
 @implements IDisposable
 
@@ -323,8 +324,9 @@
         {
             // just the kinds this rule needs, so it's quick: a snapshot of the cluster now, as Insights takes it
             var discovery = await Discovery.GetAsync(context, cancellationToken: cts.Token);
-            var scan = await Task.Run(() => InsightScan.RunAsync(ClusterManager.GetConnection(context).Api, discovery, rules, ns, cancellationToken: cts.Token), cts.Token);
-            var input = new InsightInput(scan.Objects, scan.At) { PodMetrics = scan.PodMetrics, ImageScans = Scanner.Last };
+            var scan = await Task.Run(() => InsightScan.RunAsync(ClusterManager.GetConnection(context).Api, discovery, rules, ns, cancellationToken: cts.Token,
+                prometheus: token => Prometheus.EndpointAsync(context, token), efficiency: Settings.Current.EfficiencyInEffect), cts.Token);
+            var input = scan.Input(Scanner.Last, Settings.Current.EfficiencyInEffect);
             var all = InsightEngine.Evaluate(rules, input);
 
             // as the Insights page shows them: system namespaces only if asked for in Settings
@@ -333,7 +335,8 @@
                 .OrderBy(f => f.Object.Namespace).ThenBy(f => f.Object.Name).ThenBy(f => f.Part).ToList();
 
             _test = new TestResult(shown, all.Count - shown.Count, scan.Objects.Count,
-                ns is null ? $"{context}, all namespaces" : $"{context}, namespace {ns}", scan.At, scan.Problems);
+                ns is null ? $"{context}, all namespaces" : $"{context}, namespace {ns}", scan.At,
+                scan.UsageProblem is { } usageProblem ? [.. scan.Problems, ("use over time", usageProblem)] : scan.Problems);
             _testError = null;
             _testStale = false;
         }

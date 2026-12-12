@@ -1,0 +1,150 @@
+# What's paid for but not used: requests far above use, limits that hold an app back, and storage and Jobs kept for nothing.
+# The right-sizing rules need Prometheus (its use over the last days); the rest only read the objects.
+rules:
+  - id: over-requested-cpu
+    title: Asks for far more CPU than it uses
+    category: efficiency
+    severity: info
+    target: podSpec
+    analyzer: over-requested-cpu
+    message: (from the analyzer)
+    why: >-
+      A request is reserved on its node whether it's used or not: the scheduler won't place other pods in it, so
+      the cluster needs more nodes than the work does. This asks for far more than it uses 95% of the time (by
+      default at least twice, over the last 7 days, from Prometheus; the thresholds are in Settings → Insights).
+    fix: >-
+      Lower the request to a little above what it normally uses (suggested: that 95th percentile plus 25%, by default).
+      Look at its Metrics tab first for a weekly or monthly peak older than the history. If an autoscaler scales it
+      on CPU use, it measures use against the request, so lower its target too or it will run more replicas.
+    autofix:
+      title: Lower the CPU request
+      ask:
+        - name: cpu
+          label: CPU request (suggested from its use over the last days)
+          default: 100m
+      patch: |
+        containers:
+          - name: "{name}"
+            resources:
+              requests:
+                cpu: "{{cpu}}"
+      warning: >-
+        Its pods restart with the new request (a rollout). With less reserved, a busy node may give it less CPU when
+        it needs more than usual.
+
+  - id: over-requested-memory
+    title: Asks for far more memory than it uses
+    category: efficiency
+    severity: info
+    target: podSpec
+    analyzer: over-requested-memory
+    message: (from the analyzer)
+    why: >-
+      A request is reserved on its node whether it's used or not, so the cluster needs more nodes than the work
+      does. This asks for far more than the most it has used (by default at least twice, over the last 7 days,
+      from Prometheus; the thresholds are in Settings → Insights).
+    fix: >-
+      Lower the request to a little above the most it uses (suggested: that plus 20%, by default), and leave the
+      limit where it is. Memory can't be taken back without killing the container, so don't go below what it uses at
+      its busiest, and check its Metrics tab for a peak older than the history (a monthly batch, a cache warming up).
+    autofix:
+      title: Lower the memory request
+      ask:
+        - name: memory
+          label: Memory request (suggested from the most it used over the last days)
+          default: 256Mi
+      patch: |
+        containers:
+          - name: "{name}"
+            resources:
+              requests:
+                memory: "{{memory}}"
+      warning: >-
+        Its pods restart with the new request (a rollout). Using more than its request makes a pod one of the first
+        evicted when its node runs short of memory, and with a request below its limit it's no longer Guaranteed.
+
+  - id: cpu-throttled
+    title: Held back by its CPU limit
+    category: efficiency
+    severity: warning
+    target: podSpec
+    analyzer: cpu-throttled
+    message: (from the analyzer)
+    why: >-
+      When a container wants more CPU than its limit, the kernel pauses it until the next period (throttling), even
+      on a node with CPU to spare. It's slower than it needs to be: longer responses, timeouts, failed health
+      checks. This was throttled in a quarter or more of the time it ran over the last day, by default (from
+      Prometheus; the thresholds are in Settings → Insights).
+    fix: >-
+      Raise the CPU limit (suggested by default: half as much again, or the CPU headroom above its busiest), or remove it and rely on
+      the request, which still shares a busy node's CPU fairly. A runtime that sizes its thread pools from the
+      CPUs it sees (Java, .NET, Go) may also need telling how many to use.
+    autofix:
+      title: Raise the CPU limit
+      ask:
+        - name: cpu
+          label: CPU limit (suggested from its limit and its use)
+          default: "1"
+      patch: |
+        containers:
+          - name: "{name}"
+            resources:
+              limits:
+                cpu: "{{cpu}}"
+      warning: Its pods restart with the new limit (a rollout). A namespace's ResourceQuota or LimitRange may cap the limits it allows.
+
+  - id: unused-volume-claim
+    title: Volume claim nothing mounts
+    category: efficiency
+    severity: info
+    analyzer: unused-volume-claim
+    message: (from the analyzer)
+    why: >-
+      A bound claim keeps its volume, and usually a cloud disk that's billed, whether anything uses it or not. No
+      pod mounts this one, and no workload's template (a Deployment scaled to zero, a CronJob between runs) names
+      it. A StatefulSet scaled down keeps its higher replicas' claims in case it scales back up.
+    fix: >-
+      If its data isn't needed, delete the claim. What happens to the volume then depends on its
+      PersistentVolume's reclaim policy: Delete removes the disk and its data, Retain keeps them. Something other
+      than a pod may use it (a backup tool, an operator that mounts it on demand): check before deleting.
+
+  - id: autoscaler-without-requests
+    title: Autoscaler can't measure use
+    category: efficiency
+    severity: warning
+    analyzer: autoscaler-without-requests
+    message: (from the analyzer)
+    why: >-
+      A HorizontalPodAutoscaler scaling on CPU or memory use works it out as a share of the pods' requests. With a
+      container that has no request it can't, so it doesn't scale at all: it stays at its current replicas under
+      any load (its ScalingActive condition says why).
+    fix: >-
+      Set the request on every container of the workload it scales (the "No CPU or memory request" finding on it
+      has a one-click fix), or scale on an AverageValue target, which doesn't need one.
+
+  - id: finished-job-kept
+    title: Finished Job kept
+    category: efficiency
+    severity: info
+    kinds: [ Job ]
+    when:
+      - path: spec.ttlSecondsAfterFinished
+        exists: false
+      - path: metadata.ownerReferences
+        exists: false
+      - any:
+          - path: status.completionTime
+            olderThan: 1d
+          - path: "status.conditions[?(@.type=='Failed')].lastTransitionTime"
+            olderThan: 1d
+    show: [ status.succeeded, status.failed ]
+    message: Finished over a day ago, and kept (with its pods) until someone deletes it
+    why: >-
+      A Job and its pods stay after it finishes unless it sets ttlSecondsAfterFinished. They hold no CPU or memory,
+      but they pile up: more for the API server and etcd to keep and every list to read, and clutter that hides the
+      Jobs that matter. A CronJob's Jobs are trimmed by its history limits, so those aren't listed here.
+    fix: |
+      Delete it once its logs aren't needed, and set a TTL where Jobs like it are made (the manifest, chart or
+      pipeline) so later ones go by themselves:
+        spec:
+          ttlSecondsAfterFinished: 86400   # a day after it finishes

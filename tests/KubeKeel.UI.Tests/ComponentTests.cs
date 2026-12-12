@@ -225,6 +225,7 @@ public class InsightRuleDialogTests : UiTest
     {
         Services.AddSingleton<ThemeState>(); // the YAML editor's
         Services.AddSingleton<IApiDiscovery>(new FixedDiscovery(new DiscoveryResult([Deployments], [])));
+        Services.AddSingleton(new KubeKeel.Metrics.PrometheusMetrics(_ => Api, _ => null)); // looked for only by rules on use over time
         UseCluster();
 
         // one Deployment whose container has no memory limit; every other kind lists empty
@@ -519,5 +520,84 @@ public class PendingDiagnosisDialogTests : UiTest
         Assert.Contains("not scheduled to a node", cut.Find(".dx-meta").TextContent);
         Assert.Contains("the most free on any node: 1Gi on docker-desktop", cut.Markup);
         Assert.Empty(Api.Patches);
+    }
+}
+
+public class SettingsPageTests : UiTest
+{
+    public SettingsPageTests()
+    {
+        Services.AddSingleton<ITerminalLauncher, NoTerminals>();
+        Services.AddSingleton(new KubeKeel.Metrics.PrometheusMetrics(_ => Api, _ => null));
+        UseCluster();
+    }
+
+    private IRenderedComponent<SettingsPage> Insights()
+    {
+        Services.GetRequiredService<NavigationManager>().NavigateTo("/settings?section=insights");
+        return Render<SettingsPage>();
+    }
+
+    [Fact]
+    public void EfficiencyThresholds_AreSaved_KeptInRange_AndReset()
+    {
+        var page = Insights();
+
+        page.Find("#kp-efficiency-history").Change("14");
+        Assert.Equal(14, Settings.Current.EfficiencyInEffect.HistoryDays);
+
+        page.Find("#kp-efficiency-throttled").Change("500"); // over 100%
+        Assert.Equal(100, Settings.Current.EfficiencyInEffect.ThrottledPercent);
+
+        page.Find("#kp-efficiency-history").Change("not a number"); // ignored
+        Assert.Equal(14, Settings.Current.EfficiencyInEffect.HistoryDays);
+
+        page.FindAll("fluent-button").Single(b => b.TextContent.Contains("Reset to defaults")).Click();
+        Assert.Equal(new KubeKeel.Insights.EfficiencyThresholds(), Settings.Current.EfficiencyInEffect);
+    }
+
+    private sealed class NoTerminals : ITerminalLauncher
+    {
+        public IReadOnlyList<(string Value, string Label)> Choices => [("auto", "Automatic")];
+
+        public void Open(IReadOnlyDictionary<string, string> environment, string title, string banner, string terminal = "auto",
+            string? customCommand = null, string? run = null)
+        {
+        }
+    }
+}
+
+public class QuotaViewTests : UiTest
+{
+    private static KubeObject Obj(string json) => new(JsonDocument.Parse(json).RootElement.Clone(), apiVersion: "v1");
+
+    [Fact]
+    public void AQuota_ShowsUseAgainstEachLimit_FlaggingTheFullOnes()
+    {
+        var view = Render<QuotaView>(p => p.Add(v => v.Item, Obj("""
+            {"apiVersion":"v1","kind":"ResourceQuota","metadata":{"name":"team","namespace":"shop"},
+             "spec":{"hard":{"pods":"10","requests.cpu":"4"},"scopes":["NotBestEffort"]},
+             "status":{"hard":{"pods":"10","requests.cpu":"4"},"used":{"pods":"10","requests.cpu":"1"}}}
+            """)));
+
+        var rows = view.FindAll("table.quota-usage tbody tr");
+        Assert.Equal(2, rows.Count);
+        Assert.Contains("quota-full", rows[0].ClassName);
+        Assert.Contains("100%", rows[0].TextContent);
+        Assert.Contains("25%", rows[1].TextContent);
+        Assert.Contains("Used up", view.Markup);
+        Assert.Contains("Pods with requests or limits", view.Find("ul.quota-scopes").TextContent);
+    }
+
+    [Fact]
+    public void ALimitRange_ShowsItsDefaultsAndBounds()
+    {
+        var view = Render<QuotaView>(p => p.Add(v => v.Item, Obj("""
+            {"apiVersion":"v1","kind":"LimitRange","metadata":{"name":"defaults","namespace":"shop"},
+             "spec":{"limits":[{"type":"Container","defaultRequest":{"cpu":"100m"},"default":{"cpu":"500m"}}]}}
+            """)));
+
+        var cells = view.FindAll("table.quota-limits tbody td").Select(c => c.TextContent).ToList();
+        Assert.Equal(["Container", "cpu", "100m", "500m", "—", "—", "—"], cells);
     }
 }

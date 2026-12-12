@@ -5,7 +5,7 @@ namespace KubeKeel.Insights;
 
 public enum InsightSeverity { Info, Warning, Critical }
 
-public enum InsightCategory { Health, Resources, Reliability, Security }
+public enum InsightCategory { Health, Resources, Reliability, Security, Efficiency }
 
 /// <summary>What a rule's paths start from.</summary>
 public enum InsightTarget

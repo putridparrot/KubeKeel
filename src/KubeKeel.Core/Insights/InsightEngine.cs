@@ -42,6 +42,12 @@ public sealed record InsightInput(IReadOnlyList<KubeObject> Objects, DateTimeOff
     /// </summary>
     public Func<string, KubeKeel.Security.ImageScan?> ImageScans { get; init; } = _ => null;
 
+    /// <summary>CPU and memory use over the last days, from Prometheus, when the scan could read it; null for none.</summary>
+    public UsageHistory? Usage { get; init; }
+
+    /// <summary>When the efficiency rules speak up, and what they suggest (Settings → Insights).</summary>
+    public EfficiencyThresholds Efficiency { get; init; } = new();
+
     /// <summary>
     /// True for a scan (every object of the kinds the rules need, so "there's no PodDisruptionBudget" means none).
     /// False for one object on its own (the details drawer): rules that look across objects are skipped, and an

@@ -17,12 +17,16 @@ public static class GridWidths
     /// The 90th percentile, so one very long value doesn't widen the column for everyone.
     /// </summary>
     /// <param name="wide">The main column (the name): twice the share, and allowed a larger minimum.</param>
-    public static string Track(string title, IEnumerable<string?> values, bool wide = false)
+    /// <param name="longest">
+    /// Fit the longest value, not the 90th percentile: for a cell holding a drop-down, which is as wide as its widest
+    /// option whichever is chosen.
+    /// </param>
+    public static string Track(string title, IEnumerable<string?> values, bool wide = false, bool longest = false)
     {
-        var lengths = values.Take(SampleSize).Select(v => v?.Length ?? 0).OrderBy(n => n).ToList();
-        var typical = lengths.Count == 0 ? 0 : lengths[Math.Min(lengths.Count - 1, (int)(lengths.Count * 0.9))];
+        var lengths = values.Take(longest ? int.MaxValue : SampleSize).Select(v => v?.Length ?? 0).OrderBy(n => n).ToList();
+        var typical = lengths.Count == 0 ? 0 : longest ? lengths[^1] : lengths[Math.Min(lengths.Count - 1, (int)(lengths.Count * 0.9))];
         var min = Math.Max((int)(title.Length * CharWidth) + HeaderExtra, (int)(typical * CharWidth) + CellExtra);
-        return $"minmax({Math.Clamp(min, 64, wide ? 320 : 220)}px, {(wide ? 2 : 1)}fr)";
+        return $"minmax({Math.Clamp(min, 64, wide || longest ? 320 : 220)}px, {(wide ? 2 : 1)}fr)";
     }
 
     /// <summary>The tracks joined into a grid-template-columns value; null entries (columns not shown) are skipped.</summary>

@@ -413,6 +413,35 @@ public sealed class PrometheusMetrics
         return series.OrderBy(s => s.Name, StringComparer.Ordinal).ToList();
     }
 
+    /// <summary>An instant query's whole answer: each series' labels and value (at <paramref name="time"/>, else now).</summary>
+    /// <exception cref="KubeApiException">Prometheus, or the proxy to it, refused (not allowed, a bad or too heavy query).</exception>
+    public static async Task<IReadOnlyList<(IReadOnlyDictionary<string, string> Labels, double Value)>> VectorAsync(IKubeApi api, PrometheusEndpoint endpoint,
+        string query, DateTimeOffset? time = null, CancellationToken cancellationToken = default)
+    {
+        var path = $"{endpoint.ProxyBase}/api/v1/query?query={Uri.EscapeDataString(query)}" + (time is { } t ? $"&time={t.ToUnixTimeSeconds()}" : "");
+        var answer = await api.GetAsync(path, cancellationToken);
+        if (!answer.TryGetProperty("data", out var data) || !data.TryGetProperty("result", out var results) || results.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        var vector = new List<(IReadOnlyDictionary<string, string>, double)>();
+        foreach (var result in results.EnumerateArray())
+        {
+            if (!result.TryGetProperty("value", out var value) || Point(value) is not { } point)
+            {
+                continue;
+            }
+
+            var labels = result.TryGetProperty("metric", out var metric) && metric.ValueKind == JsonValueKind.Object
+                ? metric.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString() ?? "")
+                : new Dictionary<string, string>();
+            vector.Add((labels, point.Value));
+        }
+
+        return vector;
+    }
+
     private static async Task<double?> InstantAsync(IKubeApi api, PrometheusEndpoint endpoint, string query, CancellationToken cancellationToken)
     {
         try
