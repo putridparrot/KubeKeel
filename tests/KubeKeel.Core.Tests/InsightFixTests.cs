@@ -143,7 +143,8 @@ public class InsightFixTests
     public void BuiltInFixes_AreOnlyTheOnesSafeToAutomate()
     {
         var withFixes = InsightRules.Load(null).Rules.Where(r => r.Autofix is not null).Select(r => r.Id).ToList();
-        Assert.Equal(["may-run-as-root", "memory-near-limit", "no-disruption-budget", "no-memory-limit", "no-network-policy", "no-requests", "oom-killed", "privilege-escalation", "single-replica", "writable-root-filesystem"],
+        Assert.Equal(["cpu-throttled", "may-run-as-root", "memory-near-limit", "no-disruption-budget", "no-memory-limit", "no-network-policy", "no-requests", "oom-killed",
+                      "over-requested-cpu", "over-requested-memory", "privilege-escalation", "single-replica", "writable-root-filesystem"],
             withFixes.Order());
     }
 

@@ -16,8 +16,9 @@ and your permissions, and installs nothing in the cluster.
 
 - **Every resource, live**: discovers what the cluster serves (CRDs included) and keeps each list current with watches;
   kubectl-like columns, CPU and memory with metrics-server, problems flagged, the kubectl behind every view and action.
-- **Insights**: 29 rules for health, resources, reliability and security (crash loops, OOM kills, missing limits, root
-  containers, unpinned images, wide-open RBAC, no NetworkPolicy...), each with why it matters and the values behind it.
+- **Insights**: 35 rules for health, resources, reliability, security and efficiency (crash loops, OOM kills, missing
+  limits, root containers, unpinned images, wide-open RBAC, no NetworkPolicy, requests far above use with Prometheus,
+  CPU throttling, unused volume claims...), each with why it matters and the values behind it.
 - **One-click fixes, with undo**: memory limits, requests, replicas, `runAsNonRoot`, PodDisruptionBudgets and more;
   previewed, dry-run on the server, applied, and undoable.
 - **Why did my Helm release fail?**: Helm's error in plain words, the pod behind it with its last log lines, failed

@@ -7,6 +7,7 @@
 @inject ISettingsService Settings
 @inject StatusBarState StatusBar
 @inject KubeKeel.Security.ImageScanner Scanner
+@inject KubeKeel.Metrics.PrometheusMetrics Prometheus
 @using KubeKeel.Insights
 
 @*
@@ -260,6 +261,15 @@
     @if (_scan is not null)
     {
         <div>Scanned @_scan.Objects.Count objects at @_scan.At.ToLocalTime().ToString("HH:mm:ss")@(_scan.PodMetrics.Count > 0 ? ", with pod metrics" : " (no metrics-server: rules on memory use are skipped)").</div>
+        @* the right-sizing rules compare requests with use over days: say where that came from, or why it's missing *@
+        @if (_scan.Usage is { } usage)
+        {
+            <div>Use over the last @((int)usage.Window.TotalDays) days from Prometheus (@usage.Source), for the rules on requests and limits.</div>
+        }
+        else if (_scan.UsageProblem is { } usageProblem)
+        {
+            <div>Rules on requests against use are skipped: @usageProblem.</div>
+        }
     }
 </div>
 </div>
@@ -348,11 +358,35 @@
         _filter = Query ?? "";
         KubernetesClientService.NamespaceChanged += OnScopeChanged;
         KubernetesClientService.ContextChanged += OnScopeChanged;
+        Settings.Changed += OnSettingsChanged;
         Rules.Changed += OnRulesChanged;
         await ScanAsync();
     }
 
     private void OnScopeChanged(object? sender, EventArgs e) => InvokeAsync(ScanAsync);
+
+    // the efficiency thresholds changed (Settings → Insights): a longer or shorter history needs Prometheus asked
+    // again; anything else only changes what's reported from the use already read
+    private EfficiencyThresholds? _efficiency;
+
+    private void OnSettingsChanged(object? sender, EventArgs e) => InvokeAsync(async () =>
+    {
+        var efficiency = Settings.Current.EfficiencyInEffect;
+        if (efficiency == _efficiency || _scan is null || _scanning)
+        {
+            return;
+        }
+
+        _efficiency = efficiency;
+        if (!_scan.UsageCovers(efficiency))
+        {
+            await ScanAsync();
+            return;
+        }
+
+        Evaluate();
+        StateHasChanged();
+    });
 
     // turned a rule off or on, or reloaded: evaluate again; a rule (saved from its dialog, say) that looks at a kind
     // the last scan didn't list needs a new scan instead
@@ -399,7 +433,7 @@
 
             // the kinds every rule needs, on or off: turning one back on then needs no new scan
             var scan = await Task.Run(() => InsightScan.RunAsync(ClusterManager.GetConnection(context).Api, _discovery, Rules.All, _namespace, progress,
-                cancellationToken: cts.Token), cts.Token);
+                cancellationToken: cts.Token, prometheus: token => Prometheus.EndpointAsync(context, token), efficiency: Settings.Current.EfficiencyInEffect), cts.Token);
             if (!cts.IsCancellationRequested)
             {
                 _scan = scan;
@@ -509,7 +543,8 @@
         }
 
         // images scanned on a Vulnerabilities tab (or with "Scan images" here) count too
-        var input = new InsightInput(_scan.Objects, _scan.At) { PodMetrics = _scan.PodMetrics, ImageScans = Scanner.Last };
+        _efficiency = Settings.Current.EfficiencyInEffect;
+        var input = _scan.Input(Scanner.Last, _efficiency);
         _findings = InsightEngine.Evaluate(Rules.Enabled, input);
     }
 
@@ -641,6 +676,7 @@
         _imageScan?.Cancel(); // leaving the page stops the image scans (the one running finishes, and is kept)
         KubernetesClientService.NamespaceChanged -= OnScopeChanged;
         KubernetesClientService.ContextChanged -= OnScopeChanged;
+        Settings.Changed -= OnSettingsChanged;
         Rules.Changed -= OnRulesChanged;
         StatusBar.SetPage(this, null);
     }

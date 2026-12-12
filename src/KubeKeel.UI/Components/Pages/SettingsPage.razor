@@ -185,6 +185,35 @@
                         </div>
                     </section>
                     <section class="setting">
+                        <div class="setting-name">Efficiency thresholds</div>
+                        <div class="setting-hint">
+                            When the efficiency rules report a request far above use or a CPU limit holding a container back, and the values their fixes suggest.
+                            Use over time comes from the cluster's Prometheus (see Metrics).
+                        </div>
+                        @{ var efficiency = Current.EfficiencyInEffect; }
+                        <table class="st-prom st-thresholds">
+                            <tbody>
+                                @foreach (var threshold in Thresholds)
+                                {
+                                    var id = $"kp-efficiency-{threshold.Id}";
+                                    <tr>
+                                        <td><label for="@id">@threshold.Label</label></td>
+                                        <td>
+                                            <input id="@id" type="number" class="kp-select st-number" step="1"
+                                                   min="@threshold.Min" max="@threshold.Max(efficiency)" value="@threshold.Get(efficiency)"
+                                                   @onchange="@(e => SaveThreshold(threshold, e.Value))" />
+                                            <span class="setting-hint">@threshold.Unit</span>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                        <div class="setting-row">
+                            <FluentButton OnClick="@(() => Settings.Update(s => s with { Efficiency = new EfficiencyThresholds() }))"
+                                          Disabled="@(efficiency == new EfficiencyThresholds())">Reset to defaults</FluentButton>
+                        </div>
+                    </section>
+                    <section class="setting">
                         <div class="setting-name">Rules (@Rules.All.Count(r => Rules.IsEnabled(r.Id)) of @Rules.All.Count on)</div>
                         <table class="st-rules">
                             <tbody>
@@ -359,6 +388,8 @@
     .st-severity.warning { color: var(--kp-warn); }
     .st-prom td:first-child { width: 200px; padding-top: 8px; }
     .st-prom .kp-select { width: 100%; max-width: 360px; }
+    .st-thresholds td:first-child { width: auto; max-width: 340px; }
+    .st-number { width: 90px; margin-right: 6px; }
     .st-error { font-size: 12px; color: var(--kp-bad); margin-top: 2px; }
     .st-footer { margin-top: 8px; }
 </style>
@@ -438,6 +469,51 @@
     }
 
     // ---------- insights ----------
+
+    /// <summary>One of the efficiency thresholds, as a row: its range (the most may depend on the others) and how to read and set it.</summary>
+    private sealed record Threshold(string Id, string Label, string Unit, int Min, Func<EfficiencyThresholds, int> Max,
+        Func<EfficiencyThresholds, int> Get, Func<EfficiencyThresholds, int, EfficiencyThresholds> Set);
+
+    private static readonly Threshold[] Thresholds =
+    [
+        new("history", "Read use over the last", "days", 1, _ => EfficiencyThresholds.Limits.MaxHistoryDays,
+            t => t.HistoryDays, (t, v) => t with { HistoryDays = v }),
+        new("minimum-history", "Judge a workload with at least", "hours of history", 1, t => t.HistoryDays * 24,
+            t => t.MinimumHistoryHours, (t, v) => t with { MinimumHistoryHours = v }),
+        new("cpu-headroom", "Suggested CPU request: its 95th percentile plus", "%", 0, _ => EfficiencyThresholds.Limits.MaxHeadroomPercent,
+            t => t.CpuHeadroomPercent, (t, v) => t with { CpuHeadroomPercent = v }),
+        new("memory-headroom", "Suggested memory request: the most it used plus", "%", 0, _ => EfficiencyThresholds.Limits.MaxHeadroomPercent,
+            t => t.MemoryHeadroomPercent, (t, v) => t with { MemoryHeadroomPercent = v }),
+        new("reduction", "Report only if the request would fall by at least", "%", 1, _ => 99,
+            t => t.MinimumReductionPercent, (t, v) => t with { MinimumReductionPercent = v }),
+        new("cpu-saving", "…and give back at least", "millicores of CPU per replica", 0, _ => 100_000,
+            t => t.MinimumCpuSavingMillicores, (t, v) => t with { MinimumCpuSavingMillicores = v }),
+        new("memory-saving", "…and give back at least", "MiB of memory per replica", 0, _ => 1_048_576,
+            t => t.MinimumMemorySavingMi, (t, v) => t with { MinimumMemorySavingMi = v }),
+        new("throttled", "Held back by its CPU limit when throttled", "% of the time it runs, or more", 1, _ => 100,
+            t => t.ThrottledPercent, (t, v) => t with { ThrottledPercent = v }),
+        new("throttle-window", "Read throttling over the last", "hours", 1, _ => EfficiencyThresholds.Limits.MaxThrottleWindowHours,
+            t => t.ThrottleWindowHours, (t, v) => t with { ThrottleWindowHours = v }),
+        new("limit-increase", "Suggested CPU limit when throttled: its limit plus", "% (or its busiest plus the CPU headroom, if more)", 1,
+            _ => EfficiencyThresholds.Limits.MaxLimitIncreasePercent,
+            t => t.ThrottleLimitIncreasePercent, (t, v) => t with { ThrottleLimitIncreasePercent = v }),
+    ];
+
+    // saved on change, kept within range; a shorter history also shortens the minimum history (Normalized)
+    private void SaveThreshold(Threshold threshold, object? value)
+    {
+        if (!int.TryParse(value?.ToString(), out var number))
+        {
+            StateHasChanged(); // put the value back
+            return;
+        }
+
+        Settings.Update(s =>
+        {
+            var current = s.EfficiencyInEffect;
+            return s with { Efficiency = threshold.Set(current, Math.Clamp(number, threshold.Min, threshold.Max(current))).Normalized() };
+        });
+    }
 
     private void ReloadRules()
     {

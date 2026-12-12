@@ -225,6 +225,7 @@ public class InsightRuleDialogTests : UiTest
     {
         Services.AddSingleton<ThemeState>(); // the YAML editor's
         Services.AddSingleton<IApiDiscovery>(new FixedDiscovery(new DiscoveryResult([Deployments], [])));
+        Services.AddSingleton(new KubeKeel.Metrics.PrometheusMetrics(_ => Api, _ => null)); // looked for only by rules on use over time
         UseCluster();
 
         // one Deployment whose container has no memory limit; every other kind lists empty
@@ -519,5 +520,49 @@ public class PendingDiagnosisDialogTests : UiTest
         Assert.Contains("not scheduled to a node", cut.Find(".dx-meta").TextContent);
         Assert.Contains("the most free on any node: 1Gi on docker-desktop", cut.Markup);
         Assert.Empty(Api.Patches);
+    }
+}
+
+public class SettingsPageTests : UiTest
+{
+    public SettingsPageTests()
+    {
+        Services.AddSingleton<ITerminalLauncher, NoTerminals>();
+        Services.AddSingleton(new KubeKeel.Metrics.PrometheusMetrics(_ => Api, _ => null));
+        UseCluster();
+    }
+
+    private IRenderedComponent<SettingsPage> Insights()
+    {
+        Services.GetRequiredService<NavigationManager>().NavigateTo("/settings?section=insights");
+        return Render<SettingsPage>();
+    }
+
+    [Fact]
+    public void EfficiencyThresholds_AreSaved_KeptInRange_AndReset()
+    {
+        var page = Insights();
+
+        page.Find("#kp-efficiency-history").Change("14");
+        Assert.Equal(14, Settings.Current.EfficiencyInEffect.HistoryDays);
+
+        page.Find("#kp-efficiency-throttled").Change("500"); // over 100%
+        Assert.Equal(100, Settings.Current.EfficiencyInEffect.ThrottledPercent);
+
+        page.Find("#kp-efficiency-history").Change("not a number"); // ignored
+        Assert.Equal(14, Settings.Current.EfficiencyInEffect.HistoryDays);
+
+        page.FindAll("fluent-button").Single(b => b.TextContent.Contains("Reset to defaults")).Click();
+        Assert.Equal(new KubeKeel.Insights.EfficiencyThresholds(), Settings.Current.EfficiencyInEffect);
+    }
+
+    private sealed class NoTerminals : ITerminalLauncher
+    {
+        public IReadOnlyList<(string Value, string Label)> Choices => [("auto", "Automatic")];
+
+        public void Open(IReadOnlyDictionary<string, string> environment, string title, string banner, string terminal = "auto",
+            string? customCommand = null, string? run = null)
+        {
+        }
     }
 }

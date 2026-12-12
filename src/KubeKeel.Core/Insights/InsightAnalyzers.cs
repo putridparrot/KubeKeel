@@ -8,13 +8,17 @@ namespace KubeKeel.Insights;
 /// <param name="NeedsEverything">
 /// It looks across objects ("no NetworkPolicy in the namespace"), so it only runs on a full scan, never on one object.
 /// </param>
-public sealed record InsightAnalyzer(string Name, IReadOnlyList<string> Kinds, bool NeedsEverything, Func<InsightRule, InsightInput, IEnumerable<InsightFinding>> Run);
+public sealed record InsightAnalyzer(string Name, IReadOnlyList<string> Kinds, bool NeedsEverything, Func<InsightRule, InsightInput, IEnumerable<InsightFinding>> Run)
+{
+    /// <summary>It compares what's asked for with use over time (<see cref="InsightInput.Usage"/>, from Prometheus).</summary>
+    public bool NeedsHistory { get; init; }
+}
 
 /// <summary>
 /// The built-in checks a YAML condition can't express: across objects, against metrics, or comparing two fields.
 /// Their rule (title, why, fix, severity) is still YAML, so it can be replaced or turned off like any other.
 /// </summary>
-public static class InsightAnalyzers
+public static partial class InsightAnalyzers
 {
     private static readonly IReadOnlyList<InsightAnalyzer> All =
     [
@@ -24,6 +28,11 @@ public static class InsightAnalyzers
         new("no-disruption-budget", ["Deployment", "StatefulSet", "PodDisruptionBudget"], true, NoDisruptionBudget),
         new("no-network-policy", ["Namespace", "Pod", "NetworkPolicy"], true, NoNetworkPolicy),
         new("vulnerable-image", [.. InsightRule.PodSpecKinds], false, VulnerableImage),
+        new("over-requested-cpu", RightSizingKinds, true, OverRequestedCpu) { NeedsHistory = true },
+        new("over-requested-memory", RightSizingKinds, true, OverRequestedMemory) { NeedsHistory = true },
+        new("cpu-throttled", RightSizingKinds, true, CpuThrottled) { NeedsHistory = true },
+        new("unused-volume-claim", ["PersistentVolumeClaim", .. InsightRule.PodSpecKinds], true, UnusedVolumeClaim),
+        new("autoscaler-without-requests", ["HorizontalPodAutoscaler", "Deployment", "StatefulSet", "ReplicaSet"], true, AutoscalerWithoutRequests),
     ];
 
     // ---------- images with known vulnerabilities (from scans run on the Vulnerabilities tab) ----------
