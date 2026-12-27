@@ -64,121 +64,126 @@
             </FluentMessageBar>
         }
 
-        @* clicking a row makes it the current cluster (highlighted); the namespace picker doesn't *@
-        <FluentDataGrid TGridItem="Selectable<ClusterViewModel>" Items="@_list" RowClass="@RowClass" ResizableColumns="true" GridTemplateColumns="@_gridTemplate"
-                        OnRowClick="@(row => { if (row.Item is { } r) Select(r, true); })">
-            <EmptyContent>
-                <div class="clusters-empty">
-                    <b>No clusters yet.</b>
-                    <div>KubeKeel looked in @string.Join(", ", ClusterManager.UserKubeConfigPaths) and found no kubeconfig contexts@(HiddenCount > 0 ? " it isn't hiding" : "").</div>
-                    <div>
-                        <FluentButton Appearance="Appearance.Accent" OnClick="@(() => _adding = true)" Title="Add a cluster from a kubeconfig (pasted or opened); your own kubeconfig isn't changed">Add cluster…</FluentButton>
-                        <span class="clusters-hint">Paste or open a kubeconfig (from your cloud console, <code>kind get kubeconfig</code>, a colleague...).</span>
-                    </div>
-                    <div class="clusters-hint">
-                        No cluster yet? Turn on Kubernetes in Docker Desktop (Settings → Kubernetes), or install kind or minikube:
-                        they add themselves to your kubeconfig, and appear here after a refresh.
-                    </div>
+        @* not the grid's EmptyContent: that's a table cell, one row high and one line long, which cuts this off *@
+        @if (_list is not null && !_list.Any())
+        {
+            <div class="clusters-empty">
+                <b>No clusters yet.</b>
+                <div>KubeKeel looked in @string.Join(", ", ClusterManager.UserKubeConfigPaths) and found no kubeconfig contexts@(HiddenCount > 0 ? " it isn't hiding" : "").</div>
+                <div>
+                    <FluentButton Appearance="Appearance.Accent" OnClick="@(() => _adding = true)" Title="Add a cluster from a kubeconfig (pasted or opened); your own kubeconfig isn't changed">Add cluster…</FluentButton>
+                    <span class="clusters-hint">Paste or open a kubeconfig (from your cloud console, <code>kind get kubeconfig</code>, a colleague...).</span>
                 </div>
-            </EmptyContent>
-            <ChildContent>
-                <TemplateColumn Title="Context" Sortable="true" IsDefaultSortColumn="true"
-                                SortBy="@(GridSort<Selectable<ClusterViewModel>>.ByAscending(p => Catalog.DisplayName(p.Item.Context.Name)))">
-                    @{ var ctx = context.Item.Context; var shown = Catalog.DisplayName(ctx.Name); }
-                    <span data-row-key="@ctx.Name" title="@(shown == ctx.Name ? null : $"{ctx.Name} in your kubeconfig (the name kubectl uses)")" class="@(Catalog.IsHidden(ctx.Name) ? "cluster-hidden" : null)">
-                        @shown
-                        @if (shown != ctx.Name)
-                        {
-                            <span class="clusters-hint"> (@ctx.Name)</span>
-                        }
-                        @if (Catalog.IsHidden(ctx.Name))
-                        {
-                            <span class="clusters-hint"> · hidden</span>
-                        }
-                    </span>
-                </TemplateColumn>
-                <PropertyColumn Title="Cluster" Property="@(p => p.Item.Context.ClusterName)" Sortable="true" />
-                <PropertyColumn Title="Server" Property="@(p => p.Item.Context.Server)" Sortable="true" />
-                <PropertyColumn Title="User" Property="@(p => p.Item.Context.UserName)" Sortable="true" />
-                <TemplateColumn Title="Namespace" Style="overflow: visible">
-                    @if (context.Selected && context.Item.Namespaces is not null)
-                    {
-                        @* a native <select>: it only reports a change when the user picks something (FluentCombobox also
-                           "picked" options by itself as its list loaded, which overwrote the restored namespace) *@
-                        var row = context.Item;
-                        <select class="kp-select cluster-ns" value="@(row.Namespace ?? AllValue)" aria-label="Namespace"
-                                @onchange="@(e => OnRowNamespaceChanged(row, e.Value as string))" @onclick:stopPropagation="true">
-                            <option value="@AllValue">@AllNamespaces</option>
-                            @foreach (var ns in row.Namespaces.Where(n => n != AllNamespaces))
+                <div class="clusters-hint">
+                    No cluster yet? Turn on Kubernetes in Docker Desktop (Settings → Kubernetes), or install kind or minikube:
+                    they add themselves to your kubeconfig, and appear here after a refresh.
+                </div>
+            </div>
+        }
+        else
+        {
+            @* clicking a row makes it the current cluster (highlighted); the namespace picker doesn't *@
+            <FluentDataGrid TGridItem="Selectable<ClusterViewModel>" Items="@_list" RowClass="@RowClass" ResizableColumns="true" GridTemplateColumns="@_gridTemplate"
+                            OnRowClick="@(row => { if (row.Item is { } r) Select(r, true); })">
+                <ChildContent>
+                    <TemplateColumn Title="Context" Sortable="true" IsDefaultSortColumn="true"
+                                    SortBy="@(GridSort<Selectable<ClusterViewModel>>.ByAscending(p => Catalog.DisplayName(p.Item.Context.Name)))">
+                        @{ var ctx = context.Item.Context; var shown = Catalog.DisplayName(ctx.Name); }
+                        <span data-row-key="@ctx.Name" title="@(shown == ctx.Name ? null : $"{ctx.Name} in your kubeconfig (the name kubectl uses)")" class="@(Catalog.IsHidden(ctx.Name) ? "cluster-hidden" : null)">
+                            @shown
+                            @if (shown != ctx.Name)
                             {
-                                <option @key="ns" value="@ns">@ns@(_rowList?.Exists(ns) == false ? " (not found)" : "")</option>
+                                <span class="clusters-hint"> (@ctx.Name)</span>
                             }
-                        </select>
-                    }
-                    else if (context.Selected && context.Item.NotSignedIn)
-                    {
-                        <span class="cluster-signed-out" title="@context.Item.NamespacesError">@(context.Item.Namespace ?? "All namespaces") (not signed in)</span>
-                    }
-                    else if (context.Selected && context.Item.NamespacesError is not null)
-                    {
-                        <span title="@context.Item.NamespacesError">@(context.Item.Namespace ?? "All namespaces") (unreachable)</span>
-                    }
-                    else
-                    {
-                        <span>@(context.Item.Namespace ?? "All namespaces")</span>
-                    }
-                </TemplateColumn>
-                <TemplateColumn Title="Protected" Align="Align.Center">
-                    @{ var name = context.Item.Context.Name; var isProtected = Settings.Current.ProtectedContexts.Contains(name); }
-                    @* KubeKeel makes no changes to a protected context until they're allowed for a while from the header *@
-                    <button class="cluster-protect @(isProtected ? "on" : "")" @onclick="@(() => ToggleProtected(name))" @onclick:stopPropagation="true"
-                            aria-pressed="@isProtected"
-                            title="@(isProtected ? $"{name} is protected: KubeKeel won't change anything there until you allow it (header). Click to unprotect." : $"Protect {name} (production, say): KubeKeel won't change anything there until you allow it for a while.")">
-                        <FluentIcon Value="@(isProtected ? (Icon)new Icons.Filled.Size16.LockClosed() : new Icons.Regular.Size16.LockOpen())" Color="Color.Custom" CustomColor="@(isProtected ? "var(--kp-bad)" : "currentColor")" />
-                    </button>
-                </TemplateColumn>
-                <TemplateColumn Title="From">
-                    <span class="clusters-hint" title="@context.Item.Context.SourceFile">
-                        @FromText(context.Item.Context)
-                    </span>
-                </TemplateColumn>
-                @* cloud contexts: which sign-in (profile) they use; several accounts can stay signed in at once *@
-                <TemplateColumn Title="Sign-in">
-                    @{ var signInRow = context.Item.Context; var kind = ClusterManager.SignInKind(signInRow.Name); }
-                    @if (kind != CloudSignIn.None)
-                    {
-                        var profile = Settings.Current.SignInProfiles.GetValueOrDefault(signInRow.Name);
-                        <button class="cluster-signin" @onclick="@(() => _signingIn = signInRow)" @onclick:stopPropagation="true"
-                                title="@(profile is null ? $"Signs in through the {SignInProfiles.CliName(kind)}'s usual sign-in. Click to give it a profile of its own (to stay signed in to several accounts at once)." : $"Signs in with profile {profile} (its own {SignInProfiles.CliName(kind)} sign-in). Click to change it or sign in.")">
-                            <FluentIcon Value="@(new Icons.Regular.Size16.Key())" Color="Color.Custom" CustomColor="currentColor" />
-                            @(profile ?? "default")
-                        </button>
-                    }
-                </TemplateColumn>
-                <TemplateColumn Title="" Align="Align.End">
-                    @{ var row = context.Item.Context; var added = Catalog.IsAddedInApp(row); }
-                    <span class="cluster-actions" @onclick:stopPropagation="true">
-                        <button class="cluster-protect" @onclick="@(() => StartRename(row))" @onclick:stopPropagation="true"
-                                title="@(added ? $"Rename {row.Name}" : $"Show {row.Name} under another name in KubeKeel (your kubeconfig keeps its name)")" aria-label="Rename">
-                            <FluentIcon Value="@(new Icons.Regular.Size16.Rename())" Color="Color.Custom" CustomColor="currentColor" />
-                        </button>
-                        @if (Catalog.IsHidden(row.Name))
+                            @if (Catalog.IsHidden(ctx.Name))
+                            {
+                                <span class="clusters-hint"> · hidden</span>
+                            }
+                        </span>
+                    </TemplateColumn>
+                    <PropertyColumn Title="Cluster" Property="@(p => p.Item.Context.ClusterName)" Sortable="true" />
+                    <PropertyColumn Title="Server" Property="@(p => p.Item.Context.Server)" Sortable="true" />
+                    <PropertyColumn Title="User" Property="@(p => p.Item.Context.UserName)" Sortable="true" />
+                    <TemplateColumn Title="Namespace" Style="overflow: visible">
+                        @if (context.Selected && context.Item.Namespaces is not null)
                         {
-                            <button class="cluster-protect" @onclick="@(() => UnhideAsync(row.Name))" @onclick:stopPropagation="true" title="@($"Show {row.Name} again")" aria-label="Unhide">
-                                <FluentIcon Value="@(new Icons.Regular.Size16.Eye())" Color="Color.Custom" CustomColor="currentColor" />
-                            </button>
+                            @* a native <select>: it only reports a change when the user picks something (FluentCombobox also
+                               "picked" options by itself as its list loaded, which overwrote the restored namespace) *@
+                            var row = context.Item;
+                            <select class="kp-select cluster-ns" value="@(row.Namespace ?? AllValue)" aria-label="Namespace"
+                                    @onchange="@(e => OnRowNamespaceChanged(row, e.Value as string))" @onclick:stopPropagation="true">
+                                <option value="@AllValue">@AllNamespaces</option>
+                                @foreach (var ns in row.Namespaces.Where(n => n != AllNamespaces))
+                                {
+                                    <option @key="ns" value="@ns">@ns@(_rowList?.Exists(ns) == false ? " (not found)" : "")</option>
+                                }
+                            </select>
+                        }
+                        else if (context.Selected && context.Item.NotSignedIn)
+                        {
+                            <span class="cluster-signed-out" title="@context.Item.NamespacesError">@(context.Item.Namespace ?? "All namespaces") (not signed in)</span>
+                        }
+                        else if (context.Selected && context.Item.NamespacesError is not null)
+                        {
+                            <span title="@context.Item.NamespacesError">@(context.Item.Namespace ?? "All namespaces") (unreachable)</span>
                         }
                         else
                         {
-                            <button class="cluster-protect" @onclick="@(() => _removing = row)" @onclick:stopPropagation="true"
-                                    title="@(added ? $"Remove {row.Name}" : $"Hide {row.Name} in KubeKeel (it stays in your kubeconfig for kubectl)")" aria-label="@(added ? "Remove" : "Hide")">
-                                <FluentIcon Value="@(added ? (Icon)new Icons.Regular.Size16.Delete() : new Icons.Regular.Size16.EyeOff())" Color="Color.Custom" CustomColor="currentColor" />
+                            <span>@(context.Item.Namespace ?? "All namespaces")</span>
+                        }
+                    </TemplateColumn>
+                    <TemplateColumn Title="Protected" Align="Align.Center">
+                        @{ var name = context.Item.Context.Name; var isProtected = Settings.Current.ProtectedContexts.Contains(name); }
+                        @* KubeKeel makes no changes to a protected context until they're allowed for a while from the header *@
+                        <button class="cluster-protect @(isProtected ? "on" : "")" @onclick="@(() => ToggleProtected(name))" @onclick:stopPropagation="true"
+                                aria-pressed="@isProtected"
+                                title="@(isProtected ? $"{name} is protected: KubeKeel won't change anything there until you allow it (header). Click to unprotect." : $"Protect {name} (production, say): KubeKeel won't change anything there until you allow it for a while.")">
+                            <FluentIcon Value="@(isProtected ? (Icon)new Icons.Filled.Size16.LockClosed() : new Icons.Regular.Size16.LockOpen())" Color="Color.Custom" CustomColor="@(isProtected ? "var(--kp-bad)" : "currentColor")" />
+                        </button>
+                    </TemplateColumn>
+                    <TemplateColumn Title="From">
+                        <span class="clusters-hint" title="@context.Item.Context.SourceFile">
+                            @FromText(context.Item.Context)
+                        </span>
+                    </TemplateColumn>
+                    @* cloud contexts: which sign-in (profile) they use; several accounts can stay signed in at once *@
+                    <TemplateColumn Title="Sign-in">
+                        @{ var signInRow = context.Item.Context; var kind = ClusterManager.SignInKind(signInRow.Name); }
+                        @if (kind != CloudSignIn.None)
+                        {
+                            var profile = Settings.Current.SignInProfiles.GetValueOrDefault(signInRow.Name);
+                            <button class="cluster-signin" @onclick="@(() => _signingIn = signInRow)" @onclick:stopPropagation="true"
+                                    title="@(profile is null ? $"Signs in through the {SignInProfiles.CliName(kind)}'s usual sign-in. Click to give it a profile of its own (to stay signed in to several accounts at once)." : $"Signs in with profile {profile} (its own {SignInProfiles.CliName(kind)} sign-in). Click to change it or sign in.")">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Key())" Color="Color.Custom" CustomColor="currentColor" />
+                                @(profile ?? "default")
                             </button>
                         }
-                    </span>
-                </TemplateColumn>
-            </ChildContent>
-        </FluentDataGrid>
+                    </TemplateColumn>
+                    <TemplateColumn Title="" Align="Align.End">
+                        @{ var row = context.Item.Context; var added = Catalog.IsAddedInApp(row); }
+                        <span class="cluster-actions" @onclick:stopPropagation="true">
+                            <button class="cluster-protect" @onclick="@(() => StartRename(row))" @onclick:stopPropagation="true"
+                                    title="@(added ? $"Rename {row.Name}" : $"Show {row.Name} under another name in KubeKeel (your kubeconfig keeps its name)")" aria-label="Rename">
+                                <FluentIcon Value="@(new Icons.Regular.Size16.Rename())" Color="Color.Custom" CustomColor="currentColor" />
+                            </button>
+                            @if (Catalog.IsHidden(row.Name))
+                            {
+                                <button class="cluster-protect" @onclick="@(() => UnhideAsync(row.Name))" @onclick:stopPropagation="true" title="@($"Show {row.Name} again")" aria-label="Unhide">
+                                    <FluentIcon Value="@(new Icons.Regular.Size16.Eye())" Color="Color.Custom" CustomColor="currentColor" />
+                                </button>
+                            }
+                            else
+                            {
+                                <button class="cluster-protect" @onclick="@(() => _removing = row)" @onclick:stopPropagation="true"
+                                        title="@(added ? $"Remove {row.Name}" : $"Hide {row.Name} in KubeKeel (it stays in your kubeconfig for kubectl)")" aria-label="@(added ? "Remove" : "Hide")">
+                                    <FluentIcon Value="@(added ? (Icon)new Icons.Regular.Size16.Delete() : new Icons.Regular.Size16.EyeOff())" Color="Color.Custom" CustomColor="currentColor" />
+                                </button>
+                            }
+                        </span>
+                    </TemplateColumn>
+                </ChildContent>
+            </FluentDataGrid>
+        }
     </ChildContent>
 </ListComponent>
 
