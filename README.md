@@ -104,7 +104,7 @@ packages the app for each platform (macOS for releases and on demand):
 | Windows | `KubeKeel-<version>-win-x64.zip` | unzip and run `KubeKeel.exe` |
 | Debian / Ubuntu | `kubekeel_<version>_amd64.deb` | Debian 13+ / Ubuntu 24.04+; `sudo apt install ./kubekeel_<version>_amd64.deb` installs WebKitGTK and the rest; then `kubekeel` or the app menu |
 | Other Linux | `KubeKeel-<version>-linux-x64.tar.gz` | glibc 2.38+; needs WebKitGTK 4.1 and libnotify (e.g. Fedora: `sudo dnf install webkit2gtk4.1 libnotify`) |
-| macOS | `KubeKeel-<version>-osx-arm64.zip`, `-osx-x64.zip` | `KubeKeel.app`; not notarized yet, so the first time: open it, then System Settings → Privacy & Security → **Open Anyway** |
+| macOS | `KubeKeel-<version>-osx-arm64.zip`, `-osx-x64.zip` | Apple Silicon and Intel; unzip and move `KubeKeel.app` to Applications. Releases after 1.2.0 are signed and notarized (see [docs/macos-signing.md](docs/macos-signing.md)); for 1.2.0 and earlier, the first time: open it, then System Settings → Privacy & Security → **Open Anyway** |
 
 Every run uploads the packages as workflow artifacts (kept 14 days). To make a release, push a version tag:
 
