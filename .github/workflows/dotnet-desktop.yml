@@ -4,7 +4,8 @@ name: KubeKeel Build
 #   Windows: KubeKeel-<version>-win-x64.zip
 #   Linux:   kubekeel_<version>_amd64.deb (Debian 13+, Ubuntu 24.04+: apt installs WebKitGTK and the rest with it)
 #            KubeKeel-<version>-linux-x64.tar.gz (other distros with glibc 2.38+; needs WebKitGTK 4.1 and libnotify)
-#   macOS:   KubeKeel-<version>-osx-arm64.zip / -osx-x64.zip, each holding KubeKeel.app (ad-hoc signed, not notarized)
+#   macOS:   KubeKeel-<version>-osx-arm64.zip / -osx-x64.zip, each holding KubeKeel.app (signed and
+#            notarized, given the secrets in docs/macos-signing.md; a release fails without them)
 #
 # macOS runners are slow and (on private repos) billed at 10x, and the tests don't depend on the OS, so the macOS
 # packages are only built for v* tags (releases), when the workflow is run by hand (Actions → KubeKeel Build →
@@ -176,75 +177,79 @@ jobs:
         echo "version=$version" >> "$GITHUB_OUTPUT"
         echo "Version: $version"
 
+    # Puts the Developer ID certificate in a keychain of its own and the notary API key in a file, for the next step.
+    # Without the secrets (a fork, say) the app is signed ad hoc; but a release must not go out like that, so it fails.
+    - name: Set up signing
+      env:
+        CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+        CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        API_KEY: ${{ secrets.APPLE_API_KEY }}
+        API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+        API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+      run: |
+        missing=()
+        for name in CERTIFICATE CERTIFICATE_PASSWORD API_KEY API_KEY_ID API_ISSUER_ID; do
+          [[ -n "${!name}" ]] || missing+=("$name")
+        done
+        if [[ ${#missing[@]} -gt 0 ]]; then
+          message="Signing secrets not set (${missing[*]}): see docs/macos-signing.md"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "::error::$message"
+            exit 1
+          fi
+          echo "::warning::$message. The app will be signed ad hoc, not notarized."
+          exit 0
+        fi
+
+        keychain="$RUNNER_TEMP/signing.keychain-db"
+        keychain_password="$(openssl rand -hex 24)"
+        security create-keychain -p "$keychain_password" "$keychain"
+        security set-keychain-settings -lut 21600 "$keychain"
+        security unlock-keychain -p "$keychain_password" "$keychain"
+
+        base64 --decode <<< "$CERTIFICATE" > "$RUNNER_TEMP/certificate.p12"
+        security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -f pkcs12 -T /usr/bin/codesign
+        rm "$RUNNER_TEMP/certificate.p12"
+        # lets codesign use the key without a password prompt, which nobody is there to answer
+        security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+        security list-keychains -d user -s "$keychain" login.keychain-db
+
+        identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ { print $2; exit }')"
+        if [[ -z "$identity" ]]; then
+          echo "::error::MACOS_CERTIFICATE holds no valid Developer ID Application certificate with its private key"
+          exit 1
+        fi
+
+        (umask 077; printf '%s\n' "$API_KEY" > "$RUNNER_TEMP/notary.p8")
+        {
+          echo "MACOS_SIGN_IDENTITY=$identity"
+          echo "NOTARY_KEY=$RUNNER_TEMP/notary.p8"
+          echo "NOTARY_KEY_ID=$API_KEY_ID"
+          echo "NOTARY_ISSUER_ID=$API_ISSUER_ID"
+        } >> "$GITHUB_ENV"
+
     - name: Publish and package
       run: |
         version="${{ steps.version.outputs.version }}"
-        mkdir -p dist
-
-        # macOS ignores the window icon file; the bundle's .icns is what the Dock and Finder show (same for both)
-        iconset="$RUNNER_TEMP/AppIcon.iconset"
-        mkdir -p "$iconset"
-        for size in 16 32 64 128 256; do
-          sips -z $size $size src/KubeKeel.Desktop/appicon.png --out "$iconset/icon_${size}x${size}.png" > /dev/null
-        done
-        for size in 16 32 64 128; do
-          sips -z $((size * 2)) $((size * 2)) src/KubeKeel.Desktop/appicon.png --out "$iconset/icon_${size}x${size}@2x.png" > /dev/null
-        done
-        iconutil -c icns "$iconset" -o "$RUNNER_TEMP/AppIcon.icns"
-
         for rid in osx-arm64 osx-x64; do
           echo "::group::$rid"
           dotnet publish src/KubeKeel.Desktop -c Release -r "$rid" --self-contained \
             -p:Version="$version" -o "./publish/$rid"
-
-          app="publish/$rid-bundle/KubeKeel.app"
-          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          cp -R "publish/$rid/." "$app/Contents/MacOS/"
-          chmod +x "$app/Contents/MacOS/KubeKeel"
-
-          # codesign only accepts code in Contents/MacOS, and takes folders with a dot in their name (wwwroot's
-          # _content/KubeKeel.UI) for nested bundles, so the web assets go in Contents/Resources, where the app
-          # looks for them (Program.WebRoot)
-          mv "$app/Contents/MacOS/wwwroot" "$app/Contents/Resources/wwwroot"
-          cp "$RUNNER_TEMP/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
-
-          # anything else that would trip codesign the same way: fail here with a clear message
-          dotted=$(find "$app/Contents/MacOS" -mindepth 1 -type d -name '*.*')
-          if [[ -n "$dotted" ]]; then
-            echo "::error::Folders with a dot in Contents/MacOS (codesign reads them as bundles): $dotted"
-            exit 1
-          fi
-
-          # CFBundleShortVersionString must be numeric, so drop any -ci suffix
-          cat > "$app/Contents/Info.plist" <<EOF
-        <?xml version="1.0" encoding="UTF-8"?>
-        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-        <plist version="1.0">
-        <dict>
-          <key>CFBundleName</key><string>KubeKeel</string>
-          <key>CFBundleDisplayName</key><string>KubeKeel</string>
-          <key>CFBundleIdentifier</key><string>com.putridparrot.kubekeel</string>
-          <key>CFBundleExecutable</key><string>KubeKeel</string>
-          <key>CFBundleIconFile</key><string>AppIcon</string>
-          <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>${version}</string>
-          <key>CFBundleShortVersionString</key><string>${version%%-*}</string>
-          <key>LSMinimumSystemVersion</key><string>12.0</string>
-          <key>NSHighResolutionCapable</key><true/>
-        </dict>
-        </plist>
-        EOF
-
-          # ad-hoc signature (no Apple account): without any signature, Apple Silicon Macs report a downloaded app as
-          # "damaged"; with one, macOS shows the usual unidentified-developer prompt and Open Anyway works. Signing
-          # with a Developer ID and notarizing (an Apple Developer membership) would remove the prompt altogether.
-          codesign --force --deep --sign - "$app"
-          codesign --verify --deep --strict --verbose=2 "$app"
-
-          # ditto keeps the bundle's permissions and structure, which a plain zip can lose
-          ditto -c -k --keepParent "$app" "dist/KubeKeel-${version}-${rid}.zip"
+          tools/packaging/build-macos-app.sh "publish/$rid" "$version" "$rid" dist
           echo "::endgroup::"
         done
+
+    - name: Smoke-test the apps
+      run: |
+        for zip in dist/*.zip; do
+          tools/packaging/smoke-test-macos.sh "$zip"
+        done
+
+    - name: Remove the signing credentials
+      if: always()
+      run: |
+        security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2> /dev/null || true
+        rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/certificate.p12"
 
     - name: Upload packages
       uses: actions/upload-artifact@v4
