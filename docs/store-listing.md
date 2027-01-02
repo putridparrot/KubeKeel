@@ -53,15 +53,9 @@ change. Limits are Partner Center's.
 >
 > KubeKeel is open source (MIT). It collects nothing about you and talks only to your clusters.
 
-**What's new in this version** (up to 1,500 characters; 1.2.0):
+**What's new in this version** (up to 1,500 characters; 1.2.1):
 
-> • Efficiency insights: with Prometheus in the cluster, KubeKeel compares each workload's CPU and memory requests with what it used over the last week, spots CPU held back by its limit, and suggests new values to apply in one click. It also finds volume claims nothing mounts, autoscalers that can't measure use, and finished Jobs left behind. The thresholds are in Settings.
-> • Find out why a container keeps crashing, why it was killed for running out of memory (with its memory history), and why a pod is stuck pending.
-> • View, copy, edit and test Insights rules in the app. Each group of findings now names the workloads in it.
-> • ResourceQuota and LimitRange details on screen: what's used against each limit, and the defaults pods get.
-> • Clusters show sign-in failures, and the namespace picker fits its column.
-> • The window comes back on screen if it was last on a monitor that's no longer there.
-> • Security update: ASP.NET Core 10.0.16 (CVE-2026-136568).
+> • Fixed: when KubeKeel finds no clusters, the "No clusters yet" help on the Clusters page is now shown in full. Most of it was cut off before.
 
 (1.0.0 said "First release in the Microsoft Store.")
 
